@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { connect } from "node:net";
 
 // Isolated Compose projects and volumes, so acceptance never touches a running personal budget.
 const mainProject = `bucketeer-acceptance-${process.pid}`;
@@ -240,6 +242,28 @@ try {
   const bucketsBefore = JSON.parse(cli("bucket", "list", ...budgetArgs, "--archived", "--json"));
   assert.deepEqual(bucketsBefore.groups.map((group: { name: string }) => group.name), ["Goals", "Fixed"]);
   const monthBefore = JSON.parse(cli("month", ...budgetArgs, "--month", nextMonth, "--json"));
+  console.log("Checking bounded shutdown with incomplete HTTP headers...");
+  const container = compose("ps", "-q", "bucketeer");
+  const published = new URL(`http://${compose("port", "bucketeer", String(port))}`);
+  const socket = connect(Number(published.port), published.hostname);
+  try {
+    await once(socket, "connect");
+    socket.on("error", () => {});
+    socket.resume();
+    await new Promise<void>((resolve, reject) => {
+      socket.write("GET /health HTTP/1.1\r\nHost: localhost\r\n", (error) => error ? reject(error) : resolve());
+    });
+    // A second request confirms that the server has serviced connections before stopping it.
+    cli("status");
+    const started = performance.now();
+    docker(["stop", "--timeout", "10", "--signal", "SIGTERM", container]);
+    const elapsed = performance.now() - started;
+    assert.equal(docker(["inspect", "--format", "{{.State.ExitCode}}", container]), "0");
+    assert.ok(elapsed >= 4_900 && elapsed < 9_000, `Docker stop took ${elapsed} ms`);
+  } finally {
+    socket.destroy();
+  }
+
   console.log("Budget saved and updated, accounts added and edited, income recorded, spending and reimbursements filed to buckets, transfers made and deleted, money assigned and taken by month, buckets and groups added, moved, archived and restored. Recreating with the same volume and a non-default port...");
   port = 4317;
   compose("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "60");
@@ -350,7 +374,7 @@ try {
       assert.ok((await response.arrayBuffer()).byteLength > 0, path);
     }
   `);
-  console.log("PASS: Docker health on default and custom ports, CLI budget, account, income, spending, group and bucket flows, rain, container recreation, persistence, errors, and UI assets.");
+  console.log("PASS: Docker health on default and custom ports, CLI budget, account, income, spending, group and bucket flows, rain, container recreation, persistence, errors, UI assets, and bounded shutdown.");
 
   // Upgrade: a volume written by the image from main, before versioned migrations, opens in place with the current build.
   console.log("Building the image from main and filling an old volume with it...");

@@ -16,9 +16,23 @@ server.listen(port, process.env.HOST ?? "0.0.0.0", () => {
   console.log(`Bucketeer listening on port ${typeof address === "object" && address ? address.port : port}`);
 });
 
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, () => {
-    server.close(() => core.close());
-    server.closeIdleConnections();
+let shuttingDown = false;
+server.on("request", (_request, response) => {
+  response.once("finish", () => {
+    if (shuttingDown) server.closeIdleConnections();
   });
+});
+
+function shutdown(): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const deadline = setTimeout(() => server.closeAllConnections(), 5_000);
+  deadline.unref();
+  server.close(() => {
+    clearTimeout(deadline);
+    core.close();
+  });
+  server.closeIdleConnections();
 }
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, shutdown);
