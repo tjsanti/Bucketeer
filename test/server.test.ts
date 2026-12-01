@@ -10,6 +10,7 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { openBucketeer } from "../src/core/index.js";
 
 async function startServer(t: TestContext, databasePath = ":memory:") {
   const child = spawn(process.execPath, [resolve("dist/server.js")], {
@@ -54,8 +55,12 @@ async function waitForRefusal(t: TestContext, port: number): Promise<void> {
     try {
       await once(socket, "connect");
     } catch (error) {
-      assert.equal((error as NodeJS.ErrnoException).code, "ECONNREFUSED");
-      return;
+      const { code } = error as NodeJS.ErrnoException;
+      // A probe still queued when the listener closes is reset; the next one is refused.
+      if (code !== "ECONNRESET") {
+        assert.equal(code, "ECONNREFUSED");
+        return;
+      }
     } finally {
       socket.destroy();
     }
@@ -136,5 +141,49 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     assert.deepEqual(await budgets.json(), [saved]);
     restarted.child.kill(signal);
     assert.deepEqual(await restarted.exited, [0, null]);
+  });
+}
+
+for (const ended of ["before", "after"] as const) {
+  test(`shutdown lets a response ended ${ended} the signal finish flushing while other connections close`, { timeout: 20_000 }, async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "bucketeer-shutdown-flush-"));
+    t.after(() => { rmSync(directory, { recursive: true, force: true }); });
+    const databasePath = join(directory, "budget.sqlite");
+    // Megabytes of budgets, far more than the socket buffers hold while the client isn't reading.
+    const seed = openBucketeer(databasePath);
+    for (let i = 0; i < 20_000; i++) seed.createBudget({ name: `Budget ${i}`.padEnd(120, ".") });
+    seed.close();
+    const { child, exited, port } = await startServer(t, databasePath);
+    const large = connect(port, "127.0.0.1");
+    t.after(() => { large.destroy(); });
+    large.pause();
+    await once(large, "connect");
+    large.write("GET /api/budgets HTTP/1.1\r\nHost: localhost\r\n");
+    const small = await openConnection(t, port);
+    small.write("GET /health HTTP/1.1\r\nHost: localhost\r\n");
+
+    const endLarge = async () => {
+      // The server writes and ends the whole response at once, so its first bytes mean it has ended; the rest backs up unread.
+      const arrived = once(large, "readable", { signal: t.signal });
+      large.write("\r\n");
+      await arrived;
+    };
+    if (ended === "before") await endLarge();
+    const started = performance.now();
+    child.kill("SIGTERM");
+    await waitForRefusal(t, port);
+    if (ended === "after") await endLarge();
+    const answered = once(small, "data", { signal: t.signal });
+    small.write("\r\n");
+    assert.match(String((await answered)[0]), /^HTTP\/1\.1 200/);
+
+    const chunks: Buffer[] = [];
+    for await (const chunk of large) chunks.push(chunk as Buffer);
+    const received = Buffer.concat(chunks).toString("utf8");
+    assert.match(received, /^HTTP\/1\.1 200/);
+    assert.ok(received.includes("Budget 19999"), `Response was cut off after ${received.length} bytes`);
+    assert.ok(received.endsWith("\r\n0\r\n\r\n"), `Response was cut off after ${received.length} bytes`);
+    assert.deepEqual(await exited, [0, null]);
+    assert.ok(performance.now() - started < 4_000, "Shutdown waited for the deadline after the response flushed");
   });
 }

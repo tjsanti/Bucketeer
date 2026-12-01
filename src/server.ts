@@ -1,3 +1,5 @@
+import type { ServerResponse } from "node:http";
+import { Server as NetServer } from "node:net";
 import { createApi } from "./api.js";
 import { openBucketeer } from "./core/index.js";
 
@@ -17,22 +19,33 @@ server.listen(port, process.env.HOST ?? "0.0.0.0", () => {
 });
 
 let shuttingDown = false;
+// Responses from their request until they have flushed or their connection has closed.
+const responses = new Set<ServerResponse>();
 server.on("request", (_request, response) => {
-  response.once("finish", () => {
-    if (shuttingDown) server.closeIdleConnections();
+  responses.add(response);
+  response.once("close", () => {
+    responses.delete(response);
+    if (shuttingDown) closeIdleConnections();
   });
 });
+
+// Node's sweep also destroys a connection whose response has ended but is still flushing, so it waits until none is.
+// Shutdown can't finish before that connection closes anyway, and its close sweeps again.
+function closeIdleConnections(): void {
+  if (![...responses].some((response) => response.writableEnded)) server.closeIdleConnections();
+}
 
 function shutdown(): void {
   if (shuttingDown) return;
   shuttingDown = true;
   const deadline = setTimeout(() => server.closeAllConnections(), 5_000);
   deadline.unref();
-  server.close(() => {
+  // http.Server's close() sweeps idle connections without that wait, so close only the listener.
+  NetServer.prototype.close.call(server, () => {
     clearTimeout(deadline);
     core.close();
   });
-  server.closeIdleConnections();
+  closeIdleConnections();
 }
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, shutdown);
