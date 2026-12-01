@@ -15,6 +15,9 @@ function localDate(daysAgo = 0): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo);
 }
 const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+// A date up to `days` back that stays inside this month, which the register shows; early in a month several land on
+// the same day, where the register keeps entry order.
+const recent = (days: number) => iso(localDate(Math.min(days, new Date().getDate() - 1)));
 
 async function api(url: string, method: string, path: string, body?: unknown): Promise<any> {
   const response = await fetch(`${url}${path}`, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
@@ -41,7 +44,7 @@ test("desktop entry: the category picker, the sign control, payee history, a hig
   const app = await openApp(t);
   const { page } = app;
   const { budgetId, checking, visa, groceries } = await household(app.url);
-  await api(app.url, "POST", `/api/accounts/${checking.id}/transactions`, { date: iso(localDate(3)), payee: "Corner Shop", amount: -2_500, category: { kind: "bucket", bucketId: groceries.id } });
+  await api(app.url, "POST", `/api/accounts/${checking.id}/transactions`, { date: recent(3), payee: "Corner Shop", amount: -2_500, category: { kind: "bucket", bucketId: groceries.id } });
   await page.goto(`${app.url}/budgets/${budgetId}/accounts/${visa.id}`);
   await ready(page);
 
@@ -122,10 +125,11 @@ test("desktop: clicking a row edits it in place, and Undo restores an edit and r
   const app = await openApp(t);
   const { page } = app;
   const { budgetId, visa, eatingOut, rent } = await household(app.url);
-  const dinner = await api(app.url, "POST", `/api/accounts/${visa.id}/transactions`, { date: iso(localDate(2)), payee: "Noodle Bar", memo: "Friday", amount: -12_000, category: { kind: "bucket", bucketId: eatingOut.id } });
   // Rent is archived after its transaction: the transaction keeps it, and its memo can still change.
-  await api(app.url, "POST", `/api/accounts/${visa.id}/transactions`, { date: iso(localDate(4)), payee: "Landlord", amount: -100, category: { kind: "bucket", bucketId: rent.id } });
-  await api(app.url, "POST", `/api/accounts/${visa.id}/transactions`, { date: iso(localDate(4)), payee: "Landlord", amount: 100, category: { kind: "bucket", bucketId: rent.id } });
+  await api(app.url, "POST", `/api/accounts/${visa.id}/transactions`, { date: recent(4), payee: "Landlord", amount: -100, category: { kind: "bucket", bucketId: rent.id } });
+  await api(app.url, "POST", `/api/accounts/${visa.id}/transactions`, { date: recent(4), payee: "Landlord", amount: 100, category: { kind: "bucket", bucketId: rent.id } });
+  // Entered last, so it is the first row even when the clamped dates coincide.
+  const dinner = await api(app.url, "POST", `/api/accounts/${visa.id}/transactions`, { date: recent(2), payee: "Noodle Bar", memo: "Friday", amount: -12_000, category: { kind: "bucket", bucketId: eatingOut.id } });
   await api(app.url, "POST", `/api/buckets/${rent.id}/archive`);
   await page.goto(`${app.url}/budgets/${budgetId}/accounts/${visa.id}`);
   await ready(page);
@@ -184,7 +188,7 @@ test("an edit that only adds spaces around the payee or memo saves nothing and o
   const app = await openApp(t);
   const { page } = app;
   const { budgetId, visa, eatingOut } = await household(app.url);
-  await api(app.url, "POST", `/api/accounts/${visa.id}/transactions`, { date: iso(localDate(2)), payee: "Noodle Bar", memo: "Friday", amount: -12_000, category: { kind: "bucket", bucketId: eatingOut.id } });
+  await api(app.url, "POST", `/api/accounts/${visa.id}/transactions`, { date: recent(2), payee: "Noodle Bar", memo: "Friday", amount: -12_000, category: { kind: "bucket", bucketId: eatingOut.id } });
   await page.goto(`${app.url}/budgets/${budgetId}/accounts/${visa.id}`);
   await ready(page);
   const edits: string[] = [];
