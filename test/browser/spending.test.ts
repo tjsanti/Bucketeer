@@ -10,14 +10,13 @@ const compact = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim(
 const colorOf = (locator: Locator) => locator.evaluate((node) => getComputedStyle(node).color);
 const cells = async (row: Locator) => (await row.locator("[role=cell]").allInnerTexts()).map(compact);
 
-function localDate(daysAgo = 0): Date {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo);
-}
 const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 // A date up to `days` back that stays inside this month, which the register shows; early in a month several land on
 // the same day, where the register keeps entry order.
-const recent = (days: number) => iso(localDate(Math.min(days, new Date().getDate() - 1)));
+function recent(days: number): string {
+  const now = new Date();
+  return iso(new Date(now.getFullYear(), now.getMonth(), Math.max(1, now.getDate() - days)));
+}
 
 async function api(url: string, method: string, path: string, body?: unknown): Promise<any> {
   const response = await fetch(`${url}${path}`, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
