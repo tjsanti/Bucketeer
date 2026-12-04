@@ -162,8 +162,8 @@ export function createShell(handlers: ShellHandlers) {
       sideList.replaceChildren(
         ...open.map((account) => el("li", { class: "row" },
           budgetId ? routeLink(el("a", { class: "an", href: accountPath(budgetId, account.id) }, account.name), handlers.navigate) : el("span", { class: "an" }, account.name),
-          el("span", {}, formatMoney(account.balance)))),
-        el("li", { class: "total" }, el("span", {}, "Total"), el("span", {}, formatMoney(total, { symbol: true }))));
+          el("span", { class: "money" }, formatMoney(account.balance)))),
+        el("li", { class: "total" }, el("span", {}, "Total"), el("span", { class: "money" }, formatMoney(total, { symbol: true }))));
     },
     showSnack(message: string, undo: () => Promise<void>): void {
       pendingUndo = undo;

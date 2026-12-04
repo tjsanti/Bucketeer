@@ -124,7 +124,7 @@ async function goals(url: string) {
   return { budgetId };
 }
 
-const shareOf = (page: Page, name: string) => rowOf(page, name).locator(".goal-share");
+const shareOf = (page: Page, name: string) => rowOf(page, name).locator(".monthly-line");
 const shareText = async (page: Page, name: string) => compact(await shareOf(page, name).innerText());
 
 /** The share's line: below everything else in the target, one line high, not cut off, and inside its row. */
@@ -189,7 +189,7 @@ test("on a phone a goal's share is its own line under its date, and nothing wrap
     await page.goto(`${app.url}/budgets/${budgetId}/buckets`);
     await ready(page);
     const phoneRow = (name: string) => page.locator(".brow", { has: page.locator(".name", { hasText: new RegExp(`^${name}$`) }) });
-    const share = (name: string) => phoneRow(name).locator(".goal-share");
+    const share = (name: string) => phoneRow(name).locator(".monthly-line");
     assert.equal(compact(await share("Vacation").innerText()), "$100.00 of $300.00 per month");
     assert.equal(compact(await share("House deposit").innerText()), "$1,000.00 of $1,250.00 per month");
     assert.equal(await share("Bike").count(), 0);

@@ -158,8 +158,8 @@ export function categoryPicker(config: {
         group = option.group;
         if (group) nodes.push(el("div", { class: "og", role: "presentation" }, group));
       }
-      const figure = option.bucket ? el("span", { class: `ov num${option.bucket.available < 0 ? " neg" : ""}` }, formatMoney(option.bucket.available))
-        : option.account ? el("span", { class: "ov num" }, formatMoney(option.account.balance)) : null;
+      const figure = option.bucket ? el("span", { class: `ov money num${option.bucket.available < 0 ? " neg" : ""}` }, formatMoney(option.bucket.available))
+        : option.account ? el("span", { class: "ov money num" }, formatMoney(option.account.balance)) : null;
       const node = el("div", { class: "opt", role: "option", id: `${listId}-${index}`, "aria-selected": "false" },
         leadOf(option.category, config.table()), el("span", { class: "on" }, option.label), figure);
       node.addEventListener("click", () => choose(index));
