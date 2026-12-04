@@ -848,6 +848,9 @@ dialog.sheet::backdrop { background: var(--scrim); }
 .dot { width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--c); flex: none; box-shadow: inset 0 0 0 1px var(--dot-edge); }
 .dot.ring { background: transparent; box-shadow: inset 0 0 0 2.5px var(--c); }
 .det { gap: var(--s-2); font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap; overflow: hidden; }
+/* Recurring wording can wrap and grow the row, but each money figure stays whole. */
+.recurring-month { min-width: 0; white-space: normal; }
+.recurring-month .fund, .recurring-month .monthly-amount { white-space: nowrap; }
 .bar { --p: 0%; position: relative; display: inline-block; flex: none; width: var(--bar-w); height: var(--bar-h); border-radius: var(--r-pill); background: var(--track); overflow: hidden; }
 .bar::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--p); background: var(--c); border-radius: inherit; }
 .goal { display: inline-flex; align-items: center; gap: var(--s-3); min-width: 0; }
@@ -1027,6 +1030,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   /* A goal with a share grows its row to 48px to give the share its own line. Whole-pixel lines keep the row,
      and the cards below it, on whole pixels. */
   .brow.is-goal .det { gap: 2px; padding-block: 5px; line-height: 18px; }
+  .btable .det:has(> .recurring-month) { padding-block: 6px; }
 }
 
 /* ==========================================================================

@@ -594,6 +594,96 @@ const goalAmounts = (page: Page) => page.locator(".brow.is-goal .goal .gmeta").e
   };
 }));
 
+/** Every word's painted bounds, including each complete money figure, inside a recurring detail cell. */
+async function assertRecurringFits(row: Locator, wording: string, where: string): Promise<void> {
+  const detail = row.locator(".det");
+  assert.equal((await detail.innerText()).replace(/\s+/g, " ").trim(), wording, where);
+  const layout = await detail.evaluate((cell) => {
+    const rect = (box: DOMRect) => ({ x: box.x, y: box.y, width: box.width, height: box.height });
+    const outer = cell.getBoundingClientRect();
+    const style = getComputedStyle(cell);
+    const room = {
+      x: outer.x + parseFloat(style.paddingLeft), y: outer.y + parseFloat(style.paddingTop),
+      width: outer.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      height: outer.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
+    };
+    const words: { text: string; rects: Rect[] }[] = [];
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      for (const match of (node.textContent ?? "").matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(node, match.index);
+        range.setEnd(node, match.index + match[0].length);
+        words.push({ text: match[0], rects: [...range.getClientRects()].map(rect) });
+      }
+    }
+    const bucket = cell.closest(".brow")!;
+    return {
+      room, words, vessel: rect(cell.querySelector(".vessel")!.getBoundingClientRect()),
+      row: rect(bucket.getBoundingClientRect()),
+      neighbours: [".bname", ".avail"].map((selector) => rect(bucket.querySelector(selector)!.getBoundingClientRect())),
+    };
+  });
+  assert.ok(inside(layout.vessel, layout.room), `${where}: vessel stays inside the content area`);
+  for (const word of layout.words) {
+    assert.equal(word.rects.length, 1, `${where}: "${word.text}" stays whole on one line`);
+    for (const rect of word.rects) {
+      assert.ok(inside(rect, layout.room), `${where}: "${word.text}" stays inside the content area`);
+      assert.ok(inside(rect, layout.row), `${where}: the row contains "${word.text}"`);
+      for (const other of [layout.vessel, ...layout.neighbours]) {
+        assert.ok(apart(rect, other), `${where}: "${word.text}" stays clear of the vessel, name and Available`);
+      }
+    }
+  }
+}
+
+test("recurring monthly amounts and wording show whole as narrow rows grow", { timeout: 90_000 }, async (t) => {
+  // Touch hides emulated scrollbars in all engines, so 761px really exercises the desktop breakpoint.
+  const app = await openApp(t, { width: 320, height: 844, touch: true });
+  const { page } = app;
+  const client = createClient(app.url);
+  const { budget, checking, month } = await seedRichBudget(client);
+  await client.addTransaction(checking.id, { amount: 5_000_000, category: { kind: "income" } });
+  const group = await client.createGroup(budget.id, { name: "Large amounts" });
+  const states = [
+    { name: "Large recurring", assigned: 190_000, wording: "$1,900.00 of $20,000.00 per month", emphasis: "$1,900.00" },
+    { name: "Zero assigned", assigned: 0, wording: "$0.00 of $20,000.00 per month", emphasis: "$0.00" },
+    { name: "Exactly met", assigned: 2_000_000, wording: "$20,000.00 per month", emphasis: null },
+    { name: "Overassigned", assigned: 2_010_000, wording: "$20,100.00 of $20,000.00 per month", emphasis: "$20,100.00" },
+  ];
+  for (const state of states) {
+    const bucket = await client.createBucket(budget.id, { name: state.name, groupId: group.id, type: "recurring", amount: 2_000_000 });
+    if (state.assigned) await client.assign(bucket.id, { month, amount: state.assigned });
+  }
+
+  for (const width of touchWidths) {
+    await t.test(`${width}px: recurring amounts and every word remain readable in each assigned state`, async () => {
+      await openAt(page, `${app.url}/budgets/${budget.id}/buckets`, { width, height: 844 });
+      assert.equal(await page.evaluate(() => matchMedia("(min-width: 761px)").matches), width >= 761);
+      for (const state of [
+        ...states,
+        { name: "Rent", wording: "$1,650.00 per month", emphasis: null },
+        { name: "Groceries", wording: "$300.00 of $600.00 per month", emphasis: "$300.00" },
+      ]) {
+        const where = `${state.name} at ${width}px`;
+        const row = page.locator(".brow", { has: page.getByText(state.name, { exact: true }) });
+        await assertRecurringFits(row, state.wording, where);
+        await assertFigureFits(row.locator(".name"), ".bname", `${where}: name`);
+        await assertFigureFits(row.locator(".fig"), ".avail", `${where}: Available`);
+        const assigned = row.locator(".det .fund");
+        assert.deepEqual(await assigned.allTextContents(), state.emphasis ? [state.emphasis] : [], `${where}: Assigned emphasis`);
+        if (state.emphasis) {
+          assert.ok(await assigned.evaluate((node) => Number(getComputedStyle(node).fontWeight) > Number(getComputedStyle(node.parentElement!).fontWeight)),
+            `${where}: Assigned is emphasised`);
+        }
+      }
+      assert.equal(await noHorizontalScroll(page), true);
+    });
+  }
+  assert.deepEqual(app.pageErrors, []);
+});
+
 test("goal percentages show whole 8px before the goal amount on phones, and stay clear of it on desktop", { timeout: 90_000 }, async (t) => {
   const app = await openApp(t, { width: 320, height: 844, touch: true });
   const { page } = app;
