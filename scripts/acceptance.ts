@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { connect } from "node:net";
+import type { Socket } from "node:net";
 
 // Isolated Compose projects and volumes, so acceptance never touches a running personal budget.
 const mainProject = `bucketeer-acceptance-${process.pid}`;
@@ -31,6 +34,25 @@ function cliFails(code: string, ...args: string[]): void {
     assert.equal(JSON.parse(String(error.stdout)).error.code, code, args.join(" "));
     return true;
   }, `${args.join(" ")} must fail with ${code}.`);
+}
+
+async function openRawConnection(): Promise<Socket> {
+  const published = new URL(`http://${compose("port", "bucketeer", String(port))}`);
+  const socket = connect(Number(published.port), published.hostname);
+  await once(socket, "connect");
+  socket.on("error", () => {});
+  socket.resume();
+  return socket;
+}
+async function write(socket: Socket, data: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    socket.write(data, (error) => error ? reject(error) : resolve());
+  });
+}
+function stopTimed(container: string, signal: string): number {
+  const started = performance.now();
+  docker(["stop", "-t", "10", "--signal", signal, container]);
+  return performance.now() - started;
 }
 
 try {
@@ -240,6 +262,31 @@ try {
   const bucketsBefore = JSON.parse(cli("bucket", "list", ...budgetArgs, "--archived", "--json"));
   assert.deepEqual(bucketsBefore.groups.map((group: { name: string }) => group.name), ["Goals", "Fixed"]);
   const monthBefore = JSON.parse(cli("month", ...budgetArgs, "--month", nextMonth, "--json"));
+  console.log("Checking bounded shutdown with incomplete HTTP headers...");
+  const container = compose("ps", "-q", "bucketeer");
+  const socket = await openRawConnection();
+  try {
+    const answered = once(socket, "data");
+    await write(socket, "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert.match(String((await answered)[0]), /^HTTP\/1\.1 200/);
+    await write(socket, "GET /health HTTP/1.1\r\nHost: localhost\r\n");
+    const elapsed = stopTimed(container, "SIGTERM");
+    assert.equal(docker(["inspect", "--format", "{{.State.ExitCode}}", container]), "0");
+    assert.ok(elapsed >= 4_900 && elapsed < 9_000, `Docker stop took ${elapsed} ms`);
+  } finally {
+    socket.destroy();
+  }
+  console.log("Checking bounded shutdown with a silent connection...");
+  compose("up", "-d", "--wait", "--wait-timeout", "60");
+  const silent = await openRawConnection();
+  try {
+    const elapsed = stopTimed(container, "SIGINT");
+    assert.equal(docker(["inspect", "--format", "{{.State.ExitCode}}", container]), "0");
+    assert.ok(elapsed < 9_000, `Docker stop took ${elapsed} ms`);
+  } finally {
+    silent.destroy();
+  }
+
   console.log("Budget saved and updated, accounts added and edited, income recorded, spending and reimbursements filed to buckets, transfers made and deleted, money assigned and taken by month, buckets and groups added, moved, archived and restored. Recreating with the same volume and a non-default port...");
   port = 4317;
   compose("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "60");
@@ -350,7 +397,7 @@ try {
       assert.ok((await response.arrayBuffer()).byteLength > 0, path);
     }
   `);
-  console.log("PASS: Docker health on default and custom ports, CLI budget, account, income, spending, group and bucket flows, rain, container recreation, persistence, errors, and UI assets.");
+  console.log("PASS: Docker health on default and custom ports, CLI budget, account, income, spending, group and bucket flows, rain, container recreation, persistence, errors, UI assets, and bounded shutdown.");
 
   // Upgrade: a volume written by the image from main, before versioned migrations, opens in place with the current build.
   console.log("Building the image from main and filling an old volume with it...");

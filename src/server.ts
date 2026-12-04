@@ -1,10 +1,12 @@
 import { createApi } from "./api.js";
 import { openBucketeer } from "./core/index.js";
+import { trackGracefulClose } from "./shutdown.js";
 
 const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("PORT must be an integer between 0 and 65535.");
 const core = openBucketeer(process.env.DATABASE_PATH ?? "data/bucketeer.sqlite");
 const server = createApi(core);
+const closeGracefully = trackGracefulClose(server);
 
 server.on("error", (error) => {
   core.close();
@@ -17,8 +19,5 @@ server.listen(port, process.env.HOST ?? "0.0.0.0", () => {
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, () => {
-    server.close(() => core.close());
-    server.closeIdleConnections();
-  });
+  process.once(signal, () => closeGracefully(5_000, () => core.close()));
 }
