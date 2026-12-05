@@ -4,15 +4,17 @@ Bucketeer's approved visual and interaction design is called **Watercolour**. It
 
 ## Foundation (applies to every page)
 
+- **Full detail:** displayed names, amounts, dates and descriptions wrap rather than truncate. Rows, labels, buttons and dialog headings grow to contain their text; long words may break when necessary. Monetary amounts stay together when the available width permits. Lists and dialog bodies scroll vertically to keep all content reachable. Editable single-line fields scroll to the caret. Ellipsis truncation, line clamping and silent clipping are outside this design.
 - **Type:**
   - Nunito (700/800) for headings, the month title and group names.
+  - Headings use 1.4 line spacing so wrapped titles remain comfortably readable.
   - Figtree (400–700) for body text and all money, using `font-variant-numeric: tabular-nums`.
   - Bundle both fonts with the app (both are OFL). Do not load them from Google Fonts: the app is self-hosted behind a VPN.
 - **Tokens:** CSS custom properties. They are in the `:root` and `:root[data-theme="dark"]` blocks of `src/ui/styles.css`.
   - Type scale: 12 / 13 / 15 / 17 / 21 / 26 / 32 / 38.
   - Spacing: steps of 4px.
   - Radii: 8 for chips, 12 for buttons and inputs, 18 for cards, plus pill.
-  - Row height: 40px on desktop. Touch targets: at least 44px on phone.
+  - Minimum row height: 40px on desktop. Touch targets: at least 44px on phone. Rows grow with their content.
 - **Themes:** light and dark are each designed separately; dark is not an inversion. The page follows the system setting, with a manual toggle.
 - **Colour roles** (never mix them):
   - Neutrals: sky-tinted greys.
@@ -70,7 +72,7 @@ The Buckets page is the month screen. "Buckets page: rows, dialog and reordering
   - After applying, the pill briefly shows "✓ +20.00" and a snackbar appears: "Added $20.00 to Fuel. Undo". Cmd/Ctrl+Z also undoes. The change is announced to screen readers.
 - **No spending entry on this page.** Transactions are entered on the Transactions page and the Account pages.
 - **Phone (390px):**
-  - Rows show the name, the target or goal line and Available, with a chevron. Rows are 54px, or 74px for goals.
+  - Rows show the name, the target or goal details and Available, with a chevron. Rows start at 54px, or 74px for goals, and grow to show all text.
   - Ready to assign and Make it rain appear in the first screen.
   - Tapping a row opens a bottom sheet. Its first tab is **Add / take**:
     - it shows Available and the bucket's figures;
@@ -85,9 +87,9 @@ The Buckets page is the month screen. "Buckets page: rows, dialog and reordering
 
 Beside the 252px sidebar the desktop pages ran out of room below about 1130px without ever scrolling sideways: overlapping register headers, a Category field too narrow for "Groceries", clipped group names, a Ready to assign figure broken across lines.
 
-- **At 1139px and under the sidebar becomes the phone's top bar:** brand, budget picker and theme toggle on one row, the two-tab nav (Buckets | Accounts) under it at full width. The sidebar's account list with balances and total is not shown; accounts stay one click away on the Accounts page. `main` gutters are 24px (16px on phone).
-- **Page content stays desktop down to 761px:** the inline register entry, the Add / take pill, the Spent column, centred dialogs and drag reorder. Phone (≤760) is unchanged.
-- **Buckets columns in that range:** Bucket 1.15fr · Target or goal 1.25fr · Spent 100 (8px padding on the side facing the names, so 12,345.67 fits) · Add / take 104 (the pill stays 80) · Available 116 (132 beside the sidebar). The page fills the width under the top bar (no 1100px cap there). Below about 820px a long goal share line can end in an ellipsis.
+- **At 1139px and under the sidebar becomes the phone's top bar:** brand, budget picker and theme toggle on one row, the two-tab nav (Buckets | Accounts) under it at full width. At phone widths the budget picker takes its own full-width row so long budget names remain readable. The sidebar's account list with balances and total is not shown; accounts stay one click away on the Accounts page. `main` gutters are 24px (16px on phone).
+- **Page content stays desktop down to 761px:** the inline register entry, the Add / take pill, the Spent column, centred dialogs and drag reorder. At 760px and below the phone layout applies.
+- **Buckets columns in that range:** Bucket 1.15fr · Target or goal 1.25fr · Spent 100 (8px padding on the side facing the names, so 12,345.67 fits) · Add / take 104 (the pill stays 80) · Available 116 (132 beside the sidebar). The page fills the width under the top bar (no 1100px cap there). Names, goal details and monthly lines wrap within their columns.
 - Safari with always-visible scroll bars (and headless WebKit) evaluates the breakpoints without the 10px scroll bar, so each switch happens about 10px wider there. Accepted.
 - Open: tablets in portrait (768–834px) get desktop-sized controls on touch, as before.
 

@@ -40,7 +40,7 @@ export function openBucketSheet(options: BucketSheetOptions): void {
       ? [`${money(bucket.amount)} by ${monthLabel(bucket.goalMonth)}`, ...(bucket.monthlyShare ? [`${money(bucket.monthlyShare)} per month`] : [])]
       : ["No target"];
   const figure = el("div", { class: `sheet-fig${bucket.available < 0 ? " is-over" : ""}` },
-    el("div", {}, el("span", { class: "sheet-label" }, "Available"), el("div", { class: "big num" }, formatMoney(bucket.available))),
+    el("div", {}, el("span", { class: "sheet-label" }, "Available"), el("div", { class: "big money num" }, formatMoney(bucket.available))),
     el("div", { class: "ctx num" }, ...targetLines.map((line) => el("span", {}, line)),
       el("span", {}, `Assigned ${formatMoney(bucket.assigned)} · Spent ${formatMoney(bucket.spent)}`)));
 

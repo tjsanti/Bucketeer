@@ -36,6 +36,7 @@ Judgement calls a reviewer applies to a diff; check every rule whose area the di
 
 ## UI copy and look
 
+- **Displayed text follows the full-detail policy** in `docs/design.md` (Foundation). Use inherited natural wrapping and let the containing row or control grow. Use `.money` for amounts in flowing text or beside flexible labels; fixed numeric columns and summary figures may wrap oversized amounts to preserve every digit. Verify long text through rendered geometry, including clipping and overlap, across responsive widths in all three browsers.
 - **Copy uses the glossary's terms and the approved labels.** The bucket types read Recurring, Dated goal and Plain (`src/ui/bucket-dialog.ts`). Money per month reads "per month" (`perMonth` in `src/ui/buckets.ts`).
 - **Available is a bare number.** Overspent is the only state shown, so "On track", "Funded", "Paid" and "Saving" stay out of visible copy (`.brow.is-over` in `src/ui/styles.css`).
 - **Pages carry no usage hints.** A placeholder holds a format, a resting label or a brief confirmation: "0.00" (`src/ui/sheet.ts`), "+ / −" and "✓ +20.00" (`src/ui/pill.ts`).

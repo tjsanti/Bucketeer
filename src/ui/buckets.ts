@@ -93,10 +93,10 @@ function archivedDay(iso: string | null): string {
  * This month's assigned against what the bucket wants each month: "$100.00 of $160.00 per month", the assigned figure
  * in bold. Exactly met: just "$160.00 per month". A recurring bucket's monthly amount and a goal's monthly share alike.
  */
-function perMonth(assigned: number, wanted: number, className = "num"): HTMLElement {
-  const amount = `${formatMoney(wanted, { symbol: true })} per month`;
-  return assigned === wanted ? el("span", { class: className }, amount)
-    : el("span", { class: className }, el("span", { class: "fund" }, formatMoney(assigned, { symbol: true })), ` of ${amount}`);
+function perMonth(assigned: number, wanted: number): HTMLElement {
+  const amount = el("span", { class: "money" }, formatMoney(wanted, { symbol: true }));
+  return assigned === wanted ? el("span", { class: "monthly-line num" }, amount, " per month")
+    : el("span", { class: "monthly-line num" }, el("span", { class: "fund money" }, formatMoney(assigned, { symbol: true })), " of ", amount, " per month");
 }
 
 function target(bucket: BucketMonth): Node[] {
@@ -110,10 +110,10 @@ function target(bucket: BucketMonth): Node[] {
       el("span", { class: "goal" },
         withVars(el("span", { class: "bar", role: "img", "aria-label": `${percent}% saved toward a ${goal} goal` }), { "--c": `var(--b-${bucket.colour})`, "--p": `${(share * 100).toFixed(1)}%` }),
         el("span", { class: "pct num" }, `${percent}%`),
-        el("span", { class: "gmeta num" }, `of ${goal}`, el("span", { class: "when" }, " ", el("span", { class: "sep" }, "·"), ` ${when}`))),
+        el("span", { class: "gmeta num" }, "of ", el("span", { class: "money" }, goal), el("span", { class: "when" }, " ", el("span", { class: "sep" }, "·"), ` ${when}`))),
       el("span", { class: "goal-date num" }, `By ${when}`),
       // The month's share, on a line of its own: none once nothing is left to save.
-      ...(bucket.monthlyShare ? [perMonth(bucket.assigned, bucket.monthlyShare, "goal-share num")] : []),
+      ...(bucket.monthlyShare ? [perMonth(bucket.assigned, bucket.monthlyShare)] : []),
     ];
   }
   return [el("span", { class: "sr-only" }, "No target")];
@@ -503,7 +503,7 @@ export function createBucketsPage(ctx: BucketsContext) {
     cancel.addEventListener("click", cancelRename);
     const label = el("label", { class: "sr-only", for: input.id }, "Group name");
     const error = state.error ? el("span", { class: "rn-err", id: errorId, role: "alert" }, icon("alert", "sm"), el("span", {}, state.error)) : null;
-    return el("div", { class: "c gcell", role: "rowheader" }, el("div", { class: "rn" }, label, input, save, cancel, error));
+    return el("div", { class: "c gcell", role: "rowheader", "aria-colspan": "2" }, el("div", { class: "rn" }, label, input, save, cancel, error));
   }
 
   // ----- Restore -----
@@ -547,7 +547,7 @@ export function createBucketsPage(ctx: BucketsContext) {
         if (menuFor?.group.id === group.id) closeMenu(true);
         else openMenu(group, more);
       });
-      row.append(el("div", { class: "c gcell", role: "rowheader" }, grip(), el("span", { class: "gname" }, group.name), el("span", { class: "gcount" }, String(buckets.length)), more));
+      row.append(el("div", { class: "c gcell", role: "rowheader", "aria-colspan": compact.matches ? undefined : "2" }, grip(), el("span", { class: "gname" }, group.name), el("span", { class: "gcount" }, String(buckets.length)), more));
     }
     appendAll(row,
       el("div", { class: "c det", role: "cell" }),

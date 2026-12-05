@@ -45,7 +45,7 @@ function previewBody(plan: RainPlan, month: string, readyToAssign: number, bucke
       return el("li", {},
         withVars(el("span", { class: "dot", "aria-hidden": "true" }), { "--c": `var(--b-${bucket?.colour ?? "slate"})` }),
         el("span", { class: "rn" }, bucket?.name ?? "Bucket"), " ",
-        el("span", { class: "num" }, money(fill.amount)));
+        el("span", { class: "money num" }, money(fill.amount)));
     })),
     el("div", { class: "rain-total" }, el("span", {}, "Total"), " ", el("span", { class: "num" }, money(plan.total))),
     el("div", { class: "rain-ready" }, el("span", {}, "Ready to assign"), " ",

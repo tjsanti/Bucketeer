@@ -5,6 +5,7 @@ import { createClient } from "../../src/client.js";
 import { MAX_BUCKET_NAME_LENGTH } from "../../src/core/buckets.js";
 import { noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 import { seedRichBudget } from "./seed.js";
+import { assertFullText } from "./text-layout.js";
 
 // Below 1140px the sidebar becomes the phone's top bar, but the pages stay desktop down to 761px. Without touch the
 // narrowest desktop width checked is 780: headless WebKit evaluates media queries without its 10px scrollbar, so
@@ -363,7 +364,7 @@ const goalLines = (row: Locator) => row.evaluate((node) => {
     };
   };
   const rect = node.getBoundingClientRect();
-  return { goal: lineOf(node.querySelector(".goal")!), share: lineOf(node.querySelector(".goal-share")!), bottom: rect.bottom, right: rect.right };
+  return { goal: lineOf(node.querySelector(".goal")!), share: lineOf(node.querySelector(".monthly-line")!), bottom: rect.bottom, right: rect.right };
 });
 
 test("from 800 to 1280px the Buckets page's summary strip and table keep every figure, label and note whole", { timeout: 180_000 }, async (t) => {
@@ -406,16 +407,15 @@ test("from 800 to 1280px the Buckets page's summary strip and table keep every f
         assert.ok(group.nameRight <= group.countLeft + 1 && group.countRight <= group.end + 1, `${where}: ${group.name}'s count overlaps its name or menu button`);
       }
 
-      // Goals keep the bar's line over the month's share. Below about 820px the Target column is a few pixels short
-      // of a long line, which ends in an ellipsis (the trade for whole group names); it never wraps or spills.
+      // Goals keep their full detail above the month's share, growing the row when either needs to wrap.
       for (const name of ["Vacation", "Emergency fund"]) {
         const lines = await goalLines(grid.locator(".brow", { hasText: name }));
         assert.ok(lines.share.top >= lines.goal.bottom - 0.5, `${where}: ${name}'s share sits under its bar`);
         for (const [which, line] of [["bar", lines.goal], ["share", lines.share]] as const) {
-          assert.ok(line.oneLine, `${where}: ${name}'s ${which} line "${line.text}" is one line`);
-          if (width >= 820) assert.ok(!line.clipped, `${where}: ${name}'s ${which} line "${line.text}" needs ${line.need}px but has ${line.room}px`);
+          assert.ok(!line.clipped, `${where}: ${name}'s ${which} line "${line.text}" needs ${line.need}px but has ${line.room}px`);
           assert.ok(line.bottom <= lines.bottom + 0.5 && line.right <= lines.right + 0.5, `${where}: ${name}'s ${which} line stays inside its row`);
         }
+        await assertFullText(grid.locator(".brow", { hasText: name }).locator(".det"), `${where}: ${name}'s full detail`);
       }
 
       // Every bucket keeps its Spent figure and its pill.
@@ -562,9 +562,8 @@ test("Recent activity keeps payees, and a category in a payee's place, in their 
           }
         }
         const labels = labelsByRow.flat();
-        for (const payee of [longerPayee, ...(width <= 390 ? [seededPayee] : [])]) {
-          assert.equal(labels.find((label) => label.text === payee)?.ellipsis, true, `${where}: "${payee}" ends in an ellipsis`);
-        }
+        await assertFullText(rows.locator(".payee"), `${where}: complete payees and phone details`);
+        if (width > 760) await assertFullText(rows.locator(".cat, .acct"), `${where}: complete categories and accounts`);
         const names = labels.filter((label) => label.text === longName);
         assert.equal(names.length, 1, `${where}: the long bucket name shows once`);
         if (width <= 760) assert.equal(names[0]!.ellipsis, false, `${where}: the long bucket name shows whole, not cut short with an ellipsis`);
@@ -575,51 +574,102 @@ test("Recent activity keeps payees, and a category in a payee's place, in their 
   assert.deepEqual(app.pageErrors, []);
 });
 
-/**
- * Each goal's amount on its bar's line ("of $600.00", and the month on desktop): where it sits, where the line ends,
- * and whether it is cut short with an ellipsis. The ellipsis shows only with room for the first letter beside it:
- * with less, Firefox draws the letters that fit and no ellipsis.
- */
-const goalAmounts = (page: Page) => page.locator(".brow.is-goal .goal .gmeta").evaluateAll((nodes) => nodes.map((node) => {
-  const edges = node.getBoundingClientRect();
-  const style = getComputedStyle(node);
-  const context = document.createElement("canvas").getContext("2d")!;
-  context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  const firstLetterAndEllipsis = context.measureText(`${node.textContent?.[0] ?? ""}…`).width;
-  return {
-    bucket: node.closest(".brow")!.querySelector(".name")!.textContent ?? "",
-    left: edges.left, right: edges.right, width: edges.width, lineEnd: node.closest(".goal")!.getBoundingClientRect().right,
-    ellipsis: style.overflowX === "hidden" && style.textOverflow === "ellipsis" && node.scrollWidth > node.clientWidth + 1
-      && edges.width >= firstLetterAndEllipsis,
-  };
-}));
+/** The shared text checks, plus a recurring vessel's placement beside its monthly line. */
+async function assertRecurringFits(row: Locator, wording: string, where: string): Promise<void> {
+  const detail = row.locator(".det");
+  assert.equal((await detail.innerText()).replace(/\s+/g, " ").trim(), wording, where);
+  await assertFullText(detail, where);
+  const layout = await detail.evaluate((cell) => {
+    const rect = (box: DOMRect) => ({ x: box.x, y: box.y, width: box.width, height: box.height });
+    const outer = cell.getBoundingClientRect();
+    const style = getComputedStyle(cell);
+    const room = {
+      x: outer.x + parseFloat(style.paddingLeft), y: outer.y + parseFloat(style.paddingTop),
+      width: outer.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      height: outer.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
+    };
+    const bucket = cell.closest(".brow")!;
+    return {
+      room, vessel: rect(cell.querySelector(".vessel")!.getBoundingClientRect()),
+      monthly: rect(cell.querySelector(".monthly-line")!.getBoundingClientRect()),
+      row: rect(bucket.getBoundingClientRect()),
+      neighbours: [".bname", ".avail"].map((selector) => rect(bucket.querySelector(selector)!.getBoundingClientRect())),
+    };
+  });
+  assert.ok(inside(layout.vessel, layout.room), `${where}: vessel stays inside the content area`);
+  assert.ok(inside(layout.monthly, layout.room) && inside(layout.monthly, layout.row), `${where}: the row contains the monthly line`);
+  for (const other of [layout.vessel, ...layout.neighbours]) {
+    assert.ok(apart(layout.monthly, other), `${where}: monthly text stays clear of the vessel, name and Available`);
+  }
+}
 
-test("goal percentages show whole 8px before the goal amount on phones, and stay clear of it on desktop", { timeout: 90_000 }, async (t) => {
+test("recurring monthly amounts and wording show whole as narrow rows grow", { timeout: 90_000 }, async (t) => {
+  // Touch hides emulated scrollbars in all engines, so 761px really exercises the desktop breakpoint.
+  const app = await openApp(t, { width: 320, height: 844, touch: true });
+  const { page } = app;
+  const client = createClient(app.url);
+  const { budget, checking, month } = await seedRichBudget(client);
+  await client.addTransaction(checking.id, { amount: 5_000_000, category: { kind: "income" } });
+  const group = await client.createGroup(budget.id, { name: "Large amounts" });
+  const states = [
+    { name: "Large recurring", assigned: 190_000, wording: "$1,900.00 of $20,000.00 per month", emphasis: "$1,900.00" },
+    { name: "Zero assigned", assigned: 0, wording: "$0.00 of $20,000.00 per month", emphasis: "$0.00" },
+    { name: "Exactly met", assigned: 2_000_000, wording: "$20,000.00 per month", emphasis: null },
+    { name: "Overassigned", assigned: 2_010_000, wording: "$20,100.00 of $20,000.00 per month", emphasis: "$20,100.00" },
+  ];
+  for (const state of states) {
+    const bucket = await client.createBucket(budget.id, { name: state.name, groupId: group.id, type: "recurring", amount: 2_000_000 });
+    if (state.assigned) await client.assign(bucket.id, { month, amount: state.assigned });
+  }
+
+  for (const width of touchWidths) {
+    await t.test(`${width}px: recurring amounts and every word remain readable in each assigned state`, async () => {
+      await openAt(page, `${app.url}/budgets/${budget.id}/buckets`, { width, height: 844 });
+      assert.equal(await page.evaluate(() => matchMedia("(min-width: 761px)").matches), width >= 761);
+      for (const state of [
+        ...states,
+        { name: "Rent", wording: "$1,650.00 per month", emphasis: null },
+        { name: "Groceries", wording: "$300.00 of $600.00 per month", emphasis: "$300.00" },
+      ]) {
+        const where = `${state.name} at ${width}px`;
+        const row = page.locator(".brow", { has: page.getByText(state.name, { exact: true }) });
+        await assertRecurringFits(row, state.wording, where);
+        await assertFigureFits(row.locator(".name"), ".bname", `${where}: name`);
+        await assertFigureFits(row.locator(".fig"), ".avail", `${where}: Available`);
+        const assigned = row.locator(".det .fund");
+        assert.deepEqual(await assigned.allTextContents(), state.emphasis ? [state.emphasis] : [], `${where}: Assigned emphasis`);
+        if (state.emphasis) {
+          assert.ok(await assigned.evaluate((node) => Number(getComputedStyle(node).fontWeight) > Number(getComputedStyle(node.parentElement!).fontWeight)),
+            `${where}: Assigned is emphasised`);
+        }
+      }
+      assert.equal(await noHorizontalScroll(page), true);
+    });
+  }
+  assert.deepEqual(app.pageErrors, []);
+});
+
+test("goals show their complete amounts, dates and monthly shares without overlapping their percentages", { timeout: 90_000 }, async (t) => {
   const app = await openApp(t, { width: 320, height: 844, touch: true });
   const { page } = app;
   const { budget } = await seedRichBudget(createClient(app.url));
   const percentages = page.locator(".brow.is-goal .goal .pct");
   for (const width of touchWidths) {
-    const phone = width <= 760;
-    await t.test(`${width}px: each percentage ${phone ? "shows whole, 8px before" : "is clear of"} a goal amount that stays on its line`, { timeout: 30_000 }, async () => {
+    await t.test(`${width}px: goal details wrap and stay clear of the bar and percentage`, { timeout: 30_000 }, async () => {
       const where = `At ${width}px`;
       await openAt(page, `${app.url}/budgets/${budget.id}/buckets`, { width, height: 844 });
       const percentageTexts = await textBoxes(percentages);
-      const goals = await goalAmounts(page);
-      assert.deepEqual(goals.map((goal) => goal.bucket), ["Vacation", "Laptop", "Bike", "House deposit"]);
+      const rows = page.locator(".brow.is-goal");
+      assert.deepEqual(await rows.locator(".name").allTextContents(), ["Vacation", "Laptop", "Bike", "House deposit"]);
       assert.equal(percentageTexts[2]!.text, "100%", `${where}: Bike is fully saved`);
-      if (phone) await assertTextFits(percentages, `${where} a goal's percentage`);
-      for (const [index, goal] of goals.entries()) {
-        const percentage = percentageTexts[index]!;
-        const gap = goal.left - percentage.right;
-        const what = `${where}: ${goal.bucket}'s ${percentage.text} is ${gap.toFixed(2)}px before its goal amount`;
-        if (phone) {
-          const squeeze = (percentage.right - percentage.left) - (percentage.end - percentage.start);
-          assert.ok(squeeze <= 0.05, `${where}: ${goal.bucket}'s ${percentage.text} is ${squeeze.toFixed(2)}px narrower than its text`);
-          assert.ok(Math.abs(gap - 8) <= 0.05, `${what}, not 8px`);
-        } else assert.ok(gap >= 1, `${what}, not clear of it`);
-        assert.ok(goal.width > 0 && goal.right <= goal.lineEnd + 0.5, `${where}: ${goal.bucket}'s goal amount stays on its line`);
-        if (width === 320) assert.ok(goal.ellipsis, `${where}: ${goal.bucket}'s goal amount ends in an ellipsis`);
+      await assertTextFits(percentages, `${where} a goal's percentage`);
+      await assertFullText(rows.locator(".det"), `${where}: all goal details`);
+      await assertFullText(rows.locator(".gmeta"), `${where}: goal amounts`);
+      for (const row of await rows.all()) {
+        const bar = await box(row.locator(".bar"));
+        const percent = await box(row.locator(".pct"));
+        const amount = await box(row.locator(".gmeta"));
+        assert.ok(apart(bar, percent) && apart(bar, amount) && apart(percent, amount), `${where}: bar, percentage and amount stay separate`);
       }
       assert.equal(await noHorizontalScroll(page), true, `${where}: the page does not scroll sideways`);
     });
