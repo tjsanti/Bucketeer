@@ -503,7 +503,7 @@ export function createBucketsPage(ctx: BucketsContext) {
     cancel.addEventListener("click", cancelRename);
     const label = el("label", { class: "sr-only", for: input.id }, "Group name");
     const error = state.error ? el("span", { class: "rn-err", id: errorId, role: "alert" }, icon("alert", "sm"), el("span", {}, state.error)) : null;
-    return el("div", { class: "c gcell", role: "rowheader" }, el("div", { class: "rn" }, label, input, save, cancel, error));
+    return el("div", { class: "c gcell", role: "rowheader", "aria-colspan": "2" }, el("div", { class: "rn" }, label, input, save, cancel, error));
   }
 
   // ----- Restore -----
@@ -547,7 +547,7 @@ export function createBucketsPage(ctx: BucketsContext) {
         if (menuFor?.group.id === group.id) closeMenu(true);
         else openMenu(group, more);
       });
-      row.append(el("div", { class: "c gcell", role: "rowheader" }, grip(), el("span", { class: "gname" }, group.name), el("span", { class: "gcount" }, String(buckets.length)), more));
+      row.append(el("div", { class: "c gcell", role: "rowheader", "aria-colspan": compact.matches ? undefined : "2" }, grip(), el("span", { class: "gname" }, group.name), el("span", { class: "gcount" }, String(buckets.length)), more));
     }
     appendAll(row,
       el("div", { class: "c det", role: "cell" }),

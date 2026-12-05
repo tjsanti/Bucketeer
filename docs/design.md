@@ -7,6 +7,7 @@ Bucketeer's approved visual and interaction design is called **Watercolour**. It
 - **Full detail:** displayed names, amounts, dates and descriptions wrap rather than truncate. Rows, labels, buttons and dialog headings grow to contain their text; long words may break when necessary. Monetary amounts stay together when the available width permits. Lists and dialog bodies scroll vertically to keep all content reachable. Editable single-line fields scroll to the caret. Ellipsis truncation, line clamping and silent clipping are outside this design.
 - **Type:**
   - Nunito (700/800) for headings, the month title and group names.
+  - Headings use 1.4 line spacing so wrapped titles remain comfortably readable.
   - Figtree (400–700) for body text and all money, using `font-variant-numeric: tabular-nums`.
   - Bundle both fonts with the app (both are OFL). Do not load them from Google Fonts: the app is self-hosted behind a VPN.
 - **Tokens:** CSS custom properties. They are in the `:root` and `:root[data-theme="dark"]` blocks of `src/ui/styles.css`.

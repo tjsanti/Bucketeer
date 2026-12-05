@@ -822,6 +822,12 @@ dialog.sheet::backdrop { background: var(--scrim); }
   .btable [role="row"] { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.25fr) 100px 104px 116px; }
   .btable .c.spent { padding-left: var(--s-2); }
 }
+@media (min-width: 761px) {
+  .btable .brow .det, .btable .bname, .btable .gcell { padding-block: 6px; }
+  .brow.is-goal .det { gap: 2px; line-height: 18px; }
+  .bgroup .gcell { grid-column: 1 / 3; }
+  .bgroup .c.det { display: none; }
+}
 .btable .c.go, .btable .c.ctl { display: none; }
 /* Rows with a grip start a little further in; the grip lives in that gutter */
 .btable .bname, .btable .gcell { padding-left: 6px; }
@@ -936,8 +942,6 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .rn .input { height: 36px; width: min(260px, 100%); flex: 1 1 160px; font-family: var(--font-display); font-weight: var(--fw-heavy); font-size: var(--fs-md); }
 .rn .mv { width: 36px; height: 36px; }
 .rn-err { overflow-wrap: anywhere; flex-basis: 100%; display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text); }
-.bgroup.renaming .gcell { grid-column: 1 / 3; }
-.bgroup.renaming .c.det { display: none; }
 /* Group actions menu */
 .gmenu { position: fixed; z-index: 75; min-width: 220px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow-y: auto; padding: 4px; border-radius: var(--r-md); background: var(--surface-raised); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; }
 .gmenu button { overflow-wrap: anywhere; flex-shrink: 0; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; text-align: left; font-weight: var(--fw-medium); cursor: pointer; color: var(--text); }
@@ -1025,9 +1029,6 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   .sheet.top .arch-prev { padding: 6px 12px; gap: 2px; }
   .sheet.top .sheet-footer { padding-top: 8px; padding-bottom: 8px; gap: 4px; }
   .sheet.top .seg > button { min-height: 44px; }
-  /* Goal detail grows above its monthly share. Whole-pixel lines keep the row and cards on whole pixels. */
-  .brow.is-goal .det { gap: 2px; padding-block: 5px; line-height: 18px; }
-  .btable .brow .det, .btable .bname, .btable .gcell { padding-block: 6px; }
 }
 
 /* ==========================================================================

@@ -33,12 +33,17 @@ test("long names and transaction details stay readable across pages, pickers and
       assert.equal(await page.locator(".bs-name").textContent(), budgetName);
       await assertFullText(page.locator("#budget-button"), `${width}px: budget switch`);
       await assertFullText(page.locator(".bgroup .gcell"), `${width}px: group names`);
+      assert.equal(await page.locator(".bgroup .gcell").getAttribute("aria-colspan"), width > 760 ? "2" : null);
       await assertFullText(page.locator(".brow .bname, .brow .det"), `${width}px: bucket names and details`);
+      await assertFullText(page.locator(".brow .spent, .brow .avail"), `${width}px: Spent and Available`);
       await assertFullText(page.locator(".atable .payee"), `${width}px: Recent activity payee`);
       if (width >= 1140) await assertFullText(page.locator(".acct-list .row"), `${width}px: sidebar account`);
       assert.equal(await noHorizontalScroll(page), true);
 
       if (width > 760) {
+        const groupBox = (await page.locator(".bgroup .gcell").boundingBox())!;
+        const nameBox = (await page.locator(".brow .bname").first().boundingBox())!;
+        assert.ok(groupBox.width > nameBox.width, `${width}px: group names use the free detail column`);
         const pill = page.locator(".brow", { hasText: bucketName }).getByRole("textbox");
         await pill.fill("-200");
         const refusal = page.locator(".pnote");
@@ -84,6 +89,7 @@ test("long names and transaction details stay readable across pages, pickers and
       await open(`accounts/${account.id}`);
       await assertFullText(page.locator(".page-row"), `${width}px: account heading`);
       await assertFullText(page.locator(".reg .rrow .payee"), `${width}px: register payee and phone details`);
+      await assertFullText(page.locator(".reg .rrow .amt, .reg .rrow .bal"), `${width}px: register amounts and balances`);
       if (width > 760) {
         assert.equal(await page.locator(".reg .rrow .memo").textContent(), memo);
         await assertFullText(page.locator(".reg .rrow .cat, .reg .rrow .memo"), `${width}px: register category and memo`);

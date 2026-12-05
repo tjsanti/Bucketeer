@@ -21,7 +21,12 @@ export async function assertFullText(nodes: Locator, where: string): Promise<voi
         range.setStart(text, word.index);
         range.setEnd(text, word.index + word[0].length);
         const rects = [...range.getClientRects()];
-        if (/^−?\$[\d,]+\.\d{2}$/.test(word[0])) moneyLines.push(rects.length);
+        if (/^[+−-]?\$?[\d,]+\.\d{2}$/.test(word[0])) {
+          const font = getComputedStyle(text.parentElement);
+          const context = document.createElement("canvas").getContext("2d")!;
+          context.font = `${font.fontStyle} ${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
+          if (context.measureText(word[0]).width <= room.right - room.left + 1) moneyLines.push(rects.length);
+        }
         for (const rect of rects) {
           const clips: string[] = [];
           for (let parent: HTMLElement | null = text.parentElement; parent; parent = parent.parentElement) {
