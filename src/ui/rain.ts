@@ -55,15 +55,9 @@ function previewBody(plan: RainPlan, month: string, readyToAssign: number, bucke
 
 const submitLabel = (plan: RainPlan) => plan.fills.length === 0 ? "Done" : `Rain ${money(plan.total)}`;
 
-/** Loads the dry run and opens the preview. A failed load leaves the page as it was and reports through `onError`. */
-export async function openRainPreview(ctx: RainContext, onError: (error: unknown) => void): Promise<void> {
-  let plan: RainPlan;
-  try {
-    plan = await ctx.client.planRain(ctx.budget.id, ctx.month);
-  } catch (error) {
-    onError(error);
-    return;
-  }
+/** Loads the dry run and opens the preview. A failed load leaves the page as it was and rejects. */
+export async function openRainPreview(ctx: RainContext): Promise<void> {
+  let plan = await ctx.client.planRain(ctx.budget.id, ctx.month);
 
   let dialog: HTMLDialogElement | undefined;
   // Confirming sends the plan shown. If the server's plan has changed since (rain_changed), nothing rains: the

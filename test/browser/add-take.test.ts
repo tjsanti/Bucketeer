@@ -415,9 +415,14 @@ test("a step that fails after the pill's change is saved is reported on the page
   const { budgetId } = await household(app.url);
   await openBuckets(page, app.url, budgetId);
 
-  // Once the change is saved, the page's redraw gets a month it can't draw, so a step after the save throws.
+  // Once the change is saved, the page's redraw gets a month it can't draw, so a step after the save throws. The
+  // flag is set before the page sees the save's response, so the redraw's request always finds it.
   let saved = false;
-  page.on("requestfinished", (request) => { if (request.url().endsWith("/assign")) saved = true; });
+  await page.route("**/api/buckets/*/assign", async (route) => {
+    const response = await route.fetch();
+    saved = true;
+    await route.fulfill({ response });
+  });
   await page.route(`**/api/budgets/${budgetId}/months/*`, async (route) => {
     if (saved) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
     else await route.continue();
@@ -426,7 +431,6 @@ test("a step that fails after the pill's change is saved is reported on the page
   await pill(page, "Fuel").press("Enter");
 
   const note = page.locator(".page > .note");
-  await eventually(async () => assert.notEqual(compact(await note.textContent()), "", "The failure shows in the page's note."));
-  assert.equal(await note.getAttribute("role"), "alert");
+  await eventually(async () => assert.equal(compact(await note.textContent()), "Something went wrong. Reload to try again.", "The failure shows in the page's note."));
   assert.deepEqual(app.pageErrors, [], "No failure is left unhandled.");
 });

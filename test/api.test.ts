@@ -429,7 +429,8 @@ test("HTTP files transactions to buckets, refuses archived ones, and serves paye
   }
 });
 
-test("HTTP logs a failure while answering an error, ends the request and keeps serving", async (t) => {
+// A request the server never ends would leave fetch waiting forever, so the test has a limit.
+test("HTTP logs a failure while answering an error, ends the request and keeps serving", { timeout: 10_000 }, async (t) => {
   const core = openBucketeer(":memory:");
   t.after(() => core.close());
   // An error code the API has no status for makes answering it throw, inside the handler's own catch.

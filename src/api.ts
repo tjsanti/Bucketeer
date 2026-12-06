@@ -100,8 +100,12 @@ export function createApi(core: Bucketeer) {
     handle(core, request, response).catch((error: unknown) => {
       // Answering the error failed too: log it and end the request, cutting it off if the reply had begun.
       console.error(error);
-      if (response.headersSent) response.destroy();
-      else internalError(response);
+      try {
+        if (response.headersSent) response.destroy();
+        else internalError(response);
+      } catch {
+        response.destroy();
+      }
     });
   });
 }

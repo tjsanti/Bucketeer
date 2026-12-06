@@ -714,7 +714,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       refresh: () => refresh(), snack: ctx.snack,
       returnFocus: () => find(".btn-rain") ?? find("h1"),
       layer: () => find(".rain-layer"),
-    }, (error) => setNote(note, messageOf(error))), note);
+    }), note);
   }
 
   function render(next: BucketsData): void {
