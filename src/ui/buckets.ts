@@ -181,8 +181,9 @@ export function createBucketsPage(ctx: BucketsContext) {
   }
 
   /**
-   * Redraws after a write that has saved. Never throws: if the table cannot be read, the page keeps what
-   * it last showed and says the change was saved. Returns whether the table was redrawn.
+   * Redraws after a write that has saved. If the table cannot be read, the page keeps what it last showed
+   * and says the change was saved; a failure drawing what was read still throws. Returns whether the table
+   * was redrawn.
    */
   async function refresh(focusBucketId?: string): Promise<boolean> {
     let next: BucketsData;
