@@ -1,6 +1,6 @@
 // Modal dialogs and form controls. A <dialog> opened with showModal() gives the focus trap and
 // Escape for free; on a phone the stylesheet turns it into a bottom sheet.
-import { el, icon, messageOf, setNote, withVars } from "./dom.js";
+import { el, icon, messageOf, reportFailure, setNote, withVars } from "./dom.js";
 import type { Child } from "./dom.js";
 
 let nextId = 0;
@@ -102,7 +102,7 @@ export interface SheetOptions {
 export interface Sheet {
   dialog: HTMLDialogElement;
   /** Runs an action with the controls disabled; a thrown error becomes the dialog note, success closes the dialog. */
-  run(action: () => Promise<void>): Promise<void>;
+  run(action: () => Promise<void>): void;
   close(): void;
 }
 
@@ -133,37 +133,41 @@ export function openSheet(options: SheetOptions): Sheet {
   const sheet: Sheet = {
     dialog,
     close: () => dialog.close(),
-    async run(action) {
-      if (busy) return;
-      busy = true;
-      let focused = document.activeElement instanceof HTMLElement && dialog.contains(document.activeElement) ? document.activeElement : null;
-      clearInvalid();
-      form.setAttribute("aria-busy", "true");
-      fields.disabled = closeButton.disabled = submitButton.disabled = true;
-      try {
-        await action();
-        dialog.close();
-      } catch (error) {
-        setNote(note, messageOf(error));
-        const bad = error instanceof FieldError ? error.field : options.fieldFor?.(error) ?? null;
-        if (bad?.isConnected) {
-          bad.setAttribute("aria-invalid", "true");
-          bad.setAttribute("aria-describedby", noteId);
-          focused = bad;
-        }
-      } finally {
-        busy = false;
-        form.removeAttribute("aria-busy");
-        fields.disabled = closeButton.disabled = submitButton.disabled = false;
-        if (dialog.open) focused?.focus();
-      }
+    run(action) {
+      reportFailure(attempt(action), note);
     },
   };
+
+  async function attempt(action: () => Promise<void>): Promise<void> {
+    if (busy) return;
+    busy = true;
+    let focused = document.activeElement instanceof HTMLElement && dialog.contains(document.activeElement) ? document.activeElement : null;
+    clearInvalid();
+    form.setAttribute("aria-busy", "true");
+    fields.disabled = closeButton.disabled = submitButton.disabled = true;
+    try {
+      await action();
+      dialog.close();
+    } catch (error) {
+      setNote(note, messageOf(error));
+      const bad = error instanceof FieldError ? error.field : options.fieldFor?.(error) ?? null;
+      if (bad?.isConnected) {
+        bad.setAttribute("aria-invalid", "true");
+        bad.setAttribute("aria-describedby", noteId);
+        focused = bad;
+      }
+    } finally {
+      busy = false;
+      form.removeAttribute("aria-busy");
+      fields.disabled = closeButton.disabled = submitButton.disabled = false;
+      if (dialog.open) focused?.focus();
+    }
+  }
 
   fields.append(...options.body(sheet).filter((child): child is Node | string => !!child));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    void sheet.run(() => options.submit(sheet));
+    sheet.run(() => options.submit(sheet));
   });
   function clearInvalid(): void {
     setNote(note, null);

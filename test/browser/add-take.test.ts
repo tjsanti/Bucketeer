@@ -408,3 +408,25 @@ for (const scheme of ["light", "dark"] as const) {
     assert.deepEqual(app.pageErrors, []);
   });
 }
+
+test("a step that fails after the pill's change is saved is reported on the page", { timeout: 60_000 }, async (t) => {
+  const app = await openApp(t);
+  const { page } = app;
+  const { budgetId } = await household(app.url);
+  await openBuckets(page, app.url, budgetId);
+
+  // Once the change is saved, the page's redraw gets a month it can't draw, so a step after the save throws.
+  let saved = false;
+  page.on("requestfinished", (request) => { if (request.url().endsWith("/assign")) saved = true; });
+  await page.route(`**/api/budgets/${budgetId}/months/*`, async (route) => {
+    if (saved) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+    else await route.continue();
+  });
+  await pill(page, "Fuel").fill("20");
+  await pill(page, "Fuel").press("Enter");
+
+  const note = page.locator(".page > .note");
+  await eventually(async () => assert.notEqual(compact(await note.textContent()), "", "The failure shows in the page's note."));
+  assert.equal(await note.getAttribute("role"), "alert");
+  assert.deepEqual(app.pageErrors, [], "No failure is left unhandled.");
+});

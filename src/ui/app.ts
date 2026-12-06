@@ -8,7 +8,7 @@ import { createClient } from "../client.js";
 import type { Account, Budget, MonthRange } from "../core/index.js";
 import { createAccountsPage } from "./accounts.js";
 import { createBucketsPage } from "./buckets.js";
-import { byId, el, messageOf, setNote } from "./dom.js";
+import { byId, el, messageOf, reportFailure, setNote } from "./dom.js";
 import { createMonthHeader } from "./month-header.js";
 import { createRegisterPage } from "./register.js";
 import { RECENT_LIMIT, recentActivity } from "./recent-activity.js";
@@ -44,13 +44,10 @@ function rememberBudget(id: string): void {
 }
 
 const shell = createShell({
-  navigate: (path) => void navigate(path),
+  navigate: (path) => reportFailure(navigate(path), showProblem),
   newBudget: () => openBudgetSheet(),
   renameBudget: () => { if (current) openBudgetSheet(current); },
-  undoFailed: (message) => {
-    const note = main.querySelector<HTMLElement>(".page > .note");
-    if (note) setNote(note, message);
-  },
+  undoFailed: showProblem,
 });
 
 interface Side {
@@ -94,7 +91,7 @@ function monthHeader(range: MonthRange, month: string) {
     choose(next, from) {
       chosenMonth = next;
       monthFocus = from;
-      void navigate(window.location.pathname);
+      reportFailure(navigate(window.location.pathname), showProblem);
     },
   });
 }
@@ -126,11 +123,18 @@ function openBudgetSheet(existing?: Budget): void {
   });
 }
 
+/** Shows a failure nothing else handled: in the page's note, or as the page when it has none. */
+function showProblem(message: string): void {
+  const note = main.querySelector<HTMLElement>(".page > .note");
+  if (note) setNote(note, message);
+  else showMessage("Something went wrong", message);
+}
+
 function showMessage(title: string, message: string, retry = true): void {
   const note = el("div", { class: "note", role: "alert" });
   setNote(note, message);
   const retryButton = el("button", { class: "btn btn-secondary", type: "button" }, "Try again");
-  retryButton.addEventListener("click", () => void route());
+  retryButton.addEventListener("click", () => reportFailure(route(), showProblem));
   main.replaceChildren(el("div", { class: "page" }, el("div", { class: "page-row" }, el("h1", {}, title)), note, retry ? retryButton : null));
   document.title = `${title} · Bucketeer`;
 }
@@ -143,9 +147,7 @@ function showFirstRun(): void {
   const fields = el("fieldset", { class: "sheet-fields" }, name.root);
   const form = el("form", { class: "start-form", novalidate: true }, fields, note, submit);
   form.addEventListener("input", () => setNote(note, null));
-  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- the handler catches every error and shows it
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
+  async function create(): Promise<void> {
     setNote(note, null);
     fields.disabled = submit.disabled = true;
     form.setAttribute("aria-busy", "true");
@@ -158,6 +160,10 @@ function showFirstRun(): void {
       fields.disabled = submit.disabled = false;
       input.focus();
     }
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    reportFailure(create(), note);
   });
   main.replaceChildren(el("div", { class: "page" }, el("section", { class: "start card" }, el("h1", {}, "Start a budget"), form)));
   document.title = "Bucketeer";
@@ -305,7 +311,7 @@ async function route(): Promise<void> {
       monthHeader: header.root,
       today: range.today,
       snack: shell.showSnack,
-      navigate: (target) => void navigate(target),
+      navigate: (target) => reportFailure(navigate(target), showProblem),
       async refresh() {
         try {
           const [next, nextBalances] = await Promise.all([loadSide(budget.id), client.accountBalances(budget.id, month)]);
@@ -333,5 +339,5 @@ async function route(): Promise<void> {
   }
 }
 
-window.addEventListener("popstate", () => void route());
+window.addEventListener("popstate", () => reportFailure(route(), showProblem));
 await route();

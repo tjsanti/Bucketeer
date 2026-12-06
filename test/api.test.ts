@@ -5,7 +5,8 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { createApi } from "../src/api.js";
 import { createClient } from "../src/client.js";
-import { openBucketeer } from "../src/core/index.js";
+import { BudgetError, openBucketeer } from "../src/core/index.js";
+import type { BudgetErrorCode } from "../src/core/index.js";
 
 test("HTTP exposes the core and returns useful errors for invalid requests", async () => {
   const core = openBucketeer(":memory:");
@@ -426,4 +427,26 @@ test("HTTP files transactions to buckets, refuses archived ones, and serves paye
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     core.close();
   }
+});
+
+test("HTTP logs a failure while answering an error, ends the request and keeps serving", async (t) => {
+  const core = openBucketeer(":memory:");
+  t.after(() => core.close());
+  // An error code the API has no status for makes answering it throw, inside the handler's own catch.
+  const broken = { ...core, listBudgets: () => { throw new BudgetError("unknown" as BudgetErrorCode, "Broken."); } };
+  const logged: unknown[] = [];
+  t.mock.method(console, "error", (error: unknown) => { logged.push(error); });
+  const server = createApi(broken);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const url = `http://127.0.0.1:${address.port}`;
+
+  const failed = await fetch(`${url}/api/budgets`);
+  assert.equal(failed.status, 500);
+  assert.equal((await failed.json()).error.code, "internal_error");
+  assert.ok(logged.some((error) => error instanceof RangeError), logged.map(String).join(" | "));
+  assert.equal((await fetch(`${url}/health`)).status, 200, "The server still answers.");
 });

@@ -48,3 +48,15 @@ export function messageOf(error: unknown): string {
 export function setNote(target: HTMLElement, message: string | null): void {
   target.replaceChildren(...(message ? [icon("alert", "sm"), el("span", {}, message)] : []));
 }
+
+/**
+ * Lets go of async work an event started, which nothing else would wait for, and shows a failure the work didn't
+ * handle itself: in `report`, as a note element or a function that takes the message.
+ */
+export function reportFailure(work: Promise<unknown>, report: HTMLElement | ((message: string) => void)): void {
+  work.catch((error: unknown) => {
+    const message = messageOf(error);
+    if (typeof report === "function") report(message);
+    else setNote(report, message);
+  });
+}

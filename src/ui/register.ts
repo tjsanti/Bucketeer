@@ -9,7 +9,7 @@ import { lastDayOf } from "../core/months.js";
 import { BudgetError } from "../core/types.js";
 import { categoryDot, categoryLabel, categoryPicker, sameCategory, transferLabel } from "./category-picker.js";
 import type { CategoryPicker } from "./category-picker.js";
-import { el, icon, messageOf, setNote } from "./dom.js";
+import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
 import { returnFocusOnClose, segmented, uid } from "./sheet.js";
 import { SplitError, splitLines } from "./split-lines.js";
 import type { SplitLines } from "./split-lines.js";
@@ -457,7 +457,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       }
     });
   }
-  onKeys(entry, () => void saveEntry(), () => {
+  onKeys(entry, () => reportFailure(saveEntry(), note), () => {
     entryDraft.load(null);
     setNote(note, null);
   });
@@ -473,10 +473,10 @@ export function createRegisterPage(ctx: RegisterContext) {
     editor.draft.load(transaction);
     editor.node.dataset.id = transaction.id;
     editing = { id: transaction.id, node: editor.node, draft: editor.draft };
-    const doSave = () => void saveEdit(transaction, editor.draft, editor.node);
+    const doSave = () => reportFailure(saveEdit(transaction, editor.draft, editor.node), note);
     save.addEventListener("click", doSave);
     cancel.addEventListener("click", () => stopEdit(true));
-    del.addEventListener("click", () => void remove(transaction, editor.node));
+    del.addEventListener("click", () => reportFailure(remove(transaction, editor.node), note));
     onKeys(editor.node, doSave, () => stopEdit(true));
     paint();
     editor.draft.payee.focus();
@@ -561,7 +561,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     const setStatus = (kind: "ok" | "err", message: string, undo?: () => Promise<void>) => {
       status.className = `sstat ${kind}`;
       const undoButton = undo ? el("button", { class: "btn btn-quiet sm", type: "button" }, "Undo") : null;
-      undoButton?.addEventListener("click", () => void run(async () => {
+      undoButton?.addEventListener("click", () => run(async () => {
         await undo!();
         setStatus("ok", `Undid ${lastSaved}.`);
         draft.amount.focus();
@@ -591,7 +591,11 @@ export function createRegisterPage(ctx: RegisterContext) {
     draft.load(transaction);
 
     let running = false;
-    async function run(work: () => Promise<void>): Promise<void> {
+    function run(work: () => Promise<void>): void {
+      reportFailure(attempt(work), (message) => setStatus("err", message));
+    }
+
+    async function attempt(work: () => Promise<void>): Promise<void> {
       if (running) return;
       running = true;
       form.setAttribute("aria-busy", "true");
@@ -644,9 +648,9 @@ export function createRegisterPage(ctx: RegisterContext) {
 
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      void run(() => transaction ? saveExisting(transaction) : saveNew(false));
+      run(() => transaction ? saveExisting(transaction) : saveNew(false));
     });
-    secondary.addEventListener("click", () => void run(async () => {
+    secondary.addEventListener("click", () => run(async () => {
       if (!transaction) return saveNew(true);
       const undo = await deleteWithUndo(transaction);
       await ctx.refresh();

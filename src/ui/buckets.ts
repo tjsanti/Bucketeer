@@ -8,7 +8,7 @@ import { formatMoney } from "../core/money.js";
 import { describeChange } from "./add-take.js";
 import { openBucketSheet } from "./bucket-sheet.js";
 import { monthLabel, openBucketDialog } from "./bucket-dialog.js";
-import { el, icon, messageOf, setNote, withVars } from "./dom.js";
+import { el, icon, messageOf, reportFailure, setNote, withVars } from "./dom.js";
 import { openRainPreview, rainButton } from "./rain.js";
 import { textInput, uid } from "./sheet.js";
 import { createPills } from "./pill.js";
@@ -241,6 +241,7 @@ export function createBucketsPage(ctx: BucketsContext) {
   const pills = createPills({
     readyToAssign: () => month.summary.readyToAssign,
     apply: changeMoney,
+    failed: (message) => setNote(note, message),
     previewReady(cents) {
       const figure = strip.querySelector<HTMLElement>(".ready-figure");
       if (!figure) return;
@@ -354,7 +355,7 @@ export function createBucketsPage(ctx: BucketsContext) {
 
   const reorder = attachReorder(content, {
     layout,
-    move: (key, to, dir) => void move(key, to, dir),
+    move: (key, to, dir) => reportFailure(move(key, to, dir), note),
     atEdge: (key, dir) => ctx.announce(`${key.kind === "group" ? `${nameOf(key)} group` : nameOf(key)} is already ${dir < 0 ? "first" : "last"}.`),
     dragStarted: () => closeMenu(false),
   });
@@ -375,7 +376,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       ["plus", `Add bucket to ${group.name}`, () => openAdd(group.id, button)],
       ["pencil", "Rename group", () => startRename(group)],
     ];
-    if (activeIn(group.id).length === 0) items.push(["trash", "Delete group", () => void deleteGroup(group)]);
+    if (activeIn(group.id).length === 0) items.push(["trash", "Delete group", () => reportFailure(deleteGroup(group), note)]);
     menu.setAttribute("aria-label", `${group.name} group`);
     menu.replaceChildren(...items.map(([glyph, text, run]) => {
       const item = el("button", { type: "button", role: "menuitem", tabindex: "-1" }, icon(glyph), el("span", {}, text));
@@ -494,11 +495,11 @@ export function createBucketsPage(ctx: BucketsContext) {
     }
     input.addEventListener("input", () => { state.draft = input.value; });
     input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") { event.preventDefault(); void commitRename(); }
+      if (event.key === "Enter") { event.preventDefault(); reportFailure(commitRename(), note); }
       else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelRename(); }
     });
     const save = el("button", { class: "mv", type: "button", "aria-label": "Save group name" }, icon("check"));
-    save.addEventListener("click", () => void commitRename());
+    save.addEventListener("click", () => reportFailure(commitRename(), note));
     const cancel = el("button", { class: "mv", type: "button", "aria-label": "Cancel" }, icon("x"));
     cancel.addEventListener("click", cancelRename);
     const label = el("label", { class: "sr-only", for: input.id }, "Group name");
@@ -658,7 +659,7 @@ export function createBucketsPage(ctx: BucketsContext) {
   function renderArchived(archived: Bucket[]): HTMLElement {
     const list = el("ul", {}, ...archived.map((bucket) => {
       const button = el("button", { class: "btn btn-quiet", type: "button", "aria-label": `Restore ${bucket.name}` }, "Restore");
-      button.addEventListener("click", () => void restore(bucket, button));
+      button.addEventListener("click", () => reportFailure(restore(bucket, button), note));
       const group = table.groups.find((g) => g.id === bucket.groupId);
       const meta = [group?.name, `Archived ${archivedDay(bucket.archivedAt)}`].filter(Boolean).join(" · ");
       return el("li", {}, dot(bucket.colour), el("span", { class: "an" }, el("strong", {}, bucket.name), el("small", {}, meta)), button);
@@ -708,12 +709,12 @@ export function createBucketsPage(ctx: BucketsContext) {
 
   function openRain(): void {
     closeMenu(false);
-    void openRainPreview({
+    reportFailure(openRainPreview({
       client, budget, month: month.summary.month, readyToAssign: month.summary.readyToAssign, buckets: month.buckets,
       refresh: () => refresh(), snack: ctx.snack,
       returnFocus: () => find(".btn-rain") ?? find("h1"),
       layer: () => find(".rain-layer"),
-    }, (error) => setNote(note, messageOf(error)));
+    }, (error) => setNote(note, messageOf(error))), note);
   }
 
   function render(next: BucketsData): void {
