@@ -1,13 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { engines, launchContext, ready, startServer } from "../test/browser/launch.ts";
-import { seedRichBudget } from "../test/browser/seed.ts";
+import { engines, launchContext, ready } from "../test/browser/launch.ts";
+import { startDemo } from "./demo-server.ts";
 import { distIsStale } from "./stale-dist.ts";
 
-const usage = `Screenshots the built app with a seeded budget of the main bucket and transaction states (test/browser/seed.ts).
+const usage = `Screenshots the built app with the fixed sample budget (scripts/sample-budget.ts), whose today is always the same.
 
   npm run screenshot -- [options]
 
@@ -90,16 +89,16 @@ if (distIsStale(process.cwd())) {
   }
 }
 
-// Exiting on these signals stops the server too (see startServer).
 process.once("SIGHUP", () => process.exit(129));
 process.once("SIGINT", () => process.exit(130));
 process.once("SIGTERM", () => process.exit(143));
 const cleanup: (() => unknown)[] = [];
 const teardown = { after: (fn: () => unknown) => { cleanup.push(fn); } };
 try {
-  const url = await startServer(teardown);
-  const { createClient } = await import(pathToFileURL(resolve("dist/client.js")).href) as typeof import("../src/client.js");
-  const seeded = await seedRichBudget(createClient(url));
+  const demo = await startDemo({ data: "sample" });
+  teardown.after(() => demo.close());
+  const { url } = demo;
+  const seeded = demo.sample ?? fail("The demo server seeded no budget.");
   const paths: Record<string, string> = {
     buckets: `/budgets/${seeded.budget.id}/buckets`,
     accounts: `/budgets/${seeded.budget.id}/accounts`,

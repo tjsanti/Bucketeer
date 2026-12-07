@@ -126,13 +126,19 @@ function openBudgetSheet(existing?: Budget): void {
   });
 }
 
+// A test copy's label leads every title, so its tabs can't pass for the real budget (ApiOptions.label in src/api.ts).
+const label = document.querySelector(".instance")?.textContent;
+function setTitle(title: string): void {
+  document.title = label ? `${label} · ${title}` : title;
+}
+
 function showMessage(title: string, message: string, retry = true): void {
   const note = el("div", { class: "note", role: "alert" });
   setNote(note, message);
   const retryButton = el("button", { class: "btn btn-secondary", type: "button" }, "Try again");
   retryButton.addEventListener("click", () => void route());
   main.replaceChildren(el("div", { class: "page" }, el("div", { class: "page-row" }, el("h1", {}, title)), note, retry ? retryButton : null));
-  document.title = `${title} · Bucketeer`;
+  setTitle(`${title} · Bucketeer`);
 }
 
 function showFirstRun(): void {
@@ -160,7 +166,7 @@ function showFirstRun(): void {
     }
   });
   main.replaceChildren(el("div", { class: "page" }, el("section", { class: "start card" }, el("h1", {}, "Start a budget"), form)));
-  document.title = "Bucketeer";
+  setTitle("Bucketeer");
   input.focus();
 }
 
@@ -254,7 +260,7 @@ async function route(): Promise<void> {
       page.render({ account, accounts: side.accounts, ...first });
       main.replaceChildren(page.root);
       restoreMonthFocus(header);
-      document.title = `${account.name} · ${budget.name} · Bucketeer`;
+      setTitle(`${account.name} · ${budget.name} · Bucketeer`);
       return;
     }
 
@@ -288,7 +294,7 @@ async function route(): Promise<void> {
       page.root.append(recentActivity({ transactions: recent, accounts: side.accounts, table: first.table, showAccount: false }) ?? "");
       main.replaceChildren(page.root);
       restoreMonthFocus(header);
-      document.title = `Buckets · ${budget.name} · Bucketeer`;
+      setTitle(`Buckets · ${budget.name} · Bucketeer`);
       return;
     }
 
@@ -323,7 +329,7 @@ async function route(): Promise<void> {
     page.root.append(recentActivity({ transactions: recent, accounts: side.accounts, table, showAccount: true }) ?? "");
     main.replaceChildren(page.root);
     restoreMonthFocus(header);
-    document.title = `Accounts · ${budget.name} · Bucketeer`;
+    setTitle(`Accounts · ${budget.name} · Bucketeer`);
   } catch (error) {
     if (stale()) return;
     showSide(null);
