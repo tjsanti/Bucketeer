@@ -11,9 +11,8 @@ interface Asset {
 }
 
 const revalidate = "no-cache";
-const page = "./ui/index.html";
 const assets = new Map<string, Asset>([
-  ["/", { file: page, type: "text/html; charset=utf-8", cache: revalidate }],
+  ["/", { file: "./ui/index.html", type: "text/html; charset=utf-8", cache: revalidate }],
   ["/ui/styles.css", { file: "./ui/styles.css", type: "text/css; charset=utf-8", cache: revalidate }],
   ["/client.js", { file: "./client.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
   // Shared with the browser: money.js imports types.js at runtime.
@@ -51,13 +50,6 @@ async function readAsset(path: string): Promise<Buffer> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HttpError(404, "not_found", "Route not found.");
     throw error;
   }
-}
-
-const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
-
-/** The page with a banner of `label` above the app, which the app also puts in its titles. */
-function labelPage(html: Buffer, label: string): Buffer {
-  return Buffer.from(html.toString().replace("<body>", `<body>\n    <p class="instance" role="note">${escapeHtml(label)}</p>`));
 }
 
 class HttpError extends Error {
@@ -99,12 +91,7 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
   }
 }
 
-export interface ApiOptions {
-  /** Names a copy that isn't the real budget, such as a test copy; shown in a banner and every page's title. */
-  label?: string;
-}
-
-export function createApi(core: Bucketeer, options: ApiOptions = {}) {
+export function createApi(core: Bucketeer) {
   // eslint-disable-next-line @typescript-eslint/no-misused-promises -- the handler catches every error and answers it
   return createServer(async (request, response) => {
     response.setHeader("x-content-type-options", "nosniff");
@@ -317,8 +304,7 @@ export function createApi(core: Bucketeer, options: ApiOptions = {}) {
       }
       const asset = findAsset(pathname);
       if (asset && (request.method === "GET" || request.method === "HEAD")) {
-        const file = await readAsset(asset.file);
-        const content = options.label && asset.file === page ? labelPage(file, options.label) : file;
+        const content = await readAsset(asset.file);
         response.writeHead(200, { "content-type": asset.type, "cache-control": asset.cache });
         response.end(request.method === "HEAD" ? undefined : content);
         return;

@@ -209,7 +209,7 @@ To try a branch beside the app you use, run a test copy:
 npm run demo
 ```
 
-It serves the fixed sample budget in `scripts/sample-budget.ts` from a throwaway in-memory database, on a free port, with "Test copy" and the branch name in a banner and every page title. Its today is always 2026-10-15, so it looks the same on every run. `--data empty` starts it with no budget, `--host` sets the address it listens on, and `--port` fixes its port. Ctrl-C stops it and discards its data. `npm run screenshot` uses the same sample budget.
+It serves the fixed sample budget in `scripts/sample-budget.ts` from a throwaway in-memory database, on a free port, running the branch's own build unchanged. Its today is always 2026-10-15, so it looks the same on every run. `--data empty` starts it with no budget, `--host` sets the address it listens on, and `--port` fixes its port. Ctrl-C stops it and discards its data. `npm run screenshot` uses the same sample budget.
 
 To run without Docker during development:
 

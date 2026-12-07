@@ -4,14 +4,12 @@ import { pathToFileURL } from "node:url";
 import { SAMPLE_TODAY, seedSampleBudget } from "./sample-budget.ts";
 import type { SampleBudget } from "./sample-budget.ts";
 
-// Shared by `npm run demo` and the screenshot script. Node runs these scripts from their .ts files with types
-// stripped, so the app itself comes from dist, which the caller has built.
+// Shared by `npm run demo` and the screenshot script. The app is the current directory's own build in dist, run
+// unchanged: only its database (in memory) and its clock (SAMPLE_TODAY) differ from `npm start`.
 
 export interface DemoOptions {
   /** "sample" seeds the fixed sample budget (scripts/sample-budget.ts); "empty" starts with no budget. */
   data: "sample" | "empty";
-  /** Shown in the page title and a banner, so the copy can't pass for the real budget. */
-  label?: string;
   host?: string;
   /** 0, the default, picks a free port. */
   port?: number;
@@ -48,7 +46,7 @@ export async function startDemo(options: DemoOptions): Promise<Demo> {
   const { createClient } = await dist("client.js") as typeof import("../src/client.js");
 
   const core = openBucketeer(":memory:", { now: sampleClock(), timeZone: "UTC" });
-  const server = createApi(core, options.label ? { label: options.label } : {});
+  const server = createApi(core);
   const closeGracefully = trackGracefulClose(server);
   server.listen(options.port ?? 0, options.host ?? "127.0.0.1");
   await Promise.race([once(server, "listening"), once(server, "error").then(([error]) => { core.close(); throw error; })]);

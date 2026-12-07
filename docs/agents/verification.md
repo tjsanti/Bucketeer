@@ -4,7 +4,7 @@ Use the change in a running test copy the way a user would, then put the proof i
 
 ## 1. Start a test copy
 
-From the branch's worktree, run `npm run demo` in the background and open the URL it prints. It builds first if `dist` is stale. The copy is the fixed sample budget (`scripts/sample-budget.ts`), its today is always 2026-10-15, and every page carries a "Test copy · <branch>" banner. Each copy picks its own free port, so copies of several branches run beside the real app at once. Rebuild and restart it after changing `src`; its data resets on every start. Options: `npm run demo -- --help`.
+From the branch's worktree, run `npm run demo` in the background and open the URL it prints. It runs that worktree's own build, unchanged, building first if `dist` is stale: verify the code that will ship, never a copy patched for testing. The copy is the fixed sample budget (`scripts/sample-budget.ts`) and its today is always 2026-10-15. Each copy picks its own free port, so copies of several branches run beside the real app at once. Rebuild and restart it after changing `src`; its data resets on every start. Options: `npm run demo -- --help`.
 
 ## 2. Use the change
 

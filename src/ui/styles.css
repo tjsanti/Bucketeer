@@ -182,9 +182,6 @@
   --snack-text: #FFFFFF;
   --snack-action: #9FDDEE;
   --snack-icon: #8FE0B4;
-  /* The banner that marks a test copy (ApiOptions.label in src/api.ts) */
-  --instance-bg: #F2C94C;
-  --instance-text: #2B2205;
 
   /* --- Depth --- */
   --shadow-card: 0 1px 2px rgba(21, 48, 60, .05), 0 6px 20px -8px rgba(21, 48, 60, .10);
@@ -282,8 +279,6 @@
   --snack-text: #15303C;
   --snack-action: #08556C;
   --snack-icon: #1B7146;
-  --instance-bg: #6E570E;
-  --instance-text: #FFF6D6;
 
   /* A transparent shadow, not `none`: these tokens sit inside comma-separated
      box-shadow lists, where `none` would invalidate the whole declaration. */
@@ -332,8 +327,6 @@ button, a { touch-action: manipulation; }
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 [tabindex="-1"]:focus { outline: none; }
-/* Marks a test copy; it scrolls away with the page and covers nothing. */
-.instance { padding: 6px var(--s-4); background: var(--instance-bg); color: var(--instance-text); font-weight: var(--fw-heavy); font-size: 14px; text-align: center; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--text-muted); }
 
