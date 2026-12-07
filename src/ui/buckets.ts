@@ -181,19 +181,27 @@ export function createBucketsPage(ctx: BucketsContext) {
   }
 
   /**
-   * Redraws after a write that has saved. If the table cannot be read, the page keeps what it last showed
-   * and says the change was saved; a failure drawing what was read still throws. Returns whether the table
-   * was redrawn.
+   * Redraws after a write that has saved. Never throws: if the table cannot be read or drawn, the page says
+   * the change was saved, so nobody makes it again. A failure drawing is a bug, so it also goes to the
+   * console. Returns whether the table was redrawn.
    */
   async function refresh(focusBucketId?: string): Promise<boolean> {
+    const saved = () => {
+      if (root.isConnected) setNote(note, "Your change was saved, but the buckets could not refresh. Reload to see it.");
+      return false;
+    };
     let next: BucketsData;
     try {
       next = await ctx.reload();
     } catch {
-      if (root.isConnected) setNote(note, "Your change was saved, but the buckets could not refresh. Reload to try again.");
-      return false;
+      return saved();
     }
-    render(next);
+    try {
+      render(next);
+    } catch (error) {
+      console.error(error);
+      return saved();
+    }
     setNote(note, null);
     if (focusBucketId) focusKey({ kind: "bucket", id: focusBucketId });
     return true;
@@ -213,7 +221,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       return messageOf(error);
     }
     flashId = bucket.id;
-    await refresh();
+    const redrawn = await refresh();
     const text = describeChange(bucket.name, delta);
     const change = {
       used: false,
@@ -227,15 +235,16 @@ export function createBucketsPage(ctx: BucketsContext) {
           throw error;
         }
         flashId = bucket.id;
-        await refresh();
-        const now = month.buckets.find((candidate) => candidate.id === bucket.id);
+        // A page that could not redraw still shows the old figures, so they are not announced.
+        const now = (await refresh()) ? month.buckets.find((candidate) => candidate.id === bucket.id) : undefined;
         ctx.announce(now ? `Undone. ${bucket.name} is back to ${formatMoney(now.available, { symbol: true })} available.` : `Undone. ${text}.`);
       },
     };
     changes.push(change);
     ctx.snack(`${text}.`, change.undo);
-    const after = month.buckets.find((candidate) => candidate.id === bucket.id);
-    if (after) ctx.announce(`${text}. ${bucket.name} now has ${formatMoney(after.available, { symbol: true })} available. Ready to assign ${formatMoney(month.summary.readyToAssign, { symbol: true })}.`);
+    const after = redrawn ? month.buckets.find((candidate) => candidate.id === bucket.id) : undefined;
+    if (!after) ctx.announce(`${text}.`);
+    else ctx.announce(`${text}. ${bucket.name} now has ${formatMoney(after.available, { symbol: true })} available. Ready to assign ${formatMoney(month.summary.readyToAssign, { symbol: true })}.`);
     return null;
   }
 

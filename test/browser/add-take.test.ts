@@ -409,28 +409,30 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("a step that fails after the pill's change is saved is reported on the page", { timeout: 60_000 }, async (t) => {
+test("a pill change that saved but cannot be drawn says it was saved, so nobody adds it twice", { timeout: 60_000 }, async (t) => {
   const app = await openApp(t);
   const { page } = app;
   const { budgetId } = await household(app.url);
   await openBuckets(page, app.url, budgetId);
 
-  // Once the change is saved, the page's redraw gets a month it can't draw, so a step after the save throws. The
-  // flag is set before the page sees the save's response, so the redraw's request always finds it.
-  let saved = false;
+  // Once the change is saved, the page's redraw gets a month it can't draw, so drawing throws. The flag is set
+  // before the page sees the save's response, so the redraw's request always finds it.
+  let saves = 0;
   await page.route("**/api/buckets/*/assign", async (route) => {
     const response = await route.fetch();
-    saved = true;
+    saves += 1;
     await route.fulfill({ response });
   });
   await page.route(`**/api/budgets/${budgetId}/months/*`, async (route) => {
-    if (saved) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+    if (saves > 0) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
     else await route.continue();
   });
   await pill(page, "Fuel").fill("20");
   await pill(page, "Fuel").press("Enter");
 
   const note = page.locator(".page > .note");
-  await eventually(async () => assert.equal(compact(await note.textContent()), "Something went wrong. Reload to try again.", "The failure shows in the page's note."));
+  await eventually(async () => assert.equal(compact(await note.textContent()), "Your change was saved, but the buckets could not refresh. Reload to see it."));
+  await eventually(async () => assert.equal(compact(await snack(page).locator(".msg").innerText()), "Added $20.00 to Fuel.", "Undo is still offered."));
+  assert.equal(saves, 1, "The change was saved once.");
   assert.deepEqual(app.pageErrors, [], "No failure is left unhandled.");
 });

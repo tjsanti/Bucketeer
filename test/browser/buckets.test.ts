@@ -1010,7 +1010,7 @@ test("at 390px: no horizontal scroll, Reorder mode with 44px move buttons and gr
 
 // ----- Corrections after review -----
 
-const savedNote = /^Your change was saved, but the buckets could not refresh\. Reload to try again\.$/;
+const savedNote = /^Your change was saved, but the buckets could not refresh\. Reload to see it\.$/;
 const pageNote = (page: Page) => page.locator(".page > .note");
 
 /** Makes the page's table reads fail while `on()` is true; writes still reach the server. */

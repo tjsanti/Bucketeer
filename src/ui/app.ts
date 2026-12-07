@@ -253,7 +253,7 @@ async function route(): Promise<void> {
             const current = next.accounts.find((candidate) => candidate.id === account.id);
             if (current) page.render({ account: current, accounts: next.accounts, ...data });
           } catch {
-            if (!stale()) page.note("Your change was saved, but the register could not refresh. Reload to try again.");
+            if (!stale()) page.note("Your change was saved, but the register could not refresh. Reload to see it.");
           }
         },
       });
@@ -320,7 +320,7 @@ async function route(): Promise<void> {
           page.render(next.accounts, nextBalances);
           page.note(null);
         } catch {
-          if (!stale()) page.note("Your change was saved, but the accounts could not refresh. Reload to try again.");
+          if (!stale()) page.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
         }
       },
     });
