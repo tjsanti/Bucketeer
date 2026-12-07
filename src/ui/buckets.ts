@@ -485,11 +485,14 @@ export function createBucketsPage(ctx: BucketsContext) {
         focusKey({ kind: "group", id: groupId });
       });
     } catch (error) {
-      if (renaming) {
-        renaming.error = messageOf(error);
-        render({ table, month });
-        (find(".rn input") as HTMLInputElement | null)?.focus();
+      // With no rename open there is no field for the message. Once the rename has saved, a failure here is a bug.
+      if (!renaming) {
+        console.error(error);
+        return;
       }
+      renaming.error = messageOf(error);
+      render({ table, month });
+      (find(".rn input") as HTMLInputElement | null)?.focus();
     } finally {
       busy = false;
     }
@@ -727,31 +730,46 @@ export function createBucketsPage(ctx: BucketsContext) {
     }), note);
   }
 
+  /**
+   * Draws `next`, all or nothing: if building the page throws, the page keeps showing what it showed, and the
+   * data the rest of the page reads stays the data it shows.
+   */
   function render(next: BucketsData): void {
-    table = next.table;
-    month = next.month;
+    const shown = { table, month, reordering, archivedOpen };
     closeMenu(false);
-    if (!phone.matches) reordering = false;
-    const active = table.buckets.filter((bucket) => !bucket.archived);
-    const archived = table.buckets.filter((bucket) => bucket.archived)
-      .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
-    if (!archived.length) archivedOpen = false;
-    const empty = table.groups.length === 0 && active.length === 0;
-    if (empty) reordering = false;
-    renderActions(empty);
+    let empty: boolean;
     let main: HTMLElement;
-    if (empty) {
-      const add = el("button", { class: "btn btn-primary", type: "button", "data-add": "" }, icon("plus"), "Add bucket");
-      add.addEventListener("click", () => openAdd(undefined, add));
-      const big = icon("bucket");
-      big.classList.add("big");
-      main = el("div", { class: "bempty-state" }, big, el("strong", {}, "No buckets yet"), add);
-    } else {
-      main = renderTable();
+    let summary: HTMLElement;
+    let archivedList: HTMLElement[];
+    try {
+      table = next.table;
+      month = next.month;
+      if (!phone.matches) reordering = false;
+      const active = table.buckets.filter((bucket) => !bucket.archived);
+      const archived = table.buckets.filter((bucket) => bucket.archived)
+        .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
+      if (!archived.length) archivedOpen = false;
+      empty = table.groups.length === 0 && active.length === 0;
+      if (empty) reordering = false;
+      if (empty) {
+        const add = el("button", { class: "btn btn-primary", type: "button", "data-add": "" }, icon("plus"), "Add bucket");
+        add.addEventListener("click", () => openAdd(undefined, add));
+        const big = icon("bucket");
+        big.classList.add("big");
+        main = el("div", { class: "bempty-state" }, big, el("strong", {}, "No buckets yet"), add);
+      } else {
+        main = renderTable();
+      }
+      summary = renderSummary(month.summary, month.summary.month >= ctx.thisMonth ? rainButton(openRain) : null);
+      archivedList = archived.length ? [renderArchived(archived)] : [];
+    } catch (error) {
+      ({ table, month, reordering, archivedOpen } = shown);
+      throw error;
     }
+    renderActions(empty);
     const focusedPill = pills.capture(root);
-    strip.replaceChildren(renderSummary(month.summary, month.summary.month >= ctx.thisMonth ? rainButton(openRain) : null));
-    content.replaceChildren(main, ...(archived.length ? [renderArchived(archived)] : []));
+    strip.replaceChildren(summary);
+    content.replaceChildren(main, ...archivedList);
     pills.restore(root, focusedPill);
     movedKey = null;
     flashId = null;

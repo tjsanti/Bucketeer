@@ -427,12 +427,24 @@ test("a pill change that saved but cannot be drawn says it was saved, so nobody 
     if (saves > 0) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
     else await route.continue();
   });
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
   await pill(page, "Fuel").fill("20");
   await pill(page, "Fuel").press("Enter");
 
   const note = page.locator(".page > .note");
-  await eventually(async () => assert.equal(compact(await note.textContent()), "Your change was saved, but the buckets could not refresh. Reload to see it."));
+  const savedNote = "Your change was saved, but the buckets could not refresh. Reload to see it.";
+  await eventually(async () => assert.equal(compact(await note.textContent()), savedNote));
   await eventually(async () => assert.equal(compact(await snack(page).locator(".msg").innerText()), "Added $20.00 to Fuel.", "Undo is still offered."));
-  assert.equal(saves, 1, "The change was saved once.");
+  assert.equal(consoleErrors.length, 1, "The drawing failure, a bug, goes to the console.");
+
+  // The page still works from what it shows: another pill previews and closes without errors.
+  await pill(page, "Gifts").fill("5");
+  await pill(page, "Gifts").press("Escape");
+
+  // Undo takes the $20 back, and its redraw failing says so the same way.
+  await snack(page).getByRole("button", { name: "Undo" }).click();
+  await eventually(() => Promise.resolve(assert.equal(saves, 2, "Undo saved its change.")));
+  await eventually(async () => assert.equal(compact(await note.textContent()), savedNote));
   assert.deepEqual(app.pageErrors, [], "No failure is left unhandled.");
 });
