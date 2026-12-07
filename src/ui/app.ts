@@ -246,14 +246,24 @@ async function route(): Promise<void> {
         past: month < range.current,
         today: range.today,
         async refresh() {
+          const saved = () => page.note("Your change was saved, but the register could not refresh. Reload to see it.");
+          let read: [Side, Awaited<ReturnType<typeof load>>];
           try {
-            const [next, data] = await Promise.all([loadSide(budget.id), load()]);
-            if (stale()) return;
+            read = await Promise.all([loadSide(budget.id), load()]);
+          } catch {
+            if (!stale()) saved();
+            return;
+          }
+          if (stale()) return;
+          const [next, data] = read;
+          try {
             showSide(next);
             const current = next.accounts.find((candidate) => candidate.id === account.id);
             if (current) page.render({ account: current, accounts: next.accounts, ...data });
-          } catch {
-            if (!stale()) page.note("Your change was saved, but the register could not refresh. Reload to see it.");
+          } catch (error) {
+            // A failure drawing what was read is a bug.
+            console.error(error);
+            saved();
           }
         },
       });
@@ -285,7 +295,13 @@ async function route(): Promise<void> {
         async reload() {
           const [next, data] = await Promise.all([loadSide(budget.id), load()]);
           if (stale()) throw new Error("This page has changed.");
-          showSide(next);
+          try {
+            showSide(next);
+          } catch (error) {
+            // A failure drawing what was read is a bug; the page reports it like a failed read.
+            console.error(error);
+            throw error;
+          }
           return data;
         },
       });
@@ -313,14 +329,24 @@ async function route(): Promise<void> {
       snack: shell.showSnack,
       navigate: (target) => reportFailure(navigate(target), showProblem),
       async refresh() {
+        const saved = () => page.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
+        let read: [Side, Record<string, number>];
         try {
-          const [next, nextBalances] = await Promise.all([loadSide(budget.id), client.accountBalances(budget.id, month)]);
-          if (stale()) return;
+          read = await Promise.all([loadSide(budget.id), client.accountBalances(budget.id, month)]);
+        } catch {
+          if (!stale()) saved();
+          return;
+        }
+        if (stale()) return;
+        const [next, nextBalances] = read;
+        try {
           showSide(next);
           page.render(next.accounts, nextBalances);
           page.note(null);
-        } catch {
-          if (!stale()) page.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
+        } catch (error) {
+          // A failure drawing what was read is a bug.
+          console.error(error);
+          saved();
         }
       },
     });

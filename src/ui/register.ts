@@ -698,31 +698,52 @@ export function createRegisterPage(ctx: RegisterContext) {
     return row;
   }
 
-  function paint(): void {
+  /** The register's rows; an edit whose transaction is gone closes. */
+  function rows(): HTMLElement[] {
     if (editing && !transactions.some((transaction) => transaction.id === editing!.id)) editing = null;
-    body.replaceChildren(...transactions.map((transaction) => transaction.id === editing?.id ? editing.node : renderRow(transaction)));
+    return transactions.map((transaction) => transaction.id === editing?.id ? editing.node : renderRow(transaction));
+  }
+
+  function paint(): void {
+    body.replaceChildren(...rows());
   }
 
   return {
     root,
+    /**
+     * Draws `data`, all or nothing: if building the page throws, the page keeps showing what it showed, and the
+     * data the rest of the page reads stays the data it shows.
+     */
     render(data: RegisterData): void {
-      account = data.account;
-      table = data.table;
-      accounts = data.accounts;
-      payees = data.payees;
-      transactions = data.register.transactions;
+      const shown = { account, table, accounts, payees, transactions, editing };
+      let built: { rows: HTMLElement[]; options: HTMLElement[]; closing: string; ends: HTMLElement[] };
+      try {
+        account = data.account;
+        table = data.table;
+        accounts = data.accounts;
+        payees = data.payees;
+        transactions = data.register.transactions;
+        // The register ends with the balance the month began with.
+        const oldest = transactions.at(-1);
+        const opening = oldest ? oldest.runningBalance - oldest.amount : data.register.balance;
+        built = {
+          rows: rows(),
+          options: payees.map((entry) => el("option", { value: entry.payee })),
+          closing: formatMoney(data.register.balance, { symbol: true }),
+          ends: [el("span", {}, `Balance before ${shortDate(`${ctx.month}-01`)}`), el("span", {}, formatMoney(opening))],
+        };
+      } catch (error) {
+        ({ account, table, accounts, payees, transactions, editing } = shown);
+        throw error;
+      }
       heading.textContent = account.name;
       // A closed account takes no new transactions.
       entry.hidden = addbar.hidden = account.closed;
       tableNode.setAttribute("aria-label", `${account.name} register`);
-      const closing = data.register.balance;
-      balance.textContent = formatMoney(closing, { symbol: true });
-      payeeList.replaceChildren(...payees.map((entry) => el("option", { value: entry.payee })));
-      paint();
-      // The register ends with the balance the month began with.
-      const oldest = transactions.at(-1);
-      const opening = oldest ? oldest.runningBalance - oldest.amount : closing;
-      end.replaceChildren(el("span", {}, `Balance before ${shortDate(`${ctx.month}-01`)}`), el("span", {}, formatMoney(opening)));
+      balance.textContent = built.closing;
+      payeeList.replaceChildren(...built.options);
+      body.replaceChildren(...built.rows);
+      end.replaceChildren(...built.ends);
     },
     note: (message: string | null) => setNote(note, message),
   };

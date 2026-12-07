@@ -46,7 +46,8 @@ export interface App {
 }
 
 /**
- * A fresh server and browser page; tracks page errors and requests that leave the app's origin. `serverTimeZone`
+ * A fresh server and browser page; tracks page errors (uncaught ones and the app's console.error calls) and requests
+ * that leave the app's origin. `serverTimeZone`
  * and `browserTimeZone` put the two in different zones; both share the test machine's otherwise. `touch` is a phone
  * with a touch screen. When the test ends the browser closes, then the server stops.
  */
@@ -66,10 +67,28 @@ export async function openApp(t: Teardown, options: {
   const pageErrors: string[] = [];
   const foreignRequests: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
+  // The app logs a bug it has handled, such as a failed redraw, with console.error. A failed request is logged too,
+  // by the browser, but a test that makes one checks the page's response to it instead.
+  page.on("console", (message) => {
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) pageErrors.push(`console.error: ${message.text()}`);
+  });
   page.on("request", (request) => {
     if (new URL(request.url()).origin !== url) foreignRequests.push(request.url());
   });
   return { url, page, pageErrors, foreignRequests };
+}
+
+/** Retries `check` until it passes or `timeout` ms go by, then throws its last failure. */
+export async function eventually(check: () => void | Promise<void>, timeout = 5_000): Promise<void> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    try {
+      return await check();
+    } catch (error) {
+      if (Date.now() > end) throw error;
+      await new Promise((done) => setTimeout(done, 50));
+    }
+  }
 }
 
 /**

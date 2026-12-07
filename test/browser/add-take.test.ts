@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
-import { noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { eventually, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 
 const MINUS = "−";
 const compact = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
@@ -37,19 +37,6 @@ const readyFigure = (page: Page) => page.getByRole("region", { name: "Month summ
 const readyText = async (page: Page) => compact(await readyFigure(page).innerText());
 const snack = (page: Page) => page.locator("#snack");
 const focusedLabel = (page: Page) => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
-
-async function eventually(check: () => Promise<void>, timeout = 3_000): Promise<void> {
-  const start = Date.now();
-  for (;;) {
-    try {
-      await check();
-      return;
-    } catch (error) {
-      if (Date.now() - start > timeout) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-}
 
 async function openBuckets(page: Page, url: string, budgetId: string) {
   await page.goto(`${url}/budgets/${budgetId}/buckets`);
@@ -427,8 +414,6 @@ test("a pill change that saved but cannot be drawn says it was saved, so nobody 
     if (saves > 0) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
     else await route.continue();
   });
-  const consoleErrors: string[] = [];
-  page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
   await pill(page, "Fuel").fill("20");
   await pill(page, "Fuel").press("Enter");
 
@@ -436,7 +421,8 @@ test("a pill change that saved but cannot be drawn says it was saved, so nobody 
   const savedNote = "Your change was saved, but the buckets could not refresh. Reload to see it.";
   await eventually(async () => assert.equal(compact(await note.textContent()), savedNote));
   await eventually(async () => assert.equal(compact(await snack(page).locator(".msg").innerText()), "Added $20.00 to Fuel.", "Undo is still offered."));
-  assert.equal(consoleErrors.length, 1, "The drawing failure, a bug, goes to the console.");
+  assert.equal(app.pageErrors.length, 1);
+  assert.match(app.pageErrors[0]!, /^console\.error: /, "The drawing failure, a bug, goes to the console and is not left unhandled.");
 
   // The page still works from what it shows: another pill previews and closes without errors.
   await pill(page, "Gifts").fill("5");
@@ -444,7 +430,8 @@ test("a pill change that saved but cannot be drawn says it was saved, so nobody 
 
   // Undo takes the $20 back, and its redraw failing says so the same way.
   await snack(page).getByRole("button", { name: "Undo" }).click();
-  await eventually(() => Promise.resolve(assert.equal(saves, 2, "Undo saved its change.")));
+  await eventually(() => assert.equal(saves, 2, "Undo saved its change."));
   await eventually(async () => assert.equal(compact(await note.textContent()), savedNote));
-  assert.deepEqual(app.pageErrors, [], "No failure is left unhandled.");
+  assert.equal(app.pageErrors.length, 2, "Each failed drawing is logged once, and nothing else goes wrong.");
+  assert.ok(app.pageErrors.every((error) => error.startsWith("console.error: ")), "No failure is left unhandled.");
 });

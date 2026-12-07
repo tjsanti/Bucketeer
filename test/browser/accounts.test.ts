@@ -248,7 +248,25 @@ test("a change that saved is not lost when the list cannot refresh", { timeout: 
   await page.reload();
   await ready(page);
   assert.equal(await page.locator("tbody tr").count(), 1);
-  assert.deepEqual(app.pageErrors, []);
+  assert.deepEqual(app.pageErrors, [], "A list that could not be read is not a bug, so nothing is logged.");
+});
+
+test("a change that saved says so when the list it read cannot be drawn, and the bug is logged", { timeout: 30_000 }, async (t) => {
+  const app = await openApp(t);
+  const { page } = app;
+  const budgetId = await openAccounts(app);
+  let undrawable = false;
+  await page.route("**/api/budgets/*/accounts", async (route) => {
+    if (undrawable && route.request().method() === "GET") await route.fulfill({ status: 200, json: {} });
+    else await route.continue();
+  });
+  undrawable = true;
+  await addAccount(page, { name: "Checking", type: "Checking", amount: "5" });
+  assert.equal(compact(await page.locator(".page > .note").innerText()), "Your change was saved, but the accounts could not refresh. Reload to see it.");
+  const stored = (await (await fetch(`${app.url}/api/budgets/${budgetId}/accounts`)).json()) as unknown[];
+  assert.equal(stored.length, 1);
+  assert.equal(app.pageErrors.length, 1);
+  assert.match(app.pageErrors[0]!, /^console\.error: /, "The drawing failure is logged once and not left unhandled.");
 });
 
 test("the dialogs work from the keyboard", { timeout: 30_000 }, async (t) => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
-import { engine, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { engine, eventually, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 import type { App } from "./harness.js";
 
 // Independent expectations, taken from the plan and the locked design (not from the code under test).
@@ -81,19 +81,6 @@ async function drag(page: Page, row: Locator, toY: number, options: { cancel?: b
   await page.mouse.move(grip.x + 20, toY, { steps: 8 });
   if (options.cancel) await page.keyboard.press("Escape");
   await page.mouse.up();
-}
-
-/** Retries an assertion until it passes (the page saves and redraws after a click resolves). */
-async function eventually(check: () => Promise<void>, timeout = 5_000): Promise<void> {
-  const end = Date.now() + timeout;
-  for (;;) {
-    try {
-      return await check();
-    } catch (error) {
-      if (Date.now() > end) throw error;
-      await new Promise((done) => setTimeout(done, 50));
-    }
-  }
 }
 
 const rowTop = async (locator: Locator) => (await locator.boundingBox())!.y + 2;
@@ -1172,7 +1159,8 @@ test("a rename that saved but cannot be drawn says so, keeps its Undo and leaves
   // The page still draws from what it shows: a narrower window redraws it.
   await page.setViewportSize({ width: 700, height: 900 });
   await eventually(async () => assert.equal(await page.locator(`.bgroup[data-group-id="${groups.Everyday}"] .gname`).textContent(), "Daily"));
-  assert.deepEqual(app.pageErrors, []);
+  assert.equal(app.pageErrors.length, 1);
+  assert.match(app.pageErrors[0]!, /^console\.error: /, "The drawing failure is logged once and not left unhandled.");
 });
 
 test("Undo of an archive restores the bucket's position, or the end of the first group once its own is gone", { timeout: 45_000 }, async (t) => {
