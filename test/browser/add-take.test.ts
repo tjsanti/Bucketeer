@@ -431,7 +431,8 @@ test("a pill change that saved but cannot be drawn says it was saved, so nobody 
   // Undo takes the $20 back, and its redraw failing says so the same way.
   await snack(page).getByRole("button", { name: "Undo" }).click();
   await eventually(() => assert.equal(saves, 2, "Undo saved its change."));
-  await eventually(async () => assert.equal(compact(await note.textContent()), savedNote));
-  assert.equal(app.pageErrors.length, 2, "Each failed drawing is logged once, and nothing else goes wrong.");
+  // The note from the first failure is still up, so wait for Undo's own failed drawing to be logged.
+  await eventually(() => assert.equal(app.pageErrors.length, 2, "Each failed drawing is logged once, and nothing else goes wrong."));
+  assert.equal(compact(await note.textContent()), savedNote);
   assert.ok(app.pageErrors.every((error) => error.startsWith("console.error: ")), "No failure is left unhandled.");
 });
