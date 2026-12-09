@@ -203,6 +203,14 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main` and eve
 
 `npm install` (or `npm ci`) also installs a pre-push hook: its `prepare` script points `core.hooksPath` at the committed `.githooks/` directory. Before each push, the hook runs `npm run lint && npm run check && npm test` and stops the push if any fails. It leaves the browser tests and the acceptance check to CI. `git push --no-verify` skips it once; `git config --unset core.hooksPath` removes it until the next `npm install`. The setting lives in the clone's shared Git config, so it covers every worktree of the clone.
 
+To try a branch beside the app you use, run a test copy:
+
+```sh
+npm run demo
+```
+
+It serves the fixed sample budget in `scripts/sample-budget.ts` from a throwaway in-memory database, on a free port, running the branch's own build unchanged. Its today is always 2026-10-15, so it looks the same on every run. `--data empty` starts it with no budget, `--host` sets the address it listens on, and `--port` fixes its port. Ctrl-C stops it and discards its data. `npm run screenshot` uses the same sample budget.
+
 To run without Docker during development:
 
 ```sh
@@ -221,7 +229,7 @@ Server configuration: `PORT` defaults to `3000`, `HOST` to `0.0.0.0`, and `DATAB
 - `src/client.ts` is the HTTP client shared by the CLI and UI.
 - `src/cli.ts` provides scriptable commands.
 - `src/ui/` is the web app, with no framework: the shell and budget picker, the Accounts page and each account's register, the Buckets page, and their dialogs. `styles.css` holds the design tokens and light/dark themes. The build bundles the Nunito and Figtree fonts from Fontsource into `dist/ui/fonts` with content-hashed names, served as immutable.
-- `scripts/` holds the asset build, the browser test runner (one run per engine), the screenshot script (`npm run screenshot`) and the Docker acceptance check; `test/` holds core, API, CLI, and browser tests.
+- `scripts/` holds the asset build, the browser test runner (one run per engine), the test copy (`npm run demo`) and its sample budget, the screenshot script (`npm run screenshot`) and the Docker acceptance check; `test/` holds core, API, CLI, and browser tests.
 
 ## Contributing
 

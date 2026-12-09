@@ -17,3 +17,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 ### Screenshots
 
 Visual or design work: take screenshots with `npm run screenshot` (options: `-- --help`).
+
+### Verification
+
+Before handing back a change a user can see or use: verify it as a user in a test copy and attach the evidence to the PR, following `docs/agents/verification.md`.
