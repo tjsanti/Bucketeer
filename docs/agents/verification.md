@@ -37,7 +37,7 @@ Convert each recording to MP4, which GitHub plays inline. A simulator recording 
 ffmpeg -i in.webm -c:v libx264 -pix_fmt yuv420p -movflags +faststart -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" out.mp4
 ```
 
-Write the PR body's Evidence section with local references, such as `![Phone, dark: the failed save's note](./evidence/phone-dark.png)` in a before/after table. Reference a video the same way on a line of its own, `![](./evidence/save-fails.mp4)`; it becomes a bare attachment URL, which GitHub shows as a player. Then upload and rewrite them in one command:
+Attach only the recordings and screenshots that prove the PR's main claims, in proportion to its size, and keep the rest locally. Write the PR body's Evidence section with local references, such as `![Phone, dark: the failed save's note](./evidence/phone-dark.png)` in a before/after table. Reference a video the same way on a line of its own, `![](./evidence/save-fails.mp4)`; it becomes a bare attachment URL, which GitHub shows as a player. Then upload and rewrite them in one command:
 
 ```sh
 gh pr edit <number> --body-file body.md --attach ./evidence/phone-dark.png --attach ./evidence/save-fails.mp4
