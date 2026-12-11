@@ -70,7 +70,15 @@ export async function openApp(t: Teardown, options: {
   // The app logs a bug it has handled, such as a failed redraw, with console.error. A failed request is logged too,
   // by the browser, but a test that makes one checks the page's response to it instead.
   page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) pageErrors.push(`console.error: ${message.text()}`);
+    if (message.type() !== "error" || message.text().startsWith("Failed to load resource")) return;
+    const index = pageErrors.push(`console.error: ${message.text()}`) - 1;
+    // Firefox can report just "Error" or "JSHandle@object". Keep the original entry if the page closes first.
+    const [arg] = message.args();
+    if (arg && message.args().length === 1) {
+      arg.evaluate((value) => value instanceof Error ? value.toString() : null).then((detail) => {
+        if (detail) pageErrors[index] = `console.error: ${detail}`;
+      }, () => undefined);
+    }
   });
   page.on("request", (request) => {
     if (new URL(request.url()).origin !== url) foreignRequests.push(request.url());

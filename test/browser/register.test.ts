@@ -253,3 +253,40 @@ test("a new transaction's date defaults to the server's today, not the browser's
   assert.equal(await entry.locator(".note, [role=alert]").filter({ hasText: "future" }).count(), 0);
   assert.deepEqual(app.pageErrors, []);
 });
+
+for (const action of ["Save", "Delete"]) {
+  for (const failure of ["read", "render"]) {
+    test(`inline ${action} closes after a failed ${failure} and Undo clears the warning`, async (t) => {
+      const { page, url, pageErrors } = await openApp(t);
+      const { budgetId, checking } = await household(url);
+      const account = `/api/accounts/${checking.id}`;
+      await post(url, `${account}/transactions`, { date: today(), payee: "Original", amount: 500, category: { kind: "income" } });
+      await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+      await ready(page);
+      await page.route(`**${account}/months/*`, (route) => route.fulfill({ status: failure === "read" ? 503 : 200, json: {} }), { times: 1 });
+      const writes: string[] = [];
+      page.on("request", (request) => {
+        if (request.method() !== "GET") writes.push(request.method());
+      });
+      await page.locator(".rrow").click();
+      const editor = page.locator("form.edit");
+      if (action === "Save") await editor.getByLabel("Payee").fill("Changed");
+      await editor.getByRole("button", { name: action }).click();
+      const note = page.locator(".page > .note");
+      await note.filter({ hasText: "saved, but the register could not refresh" }).waitFor();
+      assert.equal(await editor.count(), 0);
+      if (action === "Delete") assert.equal(await page.locator(".rrow").count(), 0);
+      assert.deepEqual(writes, [action === "Save" ? "PATCH" : "DELETE"]);
+      const stored = async () => {
+        const response = await fetch(`${url}${account}/months/${today().slice(0, 7)}`);
+        const data = await response.json() as { transactions: { payee: string }[] };
+        return data.transactions.map((row) => row.payee);
+      };
+      assert.deepEqual(await stored(), action === "Save" ? ["Changed"] : []);
+      await page.getByRole("button", { name: "Undo" }).click();
+      await eventually(async () => assert.equal(await note.textContent(), ""));
+      assert.deepEqual(await stored(), ["Original"]);
+      assert.equal(pageErrors.length, failure === "read" ? 0 : 1);
+    });
+  }
+}

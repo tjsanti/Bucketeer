@@ -1403,3 +1403,25 @@ test("on a touch phone, only the grip drags in Reorder mode; swipes on rows scro
   assert.equal(await page.locator("dialog").getByRole("heading").textContent(), "Gym");
   assert.deepEqual(app.pageErrors, []);
 });
+
+for (const failure of ["read", "render"]) {
+  test(`a refused move keeps its message and focus after a failed ${failure}`, async (t) => {
+    const app = await openApp(t);
+    const { page } = app;
+    const { budgetId, groups } = await seed(app, { kids: true });
+    await openBuckets(app, budgetId);
+    await api(app, "DELETE", `/api/groups/${groups.Kids}`);
+    await page.route("**/api/budgets/*/months/*", (route) => route.fulfill({ status: failure === "read" ? 503 : 200, json: {} }));
+    await page.getByRole("button", { name: "Edit Vacation" }).press("Alt+ArrowDown");
+    await pageNote(page).filter({ hasText: /./ }).waitFor();
+    assert.equal(compact(await pageNote(page).innerText()), "Group not found.");
+    assert.equal(await focusedLabel(page), "Edit Vacation");
+    assert.equal(await page.locator("#snack").isHidden(), true);
+    if (failure === "render") {
+      await eventually(() => assert.match(app.pageErrors[0] ?? "", /^console\.error: /));
+      assert.equal(app.pageErrors.length, 1);
+    } else {
+      assert.deepEqual(app.pageErrors, []);
+    }
+  });
+}

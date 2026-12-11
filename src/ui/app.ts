@@ -259,7 +259,10 @@ async function route(): Promise<void> {
           try {
             showSide(next);
             const current = next.accounts.find((candidate) => candidate.id === account.id);
-            if (current) page.render({ account: current, accounts: next.accounts, ...data });
+            if (current) {
+              page.render({ account: current, accounts: next.accounts, ...data });
+              page.note(null);
+            }
           } catch (error) {
             // A failure drawing what was read is a bug.
             console.error(error);

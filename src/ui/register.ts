@@ -511,7 +511,8 @@ export function createRegisterPage(ctx: RegisterContext) {
         editing = null;
         highlight(saved.id);
         await ctx.refresh();
-            body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(saved.id)}"]`)?.focus();
+        if (form.isConnected) paint();
+        body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(saved.id)}"]`)?.focus();
         ctx.snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
       } catch (error) {
         showError(draft, error);
@@ -526,7 +527,11 @@ export function createRegisterPage(ctx: RegisterContext) {
         const undo = await deleteWithUndo(transaction);
         editing = null;
         await ctx.refresh();
-            entryDraft.payee.focus();
+        if (form.isConnected) {
+          transactions = transactions.filter((row) => row.id !== transaction.id);
+          paint();
+        }
+        entryDraft.payee.focus();
         ctx.snack(`Deleted ${describe(transaction)}.`, undo);
       } catch (error) {
         setNote(note, messageOf(error));
