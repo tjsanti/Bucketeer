@@ -437,6 +437,15 @@ test("a pill change that saved but cannot be drawn says it was saved, so nobody 
   assert.ok(app.pageErrors.every((error) => error.startsWith("console.error: ")), "No failure is left unhandled.");
 });
 
+async function draftFuelAssignment(page: Page) {
+  await rowOf(page, "Fuel").click();
+  const sheet = page.getByRole("dialog", { name: "Fuel" });
+  const amount = sheet.getByRole("textbox", { name: "Amount to add to Fuel" });
+  await amount.fill("30");
+  const apply = sheet.getByRole("button", { name: "Add $30.00 to Fuel" });
+  return { sheet, amount, apply };
+}
+
 test("the phone sheet cannot repeat a saved assignment when the Undo notification fails", { timeout: 60_000 }, async (t) => {
   const { page, url, pageErrors } = await openApp(t, { width: 390, height: 844 });
   const { budgetId } = await household(url);
@@ -445,10 +454,7 @@ test("the phone sheet cannot repeat a saved assignment when the Undo notificatio
     Object.defineProperty(message, "textContent", { set() { throw new Error("Notification failed"); } });
   });
 
-  await rowOf(page, "Fuel").click();
-  const sheet = page.getByRole("dialog", { name: "Fuel" });
-  await sheet.getByRole("textbox", { name: "Amount to add to Fuel" }).fill("30");
-  const apply = sheet.getByRole("button", { name: "Add $30.00 to Fuel" });
+  const { sheet, apply } = await draftFuelAssignment(page);
   await apply.click();
   await eventually(async () => assert.equal(await avail(page, "Fuel"), "30.00"));
   assert.equal(await apply.isVisible(), false, "The saved draft must not be offered again.");
@@ -466,14 +472,11 @@ test("a server refusal keeps the phone sheet open with the amount and reason", {
   const { page, url } = await openApp(t, { width: 390, height: 844 });
   const { budgetId, gifts } = await household(url);
   await openBuckets(page, url, budgetId);
-  await rowOf(page, "Fuel").click();
-  const sheet = page.getByRole("dialog", { name: "Fuel" });
-  const amount = sheet.getByRole("textbox", { name: "Amount to add to Fuel" });
-  await amount.fill("30");
+  const { sheet, amount, apply } = await draftFuelAssignment(page);
 
   // Another session uses the money while the draft is open.
   await send(url, `/api/buckets/${gifts.id}/assign`, { month: current, amount: 40_000 }, 200);
-  await sheet.getByRole("button", { name: "Add $30.00 to Fuel" }).click();
+  await apply.click();
   await sheet.getByRole("alert").getByText("Nothing is ready to assign.").waitFor();
   assert.equal(await amount.inputValue(), "30");
 });

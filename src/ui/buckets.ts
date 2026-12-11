@@ -224,7 +224,11 @@ export function createBucketsPage(ctx: BucketsContext) {
       await showSavedChange(bucket, delta, key);
     } catch (error) {
       console.error(error);
-      if (root.isConnected) setNote(note, "Your change was saved, but the confirmation failed. Reload to check your balances.");
+      try {
+        if (root.isConnected) setNote(note, "Your change was saved, but the confirmation failed. Reload to check your balances.");
+      } catch (noteError) {
+        console.error(noteError);
+      }
     }
     return null;
   }
