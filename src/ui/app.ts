@@ -249,8 +249,8 @@ async function route(): Promise<void> {
         refresh,
       });
 
-      async function refresh(snapshot: RegisterSnapshot | undefined): Promise<void> {
-        if (stale()) return;
+      function refresh(snapshot: RegisterSnapshot | undefined): boolean {
+        if (stale()) return false;
         const version = ++revision;
         const superseded = () => stale() || version !== revision;
         let logged = false;
@@ -269,7 +269,7 @@ async function route(): Promise<void> {
             return false;
           }
         }
-        if (snapshot) draw(snapshot.accounts, { ...data, register: snapshot.register });
+        const drawn = !!snapshot && draw(snapshot.accounts, { ...data, register: snapshot.register });
 
         // Retry only reads. A newer write or route owns the screen, even if an old request finishes last.
         const delays = [1000, 3000, 8000];
@@ -286,7 +286,8 @@ async function route(): Promise<void> {
           if (delay === undefined) page.refreshWarning("failed");
           else window.setTimeout(() => reportFailure(read(attempt + 1), showProblem), delay);
         }
-        await read(0);
+        reportFailure(read(0), showProblem);
+        return drawn;
       }
       page.render({ account, accounts: side.accounts, ...data });
       main.replaceChildren(page.root);

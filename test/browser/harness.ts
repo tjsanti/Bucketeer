@@ -87,9 +87,9 @@ export async function openApp(t: Teardown, options: {
   return { url, page, pageErrors, foreignRequests };
 }
 
-/** Fail one read, or return a successful response the page cannot draw. */
-export async function failNextRefresh(page: Page, path: string, failure: "read" | "render"): Promise<void> {
-  await page.route(path, (route) => route.fulfill({ status: failure === "read" ? 503 : 200, json: {} }), { times: 1 });
+/** Fail reads until the route is removed, or return a successful response the page cannot draw. */
+export async function failRefresh(page: Page, path: string, failure: "read" | "render"): Promise<void> {
+  await page.route(path, (route) => route.fulfill({ status: failure === "read" ? 503 : 200, json: {} }));
 }
 
 /** Retries `check` until it passes or `timeout` ms go by, then throws its last failure. */

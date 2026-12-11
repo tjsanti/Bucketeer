@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator } from "playwright-core";
-import { eventually, failNextRefresh, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { eventually, failRefresh, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 
 const MINUS = "−";
 const over = { light: "rgb(179, 36, 59)", dark: "rgb(255, 150, 164)" }; // --over
@@ -264,7 +264,8 @@ for (const action of ["Save", "Delete"]) {
       await post(url, `${account}/transactions`, { date: today(), payee: "Original", amount: 500, category: { kind: "income" } });
       await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
       await ready(page);
-      await failNextRefresh(page, `**${account}/months/*`, failure);
+      const months = `**${account}/months/*`;
+      await failRefresh(page, months, failure);
       const writes: string[] = [];
       page.on("request", (request) => {
         if (request.method() !== "GET") writes.push(request.method());
@@ -285,6 +286,7 @@ for (const action of ["Save", "Delete"]) {
         return data.transactions.map((row) => row.payee);
       };
       assert.deepEqual(await stored(), action === "Save" ? ["Changed"] : []);
+      await page.unroute(months);
       await page.getByRole("button", { name: "Undo" }).click();
       await eventually(async () => assert.equal(await note.textContent(), ""));
       assert.deepEqual(await stored(), ["Original"]);
@@ -318,6 +320,7 @@ test("a saved edit updates balances before a slow refresh and retries only the r
   await page.getByRole("button", { name: "Save", exact: true }).click();
   try {
     await eventually(() => assert.equal(reads, 1));
+    assert.equal(await page.getByRole("button", { name: "Undo" }).isVisible(), true);
     assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,012.00");
     assert.deepEqual(await page.locator(".rrow .bal").allTextContents(), ["1,012.00", "1,010.00"]);
     assert.equal(compact(await page.locator("#side-list li.row").first().innerText()), "Checking 1,012.00");
@@ -334,5 +337,66 @@ test("a saved edit updates balances before a slow refresh and retries only the r
   assert.equal(await draft.evaluate((input) => document.activeElement === input), true);
   assert.equal(reads, 2);
   assert.equal(writes, 1);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("a deleted transaction cannot be submitted again if neither response can be drawn", { timeout: 30_000 }, async (t) => {
+  const { page, url, pageErrors } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  const account = `/api/accounts/${checking.id}`;
+  const item = await post(url, `${account}/transactions`, { date: today(), amount: 500, category: { kind: "income" } });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  await page.route(`**/api/transactions/${item.id}?*`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), register: {} } });
+  });
+  let reads = 0;
+  await page.route(`**${account}/months/*`, (route) => {
+    reads++;
+    return route.fulfill({ json: {} });
+  });
+  await page.locator(".rrow").click();
+  await page.getByRole("button", { name: "Delete" }).click();
+  await page.locator(".page > .note").filter({ hasText: "Retrying automatically" }).waitFor();
+  assert.equal(await page.locator("form.edit, .rrow").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Undo" }).isVisible(), true);
+  await page.locator(".page > .note").filter({ hasText: "Reload to refresh." }).waitFor();
+  assert.equal(reads, 4, "The initial read and three retries.");
+  assert.equal(pageErrors.length, 1);
+});
+
+test("a delayed register read cannot put a deleted row back out of sync after Undo", { timeout: 30_000 }, async (t) => {
+  const { page, url, pageErrors } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  const account = `/api/accounts/${checking.id}`;
+  await post(url, `${account}/transactions`, { date: today(), payee: "Wages", amount: 500, category: { kind: "income" } });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const months = `**${account}/months/*`;
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  let reads = 0;
+  await page.route(months, async (route) => {
+    if (++reads > 1) return route.continue();
+    await blocked;
+    await route.fulfill({ json: { balance: 100_000, transactions: [] } });
+  });
+  await page.locator(".rrow").click();
+  await page.getByRole("button", { name: "Delete" }).click();
+  try {
+    await eventually(() => assert.equal(reads, 1));
+    assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,000.00");
+    const undoRead = page.waitForResponse(months);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await undoRead;
+    await page.locator(".rrow", { hasText: "Wages" }).waitFor();
+  } finally {
+    release();
+  }
+  await eventually(() => assert.equal(reads, 2));
+  await page.waitForLoadState("networkidle");
+  assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,005.00");
+  assert.deepEqual(await page.locator(".rrow .pn").allTextContents(), ["Wages"]);
   assert.deepEqual(pageErrors, []);
 });

@@ -19,7 +19,7 @@ export interface RegisterContext {
   account: Account;
   snack(message: string, undo: () => Promise<void>): void;
   /** Show the write's balances immediately, then refresh the whole register. */
-  refresh(snapshot: RegisterSnapshot | undefined): Promise<void>;
+  refresh(snapshot: RegisterSnapshot | undefined): boolean;
   /** The month header; the summary and the register show its month. */
   monthHeader: HTMLElement;
   /** The month shown, "YYYY-MM". */
@@ -295,6 +295,7 @@ export function createRegisterPage(ctx: RegisterContext) {
   const summaryLabel = ctx.past ? `Balance on ${shortDate(lastDayOf(ctx.month))}` : "Balance";
   const summary = el("div", { class: "acct-summary card" }, el("p", { class: "label" }, summaryLabel), balance);
   const note = el("div", { class: "note", role: "alert" });
+  let refreshNotice: ChildNode | null = null;
   const payeeListId = uid("payees");
   const payeeList = el("datalist", { id: payeeListId });
 
@@ -367,13 +368,25 @@ export function createRegisterPage(ctx: RegisterContext) {
     setNote(note, messageOf(error));
   }
 
+  // Undo and form writes share one queue so an older response cannot replace a newer balance.
+  let pending = Promise.resolve();
+  function write(work: () => Promise<void>): Promise<void> {
+    const result = pending.then(work);
+    pending = result.catch(() => undefined);
+    return result;
+  }
+
+  function snack(message: string, undo: () => Promise<void>): void {
+    ctx.snack(message, () => write(undo));
+  }
+
   let saving = false;
-  async function busy<T>(form: HTMLElement, work: () => Promise<T>): Promise<T | undefined> {
-    if (saving) return undefined;
+  async function busy(form: HTMLElement, work: () => Promise<void>): Promise<void> {
+    if (saving) return;
     saving = true;
     form.setAttribute("aria-busy", "true");
     try {
-      return await work();
+      await write(work);
     } finally {
       saving = false;
       form.removeAttribute("aria-busy");
@@ -383,13 +396,13 @@ export function createRegisterPage(ctx: RegisterContext) {
   async function add(values: NewTransactionInput): Promise<Transaction> {
     const added = await client.addTransaction(account.id, values, ctx.month);
     highlight(added.id);
-    await ctx.refresh(added.snapshot);
+    ctx.refresh(added.snapshot);
     return added;
   }
 
   const undoAdd = (id: string) => async () => {
     const snapshot = await client.deleteTransaction(id, ctx.month);
-    await ctx.refresh(snapshot);
+    ctx.refresh(snapshot);
   };
   /** A transfer's other side, from its account's register; undefined for anything else. */
   async function partnerOf(transaction: { id: string; category: Category }): Promise<RegisterTransaction | undefined> {
@@ -407,7 +420,10 @@ export function createRegisterPage(ctx: RegisterContext) {
     const partner = await partnerOf(transaction);
     const snapshot = await client.deleteTransaction(transaction.id, ctx.month);
     editing = null;
-    await ctx.refresh(snapshot);
+    if (!ctx.refresh(snapshot)) {
+      transactions = transactions.filter((row) => row.id !== transaction.id);
+      paint();
+    }
     return async () => {
       const back = await client.addTransaction(transaction.accountId, fieldsOf(transaction), ctx.month);
       const other = partner && await partnerOf(back);
@@ -415,14 +431,14 @@ export function createRegisterPage(ctx: RegisterContext) {
         await client.editTransaction(other.id, { payee: partner.payee, memo: partner.memo });
       }
       highlight(back.id);
-      await ctx.refresh(back.snapshot);
+      ctx.refresh(back.snapshot);
     };
   }
 
   const undoEdit = (id: string, previous: TransactionEditInput) => async () => {
     const saved = await client.editTransaction(id, previous, ctx.month);
     highlight(id);
-    await ctx.refresh(saved.snapshot);
+    ctx.refresh(saved.snapshot);
   };
 
   async function saveEntry(): Promise<void> {
@@ -441,7 +457,7 @@ export function createRegisterPage(ctx: RegisterContext) {
         const added = await add(date ? values : rest);
         entryDraft.load(null, true);
         entryDraft.payee.focus();
-        ctx.snack(`Added ${describe(added)}.`, undoAdd(added.id));
+        snack(`Added ${describe(added)}.`, undoAdd(added.id));
       } catch (error) {
         showError(entryDraft, error);
       }
@@ -512,9 +528,9 @@ export function createRegisterPage(ctx: RegisterContext) {
         const saved = await client.editTransaction(transaction.id, changes, ctx.month);
         editing = null;
         highlight(saved.id);
-        await ctx.refresh(saved.snapshot);
+        if (!ctx.refresh(saved.snapshot)) paint();
         body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(saved.id)}"]`)?.focus();
-        ctx.snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
+        snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
       } catch (error) {
         showError(draft, error);
       }
@@ -527,7 +543,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       try {
         const undo = await deleteWithUndo(transaction);
         entryDraft.payee.focus();
-        ctx.snack(`Deleted ${describe(transaction)}.`, undo);
+        snack(`Deleted ${describe(transaction)}.`, undo);
       } catch (error) {
         setNote(note, messageOf(error));
       }
@@ -601,7 +617,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       form.setAttribute("aria-busy", "true");
       primary.disabled = secondary.disabled = true;
       try {
-        await work();
+        await write(work);
       } catch (error) {
         if (error instanceof SplitError) {
           draft.splits.showNote(error);
@@ -624,7 +640,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       lastSaved = describe(added);
       if (close) {
         dialog.close();
-        ctx.snack(`Added ${lastSaved}.`, undoAdd(added.id));
+        snack(`Added ${lastSaved}.`, undoAdd(added.id));
         return;
       }
       // Ready for the next one: the date and account stay.
@@ -640,8 +656,8 @@ export function createRegisterPage(ctx: RegisterContext) {
       if (Object.keys(changes).length) {
         const saved = await client.editTransaction(existing.id, changes, ctx.month);
         highlight(saved.id);
-        await ctx.refresh(saved.snapshot);
-        ctx.snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
+        ctx.refresh(saved.snapshot);
+        snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
       }
       dialog.close();
     }
@@ -654,7 +670,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       if (!transaction) return saveNew(true);
       const undo = await deleteWithUndo(transaction);
       dialog.close();
-      ctx.snack(`Deleted ${describe(transaction)}.`, undo);
+      snack(`Deleted ${describe(transaction)}.`, undo);
     }));
     form.addEventListener("input", () => {
       draft.clearMarks();
@@ -685,8 +701,10 @@ export function createRegisterPage(ctx: RegisterContext) {
       el("div", { role: "cell", class: "c bal num" }, formatMoney(transaction.runningBalance)));
     const open = () => {
       if (account.closed) return;
-      if (phone.matches) openPhoneSheet(transaction);
-      else startEdit(transaction);
+      const current = transactions.find((item) => item.id === transaction.id);
+      if (!current) return;
+      if (phone.matches) openPhoneSheet(current);
+      else startEdit(current);
     };
     row.addEventListener("click", open);
     row.addEventListener("keydown", (event) => {
@@ -703,8 +721,20 @@ export function createRegisterPage(ctx: RegisterContext) {
     return transactions.map((transaction) => transaction.id === editing?.id ? editing.node : renderRow(transaction));
   }
 
-  function paint(): void {
-    body.replaceChildren(...rows());
+  function paint(next = rows()): void {
+    // The follow-up read usually confirms the write without changing any visible rows.
+    if (next.length === body.childElementCount && next.every((row, index) => row.isEqualNode(body.children.item(index)))) return;
+    const editor = editing?.node;
+    if (!editor || editor.parentNode !== body) {
+      body.replaceChildren(...next);
+      return;
+    }
+    // Keep the live editor attached during a retry so focus, selection and the draft survive.
+    const index = next.indexOf(editor);
+    while (editor.previousSibling) editor.previousSibling.remove();
+    while (editor.nextSibling) editor.nextSibling.remove();
+    editor.before(...next.slice(0, index));
+    editor.after(...next.slice(index + 1));
   }
 
   return {
@@ -741,16 +771,22 @@ export function createRegisterPage(ctx: RegisterContext) {
       tableNode.setAttribute("aria-label", `${account.name} register`);
       balance.textContent = built.closing;
       payeeList.replaceChildren(...built.options);
-      // A background retry may finish while the next edit is already in progress.
       const focused = document.activeElement;
-      body.replaceChildren(...built.rows);
-      if (focused instanceof HTMLElement && editing?.node.contains(focused)) focused.focus({ preventScroll: true });
+      const rowId = focused instanceof HTMLElement && focused.parentNode === body ? focused.dataset.id : undefined;
+      paint(built.rows);
+      if (rowId) body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(rowId)}"]`)?.focus({ preventScroll: true });
       end.replaceChildren(...built.ends);
     },
     refreshWarning(state: "retrying" | "failed" | "clear"): void {
       const warning = "Your change was saved, but the register could not refresh.";
-      if (state === "retrying") setNote(note, warning + " Retrying automatically.");
-      else if (note.textContent.startsWith(warning)) setNote(note, state === "failed" ? warning + " Reload to refresh." : null);
+      if (note.lastChild && note.lastChild !== refreshNotice) return;
+      if (state === "retrying") {
+        setNote(note, warning + " Retrying automatically.");
+        refreshNotice = note.lastChild;
+      } else if (refreshNotice?.parentNode === note) {
+        setNote(note, state === "failed" ? warning + " Reload to refresh." : null);
+        refreshNotice = note.lastChild;
+      }
     },
   };
 }

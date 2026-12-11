@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
-import { engine, eventually, failNextRefresh, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { engine, eventually, failRefresh, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 import type { App } from "./harness.js";
 
 // Independent expectations, taken from the plan and the locked design (not from the code under test).
@@ -1411,7 +1411,7 @@ for (const failure of ["read", "render"] as const) {
     const { budgetId, groups } = await seed(app, { kids: true });
     await openBuckets(app, budgetId);
     await api(app, "DELETE", `/api/groups/${groups.Kids}`);
-    await failNextRefresh(page, "**/api/budgets/*/months/*", failure);
+    await failRefresh(page, "**/api/budgets/*/months/*", failure);
     await page.getByRole("button", { name: "Edit Vacation" }).press("Alt+ArrowDown");
     await pageNote(page).filter({ hasText: /./ }).waitFor();
     assert.equal(compact(await pageNote(page).innerText()), "Group not found.");
