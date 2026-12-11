@@ -3,7 +3,7 @@
 // does both. Every add, edit and delete offers Undo.
 import type { createClient } from "../client.js";
 import { ApiError } from "../client.js";
-import type { Account, AccountMonth, BucketTable, Category, CategoryInput, NewTransactionInput, PayeeHistory, RegisterTransaction, Transaction, TransactionEditInput } from "../core/index.js";
+import type { Account, AccountMonth, BucketTable, Category, CategoryInput, NewTransactionInput, PayeeHistory, RegisterSnapshot, RegisterTransaction, Transaction, TransactionEditInput } from "../core/index.js";
 import { formatMoney, parseMoney } from "../core/money.js";
 import { lastDayOf } from "../core/months.js";
 import { BudgetError } from "../core/types.js";
@@ -18,8 +18,8 @@ export interface RegisterContext {
   client: ReturnType<typeof createClient>;
   account: Account;
   snack(message: string, undo: () => Promise<void>): void;
-  /** Re-reads the account, its register, the buckets, payees and the sidebar, and returns whether they were redrawn. */
-  refresh(): Promise<boolean>;
+  /** Show the write's balances immediately, then refresh the whole register. */
+  refresh(snapshot: RegisterSnapshot | undefined): Promise<void>;
   /** The month header; the summary and the register show its month. */
   monthHeader: HTMLElement;
   /** The month shown, "YYYY-MM". */
@@ -380,16 +380,16 @@ export function createRegisterPage(ctx: RegisterContext) {
     }
   }
 
-  async function add(values: NewTransactionInput): Promise<RegisterTransaction> {
-    const added = await client.addTransaction(account.id, values);
+  async function add(values: NewTransactionInput): Promise<Transaction> {
+    const added = await client.addTransaction(account.id, values, ctx.month);
     highlight(added.id);
-    await ctx.refresh();
-    return { ...added, runningBalance: 0 };
+    await ctx.refresh(added.snapshot);
+    return added;
   }
 
   const undoAdd = (id: string) => async () => {
-    await client.deleteTransaction(id);
-    await ctx.refresh();
+    const snapshot = await client.deleteTransaction(id, ctx.month);
+    await ctx.refresh(snapshot);
   };
   /** A transfer's other side, from its account's register; undefined for anything else. */
   async function partnerOf(transaction: { id: string; category: Category }): Promise<RegisterTransaction | undefined> {
@@ -405,22 +405,24 @@ export function createRegisterPage(ctx: RegisterContext) {
    */
   async function deleteWithUndo(transaction: RegisterTransaction): Promise<() => Promise<void>> {
     const partner = await partnerOf(transaction);
-    await client.deleteTransaction(transaction.id);
+    const snapshot = await client.deleteTransaction(transaction.id, ctx.month);
+    editing = null;
+    await ctx.refresh(snapshot);
     return async () => {
-      const back = await client.addTransaction(transaction.accountId, fieldsOf(transaction));
+      const back = await client.addTransaction(transaction.accountId, fieldsOf(transaction), ctx.month);
       const other = partner && await partnerOf(back);
       if (partner && other && (other.payee !== partner.payee || other.memo !== partner.memo)) {
         await client.editTransaction(other.id, { payee: partner.payee, memo: partner.memo });
       }
       highlight(back.id);
-      await ctx.refresh();
+      await ctx.refresh(back.snapshot);
     };
   }
 
   const undoEdit = (id: string, previous: TransactionEditInput) => async () => {
-    await client.editTransaction(id, previous);
+    const saved = await client.editTransaction(id, previous, ctx.month);
     highlight(id);
-    await ctx.refresh();
+    await ctx.refresh(saved.snapshot);
   };
 
   async function saveEntry(): Promise<void> {
@@ -490,17 +492,6 @@ export function createRegisterPage(ctx: RegisterContext) {
     if (focusRow && id) body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(id)}"]`)?.focus();
   }
 
-  /** If the month cannot refresh, show the confirmed change alongside the last balances we could read. */
-  async function refreshRow(id: string, saved: Transaction | null): Promise<void> {
-    if (await ctx.refresh()) return;
-    if (saved && saved.date.startsWith(ctx.month)) {
-      transactions = transactions.map((row) => row.id === id ? { ...row, ...saved } : row);
-    } else {
-      transactions = transactions.filter((row) => row.id !== id);
-    }
-    paint();
-  }
-
   async function saveEdit(transaction: RegisterTransaction, draft: Draft, form: HTMLElement): Promise<void> {
     draft.clearMarks();
     setNote(note, null);
@@ -518,10 +509,10 @@ export function createRegisterPage(ctx: RegisterContext) {
     }
     await busy(form, async () => {
       try {
-        const saved = await client.editTransaction(transaction.id, changes);
+        const saved = await client.editTransaction(transaction.id, changes, ctx.month);
         editing = null;
         highlight(saved.id);
-        await refreshRow(transaction.id, saved);
+        await ctx.refresh(saved.snapshot);
         body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(saved.id)}"]`)?.focus();
         ctx.snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
       } catch (error) {
@@ -535,8 +526,6 @@ export function createRegisterPage(ctx: RegisterContext) {
     await busy(form, async () => {
       try {
         const undo = await deleteWithUndo(transaction);
-        editing = null;
-        await refreshRow(transaction.id, null);
         entryDraft.payee.focus();
         ctx.snack(`Deleted ${describe(transaction)}.`, undo);
       } catch (error) {
@@ -649,9 +638,9 @@ export function createRegisterPage(ctx: RegisterContext) {
       draft.clearMarks();
       const { changes, previous } = diff(existing, draft.read());
       if (Object.keys(changes).length) {
-        const saved = await client.editTransaction(existing.id, changes);
+        const saved = await client.editTransaction(existing.id, changes, ctx.month);
         highlight(saved.id);
-        await refreshRow(existing.id, saved);
+        await ctx.refresh(saved.snapshot);
         ctx.snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
       }
       dialog.close();
@@ -664,7 +653,6 @@ export function createRegisterPage(ctx: RegisterContext) {
     secondary.addEventListener("click", () => run(async () => {
       if (!transaction) return saveNew(true);
       const undo = await deleteWithUndo(transaction);
-      await refreshRow(transaction.id, null);
       dialog.close();
       ctx.snack(`Deleted ${describe(transaction)}.`, undo);
     }));
@@ -753,9 +741,16 @@ export function createRegisterPage(ctx: RegisterContext) {
       tableNode.setAttribute("aria-label", `${account.name} register`);
       balance.textContent = built.closing;
       payeeList.replaceChildren(...built.options);
+      // A background retry may finish while the next edit is already in progress.
+      const focused = document.activeElement;
       body.replaceChildren(...built.rows);
+      if (focused instanceof HTMLElement && editing?.node.contains(focused)) focused.focus({ preventScroll: true });
       end.replaceChildren(...built.ends);
     },
-    note: (message: string | null) => setNote(note, message),
+    refreshWarning(state: "retrying" | "failed" | "clear"): void {
+      const warning = "Your change was saved, but the register could not refresh.";
+      if (state === "retrying") setNote(note, warning + " Retrying automatically.");
+      else if (note.textContent.startsWith(warning)) setNote(note, state === "failed" ? warning + " Reload to refresh." : null);
+    },
   };
 }

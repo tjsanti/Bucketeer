@@ -338,7 +338,7 @@ test("HTTP exposes an account's transactions and Ready to assign, with status co
   try {
     const budget = await client.createBudget({ name: "Household" });
     const checking = await client.createAccount(budget.id, { name: "Checking", type: "checking", startingBalance: 100_000, startingDate: "2026-11-01" });
-    await client.createAccount(budget.id, { name: "Visa", type: "credit-card", startingBalance: -41_209, startingDate: "2026-11-01" });
+    const visa = await client.createAccount(budget.id, { name: "Visa", type: "credit-card", startingBalance: -41_209, startingDate: "2026-11-01" });
     assert.deepEqual(await client.readyToAssign(budget.id), { readyToAssign: 58_791 });
     assert.deepEqual(await client.listTransactions(checking.id), { transactions: [] });
 
@@ -355,10 +355,27 @@ test("HTTP exposes an account's transactions and Ready to assign, with status co
 
     const edited = await client.editTransaction(bonus.id, { amount: 6_000, memo: "Year end" });
     assert.deepEqual([edited.amount, edited.memo], [6_000, "Year end"]);
+    // A register write returns the selected month's rows and the sidebar's current balances together.
+    const path = `/api/transactions/${bonus.id}?registerMonth=`;
+    assert.deepEqual(await statuses(path + "bad", "DELETE"), [400, "invalid_input"]);
+    assert.equal((await client.openTransaction(bonus.id)).amount, 6_000, "A bad month rolls the write back.");
+    const moved = await send(path + "2026-11", "PATCH", { date: "2026-10-20" });
+    const { snapshot } = await moved.json();
+    assert.deepEqual(snapshot.register, { balance: 306_000, transactions: [{ ...paycheck, runningBalance: 306_000 }] });
+    assert.deepEqual(snapshot.accounts, await client.listAccounts(budget.id));
     const deleted = await send(`/api/transactions/${bonus.id}`, "DELETE");
     assert.equal(deleted.status, 204);
     assert.equal(await client.deleteTransaction(paycheck.id), undefined);
     assert.deepEqual(await client.readyToAssign(budget.id), { readyToAssign: 58_791 });
+
+    const transfer = await client.addTransaction(checking.id, {
+      date: "2026-11-20", amount: -2_000, category: { kind: "transfer", accountId: visa.id },
+    }, "2026-10");
+    assert.deepEqual(transfer.snapshot?.register, { balance: 100_000, transactions: [] });
+    assert.deepEqual(transfer.snapshot?.accounts.map((account) => account.balance), [98_000, -39_209]);
+    const restored = await client.deleteTransaction(transfer.id, "2026-11");
+    assert.deepEqual(restored?.register, { balance: 100_000, transactions: [] });
+    assert.deepEqual(restored?.accounts.map((account) => account.balance), [100_000, -41_209]);
 
     const wallet = await client.createAccount(budget.id, { name: "Wallet", type: "cash", startingBalance: 0, startingDate: "2026-11-01" });
     await client.closeAccount(wallet.id);

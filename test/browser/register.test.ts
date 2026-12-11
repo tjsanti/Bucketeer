@@ -140,7 +140,7 @@ test("a transaction that saved says so when the register cannot re-read or draw 
     await entry.getByLabel("Amount").press("Enter");
   };
   const note = page.locator(".page > .note");
-  const savedNote = "Your change was saved, but the register could not refresh. Reload to see it.";
+  const savedNote = "Your change was saved, but the register could not refresh. Retrying automatically.";
   const rows = page.getByRole("table", { name: "Checking register" }).locator(".rrow");
   const stored = async () => {
     const month = (await (await fetch(`${app.url}/api/accounts/${checking.id}/months/${today().slice(0, 7)}`)).json()) as { transactions: { payee: string }[] };
@@ -277,6 +277,7 @@ for (const action of ["Save", "Delete"]) {
       await note.filter({ hasText: "saved, but the register could not refresh" }).waitFor();
       assert.equal(await editor.count(), 0);
       assert.deepEqual(await page.locator(".rrow .pn").allTextContents(), action === "Save" ? ["Changed"] : []);
+      assert.equal(compact(await page.locator(".acct-summary").innerText()), action === "Save" ? "Balance $1,005.00" : "Balance $1,000.00");
       assert.deepEqual(writes, [action === "Save" ? "PATCH" : "DELETE"]);
       const stored = async () => {
         const response = await fetch(`${url}${account}/months/${today().slice(0, 7)}`);
@@ -292,3 +293,46 @@ for (const action of ["Save", "Delete"]) {
     });
   }
 }
+
+test("a saved edit updates balances before a slow refresh and retries only the read", { timeout: 30_000 }, async (t) => {
+  const { page, url, pageErrors } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  const account = `/api/accounts/${checking.id}`;
+  await post(url, `${account}/transactions`, { date: today(), payee: "Wages", amount: 500, category: { kind: "income" } });
+  await post(url, `${account}/transactions`, { date: today(), payee: "Bonus", amount: 200, category: { kind: "income" } });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  let reads = 0;
+  let writes = 0;
+  page.on("request", (request) => { if (request.method() !== "GET") writes++; });
+  await page.route(`**${account}/months/*`, async (route) => {
+    if (++reads === 1) {
+      await blocked;
+      await route.fulfill({ status: 503, json: {} });
+    } else await route.continue();
+  });
+  await page.locator(".rrow", { hasText: "Wages" }).click();
+  await page.locator("form.edit").getByLabel("Amount").fill("10");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  try {
+    await eventually(() => assert.equal(reads, 1));
+    assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,012.00");
+    assert.deepEqual(await page.locator(".rrow .bal").allTextContents(), ["1,012.00", "1,010.00"]);
+    assert.equal(compact(await page.locator("#side-list li.row").first().innerText()), "Checking 1,012.00");
+  } finally {
+    release();
+  }
+  const note = page.locator(".page > .note");
+  await note.filter({ hasText: "saved, but the register" }).waitFor();
+  await page.locator(".rrow", { hasText: "Bonus" }).click();
+  const draft = page.locator("form.edit").getByLabel("Payee");
+  await draft.fill("Next draft");
+  await eventually(async () => assert.equal(await note.textContent(), ""));
+  assert.equal(await draft.inputValue(), "Next draft");
+  assert.equal(await draft.evaluate((input) => document.activeElement === input), true);
+  assert.equal(reads, 2);
+  assert.equal(writes, 1);
+  assert.deepEqual(pageErrors, []);
+});
