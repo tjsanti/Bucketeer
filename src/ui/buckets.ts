@@ -8,7 +8,7 @@ import { formatMoney } from "../core/money.js";
 import { describeChange } from "./add-take.js";
 import { openBucketSheet } from "./bucket-sheet.js";
 import { monthLabel, openBucketDialog } from "./bucket-dialog.js";
-import { el, icon, messageOf, setNote, withVars } from "./dom.js";
+import { el, icon, messageOf, reportFailure, setNote, withVars } from "./dom.js";
 import { openRainPreview, rainButton } from "./rain.js";
 import { textInput, uid } from "./sheet.js";
 import { createPills } from "./pill.js";
@@ -181,18 +181,27 @@ export function createBucketsPage(ctx: BucketsContext) {
   }
 
   /**
-   * Redraws after a write that has saved. Never throws: if the table cannot be read, the page keeps what
-   * it last showed and says the change was saved. Returns whether the table was redrawn.
+   * Redraws after a write that has saved. Never throws: if the table cannot be read or drawn, the page says
+   * the change was saved, so nobody makes it again. A failure drawing is a bug, so it also goes to the
+   * console. Returns whether the table was redrawn.
    */
   async function refresh(focusBucketId?: string): Promise<boolean> {
+    const saved = () => {
+      if (root.isConnected) setNote(note, "Your change was saved, but the buckets could not refresh. Reload to see it.");
+      return false;
+    };
     let next: BucketsData;
     try {
       next = await ctx.reload();
     } catch {
-      if (root.isConnected) setNote(note, "Your change was saved, but the buckets could not refresh. Reload to try again.");
-      return false;
+      return saved();
     }
-    render(next);
+    try {
+      render(next);
+    } catch (error) {
+      console.error(error);
+      return saved();
+    }
     setNote(note, null);
     if (focusBucketId) focusKey({ kind: "bucket", id: focusBucketId });
     return true;
@@ -212,7 +221,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       return messageOf(error);
     }
     flashId = bucket.id;
-    await refresh();
+    const redrawn = await refresh();
     const text = describeChange(bucket.name, delta);
     const change = {
       used: false,
@@ -226,21 +235,23 @@ export function createBucketsPage(ctx: BucketsContext) {
           throw error;
         }
         flashId = bucket.id;
-        await refresh();
-        const now = month.buckets.find((candidate) => candidate.id === bucket.id);
+        // A page that could not redraw still shows the old figures, so they are not announced.
+        const now = (await refresh()) ? month.buckets.find((candidate) => candidate.id === bucket.id) : undefined;
         ctx.announce(now ? `Undone. ${bucket.name} is back to ${formatMoney(now.available, { symbol: true })} available.` : `Undone. ${text}.`);
       },
     };
     changes.push(change);
     ctx.snack(`${text}.`, change.undo);
-    const after = month.buckets.find((candidate) => candidate.id === bucket.id);
-    if (after) ctx.announce(`${text}. ${bucket.name} now has ${formatMoney(after.available, { symbol: true })} available. Ready to assign ${formatMoney(month.summary.readyToAssign, { symbol: true })}.`);
+    const after = redrawn ? month.buckets.find((candidate) => candidate.id === bucket.id) : undefined;
+    if (!after) ctx.announce(`${text}.`);
+    else ctx.announce(`${text}. ${bucket.name} now has ${formatMoney(after.available, { symbol: true })} available. Ready to assign ${formatMoney(month.summary.readyToAssign, { symbol: true })}.`);
     return null;
   }
 
   const pills = createPills({
     readyToAssign: () => month.summary.readyToAssign,
     apply: changeMoney,
+    failed: (message) => setNote(note, message),
     previewReady(cents) {
       const figure = strip.querySelector<HTMLElement>(".ready-figure");
       if (!figure) return;
@@ -354,7 +365,7 @@ export function createBucketsPage(ctx: BucketsContext) {
 
   const reorder = attachReorder(content, {
     layout,
-    move: (key, to, dir) => void move(key, to, dir),
+    move: (key, to, dir) => reportFailure(move(key, to, dir), note),
     atEdge: (key, dir) => ctx.announce(`${key.kind === "group" ? `${nameOf(key)} group` : nameOf(key)} is already ${dir < 0 ? "first" : "last"}.`),
     dragStarted: () => closeMenu(false),
   });
@@ -375,7 +386,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       ["plus", `Add bucket to ${group.name}`, () => openAdd(group.id, button)],
       ["pencil", "Rename group", () => startRename(group)],
     ];
-    if (activeIn(group.id).length === 0) items.push(["trash", "Delete group", () => void deleteGroup(group)]);
+    if (activeIn(group.id).length === 0) items.push(["trash", "Delete group", () => reportFailure(deleteGroup(group), note)]);
     menu.setAttribute("aria-label", `${group.name} group`);
     menu.replaceChildren(...items.map(([glyph, text, run]) => {
       const item = el("button", { type: "button", role: "menuitem", tabindex: "-1" }, icon(glyph), el("span", {}, text));
@@ -474,11 +485,14 @@ export function createBucketsPage(ctx: BucketsContext) {
         focusKey({ kind: "group", id: groupId });
       });
     } catch (error) {
-      if (renaming) {
-        renaming.error = messageOf(error);
-        render({ table, month });
-        (find(".rn input") as HTMLInputElement | null)?.focus();
+      // With no rename open there is no field for the message. Once the rename has saved, a failure here is a bug.
+      if (!renaming) {
+        console.error(error);
+        return;
       }
+      renaming.error = messageOf(error);
+      render({ table, month });
+      (find(".rn input") as HTMLInputElement | null)?.focus();
     } finally {
       busy = false;
     }
@@ -494,11 +508,11 @@ export function createBucketsPage(ctx: BucketsContext) {
     }
     input.addEventListener("input", () => { state.draft = input.value; });
     input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") { event.preventDefault(); void commitRename(); }
+      if (event.key === "Enter") { event.preventDefault(); reportFailure(commitRename(), note); }
       else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelRename(); }
     });
     const save = el("button", { class: "mv", type: "button", "aria-label": "Save group name" }, icon("check"));
-    save.addEventListener("click", () => void commitRename());
+    save.addEventListener("click", () => reportFailure(commitRename(), note));
     const cancel = el("button", { class: "mv", type: "button", "aria-label": "Cancel" }, icon("x"));
     cancel.addEventListener("click", cancelRename);
     const label = el("label", { class: "sr-only", for: input.id }, "Group name");
@@ -658,7 +672,7 @@ export function createBucketsPage(ctx: BucketsContext) {
   function renderArchived(archived: Bucket[]): HTMLElement {
     const list = el("ul", {}, ...archived.map((bucket) => {
       const button = el("button", { class: "btn btn-quiet", type: "button", "aria-label": `Restore ${bucket.name}` }, "Restore");
-      button.addEventListener("click", () => void restore(bucket, button));
+      button.addEventListener("click", () => reportFailure(restore(bucket, button), note));
       const group = table.groups.find((g) => g.id === bucket.groupId);
       const meta = [group?.name, `Archived ${archivedDay(bucket.archivedAt)}`].filter(Boolean).join(" · ");
       return el("li", {}, dot(bucket.colour), el("span", { class: "an" }, el("strong", {}, bucket.name), el("small", {}, meta)), button);
@@ -708,39 +722,54 @@ export function createBucketsPage(ctx: BucketsContext) {
 
   function openRain(): void {
     closeMenu(false);
-    void openRainPreview({
+    reportFailure(openRainPreview({
       client, budget, month: month.summary.month, readyToAssign: month.summary.readyToAssign, buckets: month.buckets,
       refresh: () => refresh(), snack: ctx.snack,
       returnFocus: () => find(".btn-rain") ?? find("h1"),
       layer: () => find(".rain-layer"),
-    }, (error) => setNote(note, messageOf(error)));
+    }), note);
   }
 
+  /**
+   * Draws `next`, all or nothing: if building the page throws, the page keeps showing what it showed, and the
+   * data the rest of the page reads stays the data it shows.
+   */
   function render(next: BucketsData): void {
-    table = next.table;
-    month = next.month;
+    const shown = { table, month, reordering, archivedOpen };
     closeMenu(false);
-    if (!phone.matches) reordering = false;
-    const active = table.buckets.filter((bucket) => !bucket.archived);
-    const archived = table.buckets.filter((bucket) => bucket.archived)
-      .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
-    if (!archived.length) archivedOpen = false;
-    const empty = table.groups.length === 0 && active.length === 0;
-    if (empty) reordering = false;
-    renderActions(empty);
+    let empty: boolean;
     let main: HTMLElement;
-    if (empty) {
-      const add = el("button", { class: "btn btn-primary", type: "button", "data-add": "" }, icon("plus"), "Add bucket");
-      add.addEventListener("click", () => openAdd(undefined, add));
-      const big = icon("bucket");
-      big.classList.add("big");
-      main = el("div", { class: "bempty-state" }, big, el("strong", {}, "No buckets yet"), add);
-    } else {
-      main = renderTable();
+    let summary: HTMLElement;
+    let archivedList: HTMLElement[];
+    try {
+      table = next.table;
+      month = next.month;
+      if (!phone.matches) reordering = false;
+      const active = table.buckets.filter((bucket) => !bucket.archived);
+      const archived = table.buckets.filter((bucket) => bucket.archived)
+        .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
+      if (!archived.length) archivedOpen = false;
+      empty = table.groups.length === 0 && active.length === 0;
+      if (empty) reordering = false;
+      if (empty) {
+        const add = el("button", { class: "btn btn-primary", type: "button", "data-add": "" }, icon("plus"), "Add bucket");
+        add.addEventListener("click", () => openAdd(undefined, add));
+        const big = icon("bucket");
+        big.classList.add("big");
+        main = el("div", { class: "bempty-state" }, big, el("strong", {}, "No buckets yet"), add);
+      } else {
+        main = renderTable();
+      }
+      summary = renderSummary(month.summary, month.summary.month >= ctx.thisMonth ? rainButton(openRain) : null);
+      archivedList = archived.length ? [renderArchived(archived)] : [];
+    } catch (error) {
+      ({ table, month, reordering, archivedOpen } = shown);
+      throw error;
     }
+    renderActions(empty);
     const focusedPill = pills.capture(root);
-    strip.replaceChildren(renderSummary(month.summary, month.summary.month >= ctx.thisMonth ? rainButton(openRain) : null));
-    content.replaceChildren(main, ...(archived.length ? [renderArchived(archived)] : []));
+    strip.replaceChildren(summary);
+    content.replaceChildren(main, ...archivedList);
     pills.restore(root, focusedPill);
     movedKey = null;
     flashId = null;

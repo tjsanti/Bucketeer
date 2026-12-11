@@ -210,7 +210,7 @@ export function openBucketDialog(ctx: BucketDialogContext, options: { bucket?: B
     }
     const label = available > 0 ? `Archive and return ${formatMoney(available, { symbol: true })}` : `Archive ${bucket.name}`;
     const button = el("button", { class: "btn btn-danger wrap", type: "button" }, label);
-    button.addEventListener("click", () => void sheet.run(async () => {
+    button.addEventListener("click", () => sheet.run(async () => {
       const place = locateBucket(ctx.table(), bucket.id);
       const { returned } = await client.archiveBucket(bucket.id);
       await ctx.refresh();

@@ -9,7 +9,7 @@ import { lastDayOf } from "../core/months.js";
 import { BudgetError } from "../core/types.js";
 import { categoryDot, categoryLabel, categoryPicker, sameCategory, transferLabel } from "./category-picker.js";
 import type { CategoryPicker } from "./category-picker.js";
-import { el, icon, messageOf, setNote } from "./dom.js";
+import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
 import { returnFocusOnClose, segmented, uid } from "./sheet.js";
 import { SplitError, splitLines } from "./split-lines.js";
 import type { SplitLines } from "./split-lines.js";
@@ -457,7 +457,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       }
     });
   }
-  onKeys(entry, () => void saveEntry(), () => {
+  onKeys(entry, () => reportFailure(saveEntry(), note), () => {
     entryDraft.load(null);
     setNote(note, null);
   });
@@ -473,10 +473,10 @@ export function createRegisterPage(ctx: RegisterContext) {
     editor.draft.load(transaction);
     editor.node.dataset.id = transaction.id;
     editing = { id: transaction.id, node: editor.node, draft: editor.draft };
-    const doSave = () => void saveEdit(transaction, editor.draft, editor.node);
+    const doSave = () => reportFailure(saveEdit(transaction, editor.draft, editor.node), note);
     save.addEventListener("click", doSave);
     cancel.addEventListener("click", () => stopEdit(true));
-    del.addEventListener("click", () => void remove(transaction, editor.node));
+    del.addEventListener("click", () => reportFailure(remove(transaction, editor.node), note));
     onKeys(editor.node, doSave, () => stopEdit(true));
     paint();
     editor.draft.payee.focus();
@@ -561,7 +561,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     const setStatus = (kind: "ok" | "err", message: string, undo?: () => Promise<void>) => {
       status.className = `sstat ${kind}`;
       const undoButton = undo ? el("button", { class: "btn btn-quiet sm", type: "button" }, "Undo") : null;
-      undoButton?.addEventListener("click", () => void run(async () => {
+      undoButton?.addEventListener("click", () => run(async () => {
         await undo!();
         setStatus("ok", `Undid ${lastSaved}.`);
         draft.amount.focus();
@@ -591,7 +591,11 @@ export function createRegisterPage(ctx: RegisterContext) {
     draft.load(transaction);
 
     let running = false;
-    async function run(work: () => Promise<void>): Promise<void> {
+    function run(work: () => Promise<void>): void {
+      reportFailure(attempt(work), (message) => setStatus("err", message));
+    }
+
+    async function attempt(work: () => Promise<void>): Promise<void> {
       if (running) return;
       running = true;
       form.setAttribute("aria-busy", "true");
@@ -644,9 +648,9 @@ export function createRegisterPage(ctx: RegisterContext) {
 
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      void run(() => transaction ? saveExisting(transaction) : saveNew(false));
+      run(() => transaction ? saveExisting(transaction) : saveNew(false));
     });
-    secondary.addEventListener("click", () => void run(async () => {
+    secondary.addEventListener("click", () => run(async () => {
       if (!transaction) return saveNew(true);
       const undo = await deleteWithUndo(transaction);
       await ctx.refresh();
@@ -694,31 +698,52 @@ export function createRegisterPage(ctx: RegisterContext) {
     return row;
   }
 
-  function paint(): void {
+  /** The register's rows; an edit whose transaction is gone closes. */
+  function rows(): HTMLElement[] {
     if (editing && !transactions.some((transaction) => transaction.id === editing!.id)) editing = null;
-    body.replaceChildren(...transactions.map((transaction) => transaction.id === editing?.id ? editing.node : renderRow(transaction)));
+    return transactions.map((transaction) => transaction.id === editing?.id ? editing.node : renderRow(transaction));
+  }
+
+  function paint(): void {
+    body.replaceChildren(...rows());
   }
 
   return {
     root,
+    /**
+     * Draws `data`, all or nothing: if building the page throws, the page keeps showing what it showed, and the
+     * data the rest of the page reads stays the data it shows.
+     */
     render(data: RegisterData): void {
-      account = data.account;
-      table = data.table;
-      accounts = data.accounts;
-      payees = data.payees;
-      transactions = data.register.transactions;
+      const shown = { account, table, accounts, payees, transactions, editing };
+      let built: { rows: HTMLElement[]; options: HTMLElement[]; closing: string; ends: HTMLElement[] };
+      try {
+        account = data.account;
+        table = data.table;
+        accounts = data.accounts;
+        payees = data.payees;
+        transactions = data.register.transactions;
+        // The register ends with the balance the month began with.
+        const oldest = transactions.at(-1);
+        const opening = oldest ? oldest.runningBalance - oldest.amount : data.register.balance;
+        built = {
+          rows: rows(),
+          options: payees.map((entry) => el("option", { value: entry.payee })),
+          closing: formatMoney(data.register.balance, { symbol: true }),
+          ends: [el("span", {}, `Balance before ${shortDate(`${ctx.month}-01`)}`), el("span", {}, formatMoney(opening))],
+        };
+      } catch (error) {
+        ({ account, table, accounts, payees, transactions, editing } = shown);
+        throw error;
+      }
       heading.textContent = account.name;
       // A closed account takes no new transactions.
       entry.hidden = addbar.hidden = account.closed;
       tableNode.setAttribute("aria-label", `${account.name} register`);
-      const closing = data.register.balance;
-      balance.textContent = formatMoney(closing, { symbol: true });
-      payeeList.replaceChildren(...payees.map((entry) => el("option", { value: entry.payee })));
-      paint();
-      // The register ends with the balance the month began with.
-      const oldest = transactions.at(-1);
-      const opening = oldest ? oldest.runningBalance - oldest.amount : closing;
-      end.replaceChildren(el("span", {}, `Balance before ${shortDate(`${ctx.month}-01`)}`), el("span", {}, formatMoney(opening)));
+      balance.textContent = built.closing;
+      payeeList.replaceChildren(...built.options);
+      body.replaceChildren(...built.rows);
+      end.replaceChildren(...built.ends);
     },
     note: (message: string | null) => setNote(note, message),
   };

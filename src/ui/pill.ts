@@ -7,13 +7,15 @@ import type { BucketMonth } from "../core/index.js";
 import { formatMoney } from "../core/money.js";
 import { MINUS, describeChange, readDraft, signed } from "./add-take.js";
 import type { Draft } from "./add-take.js";
-import { el, icon } from "./dom.js";
+import { el, icon, reportFailure } from "./dom.js";
 import { uid } from "./sheet.js";
 
 export interface PillContext {
   readyToAssign(): number;
   /** Applies a signed change; resolves to an error message if it was refused. */
   apply(bucket: BucketMonth, delta: number): Promise<string | null>;
+  /** Shows a failure after the change was sent, such as one redrawing the page. */
+  failed(message: string): void;
   /** Shows Ready to assign as it would be after a change (cents), or as it is (null). */
   previewReady(cents: number | null): void;
 }
@@ -139,7 +141,7 @@ export function createPills(ctx: PillContext) {
     input.placeholder = `✓ ${signed(draft.delta)}`;
     input.classList.add("applied");
     if (via === "enter") show(bucket, input, { kind: "empty" });
-    void ctx.apply(bucket, draft.delta).then((message) => {
+    reportFailure(ctx.apply(bucket, draft.delta).then((message) => {
       if (message === null) {
         refused.delete(bucket.id);
         return;
@@ -157,7 +159,7 @@ export function createPills(ctx: PillContext) {
       current.classList.remove("applied");
       current.parentElement?.classList.add("has-draft");
       if (document.activeElement === current) show(bucket, current, draftOf(bucket, text));
-    });
+    }), ctx.failed);
     return true;
   }
 

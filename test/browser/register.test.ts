@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator } from "playwright-core";
-import { noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { eventually, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 
 const MINUS = "−";
 const over = { light: "rgb(179, 36, 59)", dark: "rgb(255, 150, 164)" }; // --over
@@ -117,6 +117,60 @@ test("income entered in the register updates the register and the account balanc
   assert.equal(compact(await note.innerText()), "");
   assert.deepEqual(app.pageErrors, []);
   assert.deepEqual(app.foreignRequests, []);
+});
+
+test("a transaction that saved says so when the register cannot re-read or draw it, and the register keeps working", { timeout: 60_000 }, async (t) => {
+  const app = await openApp(t);
+  const { page } = app;
+  const { budgetId, checking } = await household(app.url);
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  let reply: "server" | "down" | "undrawable" = "server";
+  await page.route(`**/api/accounts/${checking.id}/months/*`, async (route) => {
+    if (reply === "down") await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Down." } } });
+    else if (reply === "undrawable") await route.fulfill({ status: 200, json: {} });
+    else await route.continue();
+  });
+  const entry = page.locator("form.entry");
+  const enter = async (payee: string) => {
+    await entry.getByRole("combobox", { name: "Category" }).fill("Inc");
+    await entry.getByRole("combobox", { name: "Category" }).press("Enter");
+    await entry.getByLabel("Payee").fill(payee);
+    await entry.getByLabel("Amount").fill("10");
+    await entry.getByLabel("Amount").press("Enter");
+  };
+  const note = page.locator(".page > .note");
+  const savedNote = "Your change was saved, but the register could not refresh. Reload to see it.";
+  const rows = page.getByRole("table", { name: "Checking register" }).locator(".rrow");
+  const stored = async () => {
+    const month = (await (await fetch(`${app.url}/api/accounts/${checking.id}/months/${today().slice(0, 7)}`)).json()) as { transactions: { payee: string }[] };
+    return month.transactions.map((transaction) => transaction.payee).sort();
+  };
+
+  await enter("Acme");
+  await rows.first().waitFor();
+
+  // The register can't be re-read: the note says the transaction saved. That isn't a bug, so nothing is logged.
+  reply = "down";
+  await enter("Bolt");
+  await note.filter({ hasText: savedNote }).waitFor();
+  assert.deepEqual(app.pageErrors, []);
+
+  // What was read can't be drawn: the same note, and the bug is logged.
+  reply = "undrawable";
+  await enter("Cog");
+  await eventually(() => assert.equal(app.pageErrors.length, 1));
+  assert.equal(compact(await note.innerText()), savedNote);
+  assert.match(app.pageErrors[0]!, /^console\.error: /);
+  assert.deepEqual(await stored(), ["Acme", "Bolt", "Cog"], "Each transaction saved once.");
+
+  // The register still works from what it shows: a row opens for editing and closes.
+  await rows.first().click();
+  await page.keyboard.press("Escape");
+  reply = "server";
+  await enter("Dee");
+  await eventually(async () => assert.equal(await rows.count(), 4));
+  assert.equal(app.pageErrors.length, 1, "Nothing else went wrong.");
 });
 
 test("the overview's account names open their registers, and an unknown account says so", { timeout: 45_000 }, async (t) => {

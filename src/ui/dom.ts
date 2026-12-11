@@ -40,11 +40,27 @@ export function byId<T extends HTMLElement>(id: string): T {
   return found as T;
 }
 
+/** An error's message for the reader. The engine's own errors, such as a TypeError, mean a bug, so they get a plain one. */
 export function messageOf(error: unknown): string {
+  if (error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError || error instanceof SyntaxError) {
+    return "Something went wrong. Reload to try again.";
+  }
   return error instanceof Error && error.message ? error.message : "Something went wrong. Try again.";
 }
 
 /** A neutral message with an alert icon. Red is reserved for overspent buckets. */
 export function setNote(target: HTMLElement, message: string | null): void {
   target.replaceChildren(...(message ? [icon("alert", "sm"), el("span", {}, message)] : []));
+}
+
+/**
+ * Lets go of async work an event started, which nothing else would wait for, and shows a failure the work didn't
+ * handle itself: in `report`, as a note element or a function that takes the message.
+ */
+export function reportFailure(work: Promise<unknown>, report: HTMLElement | ((message: string) => void)): void {
+  work.catch((error: unknown) => {
+    const message = messageOf(error);
+    if (typeof report === "function") report(message);
+    else setNote(report, message);
+  });
 }

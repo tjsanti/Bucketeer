@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
-import { engine, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { engine, eventually, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 import type { App } from "./harness.js";
 
 // Independent expectations, taken from the plan and the locked design (not from the code under test).
@@ -81,19 +81,6 @@ async function drag(page: Page, row: Locator, toY: number, options: { cancel?: b
   await page.mouse.move(grip.x + 20, toY, { steps: 8 });
   if (options.cancel) await page.keyboard.press("Escape");
   await page.mouse.up();
-}
-
-/** Retries an assertion until it passes (the page saves and redraws after a click resolves). */
-async function eventually(check: () => Promise<void>, timeout = 5_000): Promise<void> {
-  const end = Date.now() + timeout;
-  for (;;) {
-    try {
-      return await check();
-    } catch (error) {
-      if (Date.now() > end) throw error;
-      await new Promise((done) => setTimeout(done, 50));
-    }
-  }
 }
 
 const rowTop = async (locator: Locator) => (await locator.boundingBox())!.y + 2;
@@ -1010,7 +997,7 @@ test("at 390px: no horizontal scroll, Reorder mode with 44px move buttons and gr
 
 // ----- Corrections after review -----
 
-const savedNote = /^Your change was saved, but the buckets could not refresh\. Reload to try again\.$/;
+const savedNote = /^Your change was saved, but the buckets could not refresh\. Reload to see it\.$/;
 const pageNote = (page: Page) => page.locator(".page > .note");
 
 /** Makes the page's table reads fail while `on()` is true; writes still reach the server. */
@@ -1140,6 +1127,40 @@ test("a change that saved is reported as saved when the table cannot be re-read"
   await eventually(async () => assert.match(compact(await pageNote(page).innerText()), savedNote));
   assert.equal((await bucketNamed("Fuel"))[0]!.archived, false);
   assert.deepEqual(app.pageErrors, []);
+});
+
+test("a rename that saved but cannot be drawn says so, keeps its Undo and leaves the page working", { timeout: 45_000 }, async (t) => {
+  const app = await openApp(t);
+  const { page } = app;
+  const { budgetId, groups } = await seed(app);
+  await openBuckets(app, budgetId);
+  // Once the rename is saved, the redraw gets a month it can't draw.
+  let renamed = false;
+  await page.route("**/api/groups/*", async (route) => {
+    const response = await route.fetch();
+    if (route.request().method() === "PATCH") renamed = true;
+    await route.fulfill({ response });
+  });
+  await page.route("**/api/budgets/*/months/*", async (route) => {
+    if (renamed) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+    else await route.continue();
+  });
+
+  await page.getByRole("button", { name: "Everyday group actions" }).click();
+  await page.getByRole("menuitem", { name: "Rename group" }).click();
+  await page.getByRole("textbox", { name: "Group name" }).fill("Daily");
+  await page.keyboard.press("Enter");
+  await waitForSnack(page, "Renamed Everyday to Daily.");
+  assert.match(compact(await pageNote(page).innerText()), savedNote);
+  assert.equal(await page.getByRole("textbox", { name: "Group name" }).count(), 0, "The rename field has closed.");
+  assert.equal(await page.locator(`.bgroup[data-group-id="${groups.Everyday}"] .gname`).textContent(), "Daily");
+  assert.deepEqual((await tableOf(app, budgetId)).groups.map((g) => g.name), ["Fixed", "Daily", "Goals"]);
+
+  // The page still draws from what it shows: a narrower window redraws it.
+  await page.setViewportSize({ width: 700, height: 900 });
+  await eventually(async () => assert.equal(await page.locator(`.bgroup[data-group-id="${groups.Everyday}"] .gname`).textContent(), "Daily"));
+  assert.equal(app.pageErrors.length, 1);
+  assert.match(app.pageErrors[0]!, /^console\.error: /, "The drawing failure is logged once and not left unhandled.");
 });
 
 test("Undo of an archive restores the bucket's position, or the end of the first group once its own is gone", { timeout: 45_000 }, async (t) => {

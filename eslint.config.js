@@ -13,6 +13,8 @@ export default defineConfig(
       // Allows a variable that a callback reads before its one assignment, as when two objects refer to each other.
       "prefer-const": ["error", { ignoreReadBeforeAssign: true }],
       "@typescript-eslint/no-unused-vars": ["error", { ignoreRestSiblings: true }],
+      // `void promise` drops a failure silently; work an event starts says what happens when it fails (`reportFailure` in src/ui/dom.ts).
+      "@typescript-eslint/no-floating-promises": ["error", { ignoreVoid: false }],
     },
   },
   {

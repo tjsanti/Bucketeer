@@ -3,7 +3,7 @@
 import type { createClient } from "../client.js";
 import type { Account, AccountType, Budget } from "../core/index.js";
 import { formatMoney, parseMoney } from "../core/money.js";
-import { el, icon, messageOf, setNote } from "./dom.js";
+import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
 import { field, moneyInput, openSheet, segmented, textInput, uid } from "./sheet.js";
 import { accountPath, routeLink } from "./shell.js";
 
@@ -107,7 +107,7 @@ export function createAccountsPage(ctx: AccountsContext) {
       body: (sheet) => {
         if (account.balance === 0) {
           const close = el("button", { class: "btn btn-danger", type: "button" }, `Close ${account.name}`);
-          close.addEventListener("click", () => void sheet.run(async () => {
+          close.addEventListener("click", () => sheet.run(async () => {
             await client.closeAccount(account.id);
             await ctx.refresh();
             ctx.snack(`Closed ${account.name}.`, async () => {
@@ -182,7 +182,7 @@ export function createAccountsPage(ctx: AccountsContext) {
   function renderClosed(closed: Account[]): HTMLElement {
     const list = el("ul", {}, ...closed.map((account) => {
       const button = el("button", { class: "btn btn-quiet sm", type: "button", "aria-label": `Reopen ${account.name}` }, "Reopen");
-      button.addEventListener("click", () => void reopen(account, button));
+      button.addEventListener("click", () => reportFailure(reopen(account, button), note));
       return el("li", {},
         el("span", { class: "cname" }, account.name),
         el("span", { class: "cmeta num" }, `Closed ${closedDate(account.closedAt)} · ${formatMoney(account.balance)}`),
