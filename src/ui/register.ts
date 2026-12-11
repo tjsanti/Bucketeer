@@ -3,7 +3,7 @@
 // does both. Every add, edit and delete offers Undo.
 import type { createClient } from "../client.js";
 import { ApiError } from "../client.js";
-import type { Account, AccountMonth, BucketTable, Category, CategoryInput, NewTransactionInput, PayeeHistory, RegisterSnapshot, RegisterTransaction, Transaction, TransactionEditInput } from "../core/index.js";
+import type { Account, AccountMonth, BucketTable, Category, CategoryInput, NewTransactionInput, PayeeHistory, RegisterSnapshot, RegisterTransaction, SavedTransaction, Transaction, TransactionEditInput } from "../core/index.js";
 import { formatMoney, parseMoney } from "../core/money.js";
 import { lastDayOf } from "../core/months.js";
 import { BudgetError } from "../core/types.js";
@@ -435,10 +435,18 @@ export function createRegisterPage(ctx: RegisterContext) {
     };
   }
 
+  function showEdit({ snapshot, ...saved }: SavedTransaction): void {
+    highlight(saved.id);
+    if (ctx.refresh(snapshot)) return;
+    // Even if the register itself is undrawable, the write confirmed the edited fields.
+    transactions = saved.date.startsWith(ctx.month)
+      ? transactions.map((row) => row.id === saved.id ? { ...row, ...saved } : row)
+      : transactions.filter((row) => row.id !== saved.id);
+    paint();
+  }
+
   const undoEdit = (id: string, previous: TransactionEditInput) => async () => {
-    const saved = await client.editTransaction(id, previous, ctx.month);
-    highlight(id);
-    ctx.refresh(saved.snapshot);
+    showEdit(await client.editTransaction(id, previous, ctx.month));
   };
 
   async function saveEntry(): Promise<void> {
@@ -527,8 +535,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       try {
         const saved = await client.editTransaction(transaction.id, changes, ctx.month);
         editing = null;
-        highlight(saved.id);
-        if (!ctx.refresh(saved.snapshot)) paint();
+        showEdit(saved);
         body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(saved.id)}"]`)?.focus();
         snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
       } catch (error) {
@@ -655,8 +662,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       const { changes, previous } = diff(existing, draft.read());
       if (Object.keys(changes).length) {
         const saved = await client.editTransaction(existing.id, changes, ctx.month);
-        highlight(saved.id);
-        ctx.refresh(saved.snapshot);
+        showEdit(saved);
         snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
       }
       dialog.close();

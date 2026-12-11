@@ -400,3 +400,43 @@ test("a delayed register read cannot put a deleted row back out of sync after Un
   assert.deepEqual(await page.locator(".rrow .pn").allTextContents(), ["Wages"]);
   assert.deepEqual(pageErrors, []);
 });
+
+test("a saved edit keeps the confirmed payee when both register responses are undrawable", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  const account = `/api/accounts/${checking.id}`;
+  const item = await post(url, `${account}/transactions`, { date: today(), payee: "Original", amount: 500, category: { kind: "income" } });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  await page.route(`**/api/transactions/${item.id}?*`, async (route) => {
+    const response = await route.fetch();
+    const saved = await response.json();
+    await route.fulfill({ response, json: { ...saved, snapshot: { ...saved.snapshot, register: {} } } });
+  });
+  await failRefresh(page, `**${account}/months/*`, "render");
+  await page.locator(".rrow").click();
+  await page.locator("form.edit").getByLabel("Payee").fill("Changed");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.locator(".page > .note").filter({ hasText: "Retrying automatically" }).waitFor();
+  assert.equal(await page.locator("form.edit").count(), 0);
+  assert.deepEqual(await page.locator(".rrow .pn").allTextContents(), ["Changed"]);
+});
+
+test("Undo of an addition closes the editor for the removed transaction", { timeout: 30_000 }, async (t) => {
+  const { page, url, pageErrors } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const entry = page.locator("form.entry");
+  const category = entry.getByRole("combobox", { name: "Category" });
+  await category.fill("Inc");
+  await category.press("Enter");
+  await entry.getByLabel("Amount").fill("10");
+  await entry.getByLabel("Amount").press("Enter");
+  await page.locator(".rrow").click();
+  await page.locator("form.edit").waitFor();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.locator("form.edit").waitFor({ state: "detached" });
+  assert.equal(await page.locator(".rrow").count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
