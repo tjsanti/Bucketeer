@@ -220,6 +220,16 @@ export function createBucketsPage(ctx: BucketsContext) {
     } catch (error) {
       return messageOf(error);
     }
+    try {
+      await showSavedChange(bucket, delta, key);
+    } catch (error) {
+      console.error(error);
+      if (root.isConnected) setNote(note, "Your change was saved, but the confirmation failed. Reload to check your balances.");
+    }
+    return null;
+  }
+
+  async function showSavedChange(bucket: BucketMonth, delta: number, key: string): Promise<void> {
     flashId = bucket.id;
     const redrawn = await refresh();
     const text = describeChange(bucket.name, delta);
@@ -245,7 +255,6 @@ export function createBucketsPage(ctx: BucketsContext) {
     const after = redrawn ? month.buckets.find((candidate) => candidate.id === bucket.id) : undefined;
     if (!after) ctx.announce(`${text}.`);
     else ctx.announce(`${text}. ${bucket.name} now has ${formatMoney(after.available, { symbol: true })} available. Ready to assign ${formatMoney(month.summary.readyToAssign, { symbol: true })}.`);
-    return null;
   }
 
   const pills = createPills({
