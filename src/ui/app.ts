@@ -5,7 +5,7 @@
 //   /budgets/<id>/buckets      -> the Buckets page
 // The Accounts and Buckets pages take ?month=YYYY-MM (absent for the current month); in-app links keep the chosen month.
 import { createClient } from "../client.js";
-import type { Account, Budget, MonthRange } from "../core/index.js";
+import type { Account, Budget, MonthRange, RegisterSnapshot } from "../core/index.js";
 import { createAccountsPage } from "./accounts.js";
 import { createBucketsPage } from "./buckets.js";
 import { byId, el, messageOf, reportFailure, setNote } from "./dom.js";
@@ -234,9 +234,10 @@ async function route(): Promise<void> {
         const [register, table, payees] = await Promise.all([client.accountMonth(account.id, month), client.listBucketTable(budget.id), client.payees(budget.id)]);
         return { register, table, payees };
       };
-      const first = await load();
+      let data = await load();
       if (stale()) return;
       const header = monthHeader(range, month);
+      let revision = 0;
       const page = createRegisterPage({
         client,
         account,
@@ -245,29 +246,50 @@ async function route(): Promise<void> {
         month,
         past: month < range.current,
         today: range.today,
-        async refresh() {
-          const saved = () => page.note("Your change was saved, but the register could not refresh. Reload to see it.");
-          let read: [Side, Awaited<ReturnType<typeof load>>];
+        refresh,
+      });
+
+      function refresh(snapshot: RegisterSnapshot | undefined): boolean {
+        if (stale()) return false;
+        const version = ++revision;
+        const superseded = () => stale() || version !== revision;
+        let logged = false;
+        function draw(accounts: Account[], next: typeof data): boolean {
+          const current = accounts.find((candidate) => candidate.id === accountId);
+          if (!current) return false;
           try {
-            read = await Promise.all([loadSide(budget.id), load()]);
-          } catch {
-            if (!stale()) saved();
+            page.render({ ...next, accounts, account: current });
+            showSide({ accounts });
+            data = next;
+            return true;
+          } catch (error) {
+            // A broken render is a bug. Don't log it again on every retry.
+            if (!logged) console.error(error);
+            logged = true;
+            return false;
+          }
+        }
+        const drawn = !!snapshot && draw(snapshot.accounts, { ...data, register: snapshot.register });
+
+        // Retry only reads. A newer write or route owns the screen, even if an old request finishes last.
+        const delays = [1000, 3000, 8000];
+        async function read(attempt: number): Promise<void> {
+          if (superseded()) return;
+          const result = await Promise.all([loadSide(budget.id), load()]).catch(() => null);
+          if (superseded()) return;
+          if (result && draw(result[0].accounts, result[1])) {
+            page.refreshWarning("clear");
             return;
           }
-          if (stale()) return;
-          const [next, data] = read;
-          try {
-            showSide(next);
-            const current = next.accounts.find((candidate) => candidate.id === account.id);
-            if (current) page.render({ account: current, accounts: next.accounts, ...data });
-          } catch (error) {
-            // A failure drawing what was read is a bug.
-            console.error(error);
-            saved();
-          }
-        },
-      });
-      page.render({ account, accounts: side.accounts, ...first });
+          if (attempt === 0) page.refreshWarning("retrying");
+          const delay = delays[attempt];
+          if (delay === undefined) page.refreshWarning("failed");
+          else window.setTimeout(() => reportFailure(read(attempt + 1), showProblem), delay);
+        }
+        reportFailure(read(0), showProblem);
+        return drawn;
+      }
+      page.render({ account, accounts: side.accounts, ...data });
       main.replaceChildren(page.root);
       restoreMonthFocus(header);
       document.title = `${account.name} · ${budget.name} · Bucketeer`;

@@ -114,7 +114,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
   response.setHeader("x-content-type-options", "nosniff");
   response.setHeader("content-security-policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   try {
-    const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+    const { pathname, searchParams } = new URL(request.url ?? "/", "http://localhost");
     if (request.method === "GET" && pathname === "/health") {
       try {
         json(response, 200, core.health());
@@ -157,7 +157,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
     // Recent activity: ?limit=n, the ten newest by default.
     const budgetTransactions = /^\/api\/budgets\/([^/]+)\/transactions$/.exec(pathname)?.[1];
     if (budgetTransactions && request.method === "GET") {
-      const limit = new URL(request.url ?? "/", "http://localhost").searchParams.get("limit");
+      const limit = searchParams.get("limit");
       const read = limit === null ? 10 : /^\d{1,9}$/.test(limit) ? Number(limit) : limit;
       json(response, 200, core.listBudgetTransactions(decodeId(budgetTransactions, "Budget"), { limit: read }));
       return;
@@ -170,7 +170,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
     }
     const budgetBalances = /^\/api\/budgets\/([^/]+)\/account-balances$/.exec(pathname)?.[1];
     if (budgetBalances && request.method === "GET") {
-      const month = new URL(request.url ?? "/", "http://localhost").searchParams.get("month");
+      const month = searchParams.get("month");
       json(response, 200, core.accountBalances(decodeId(budgetBalances, "Budget"), month ?? ""));
       return;
     }
@@ -204,6 +204,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
       json(response, 200, core.accountMonth(decodeId(accountMonth[1], "Account"), decodeId(accountMonth[2], "Month")));
       return;
     }
+    const registerMonth = searchParams.get("registerMonth") ?? undefined;
     const accountTransactions = /^\/api\/accounts\/([^/]+)\/transactions$/.exec(pathname)?.[1];
     if (accountTransactions && request.method === "GET") {
       json(response, 200, core.listTransactions(decodeId(accountTransactions, "Account")));
@@ -211,7 +212,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
     }
     if (accountTransactions && request.method === "POST") {
       const id = decodeId(accountTransactions, "Account");
-      const created = core.addTransaction(id, await readJson(request));
+      const created = core.addTransaction(id, await readJson(request), registerMonth);
       response.setHeader("location", `/api/transactions/${encodeURIComponent(created.id)}`);
       json(response, 201, created);
       return;
@@ -220,9 +221,13 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
     if (transactionRoute && ["GET", "PATCH", "DELETE"].includes(request.method ?? "")) {
       const id = decodeId(transactionRoute, "Transaction");
       if (request.method === "GET") json(response, 200, core.openTransaction(id));
-      else if (request.method === "PATCH") json(response, 200, core.editTransaction(id, await readJson(request)));
+      else if (request.method === "PATCH") json(response, 200, core.editTransaction(id, await readJson(request), registerMonth));
       else {
-        core.deleteTransaction(id);
+        const snapshot = core.deleteTransaction(id, registerMonth);
+        if (snapshot) {
+          json(response, 200, snapshot);
+          return;
+        }
         response.writeHead(204, { "cache-control": "no-store" });
         response.end();
       }

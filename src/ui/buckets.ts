@@ -180,27 +180,28 @@ export function createBucketsPage(ctx: BucketsContext) {
     find(key.kind === "group" ? `.more-btn[data-group-id="${attr(key.id)}"]` : `.name-btn[data-bucket-id="${attr(key.id)}"]`)?.focus();
   }
 
-  /**
-   * Redraws after a write that has saved. Never throws: if the table cannot be read or drawn, the page says
-   * the change was saved, so nobody makes it again. A failure drawing is a bug, so it also goes to the
-   * console. Returns whether the table was redrawn.
-   */
-  async function refresh(focusBucketId?: string): Promise<boolean> {
-    const saved = () => {
-      if (root.isConnected) setNote(note, "Your change was saved, but the buckets could not refresh. Reload to see it.");
-      return false;
-    };
+  /** A failed read can be transient. A failure drawing what we read is a bug. */
+  async function reloadAndRender(): Promise<boolean> {
     let next: BucketsData;
     try {
       next = await ctx.reload();
     } catch {
-      return saved();
+      return false;
     }
     try {
       render(next);
     } catch (error) {
       console.error(error);
-      return saved();
+      return false;
+    }
+    return true;
+  }
+
+  /** After a successful write, tell the user it saved even if we cannot show the result. */
+  async function refresh(focusBucketId?: string): Promise<boolean> {
+    if (!(await reloadAndRender())) {
+      if (root.isConnected) setNote(note, "Your change was saved, but the buckets could not refresh. Reload to see it.");
+      return false;
     }
     setNote(note, null);
     if (focusBucketId) focusKey({ kind: "bucket", id: focusBucketId });
@@ -346,7 +347,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       } catch (error) {
         // Nothing moved. Show the table as the server has it now (the target may be gone), keeping the message.
         const message = messageOf(error);
-        await ctx.reload().then(render, () => undefined);
+        await reloadAndRender();
         setNote(note, message);
         focusKey(key, dir);
         return;

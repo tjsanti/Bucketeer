@@ -31,6 +31,14 @@ export type {
   NewTransactionInput, PayeeHistory, RegisterTransaction, SplitLine, Transaction, TransactionEditInput,
 } from "./types.js";
 
+/** One month's register and the current balances of all accounts, including transfer partners. */
+export interface RegisterSnapshot {
+  register: AccountMonth;
+  accounts: Account[];
+}
+
+export type SavedTransaction = Transaction & { snapshot?: RegisterSnapshot };
+
 export interface BucketeerOptions {
   /** The clock for timestamps and every date rule. Defaults to the system clock. */
   now?: () => Date;
@@ -494,6 +502,17 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
     };
   }
 
+  // Read inside the write transaction so a failed snapshot cannot leave a committed change behind.
+  function registerSnapshot(account: Account, month: string): RegisterSnapshot {
+    const chosen = readMonth(month, monthRange(account.budgetId));
+    return { register: accountMonthOf(account, chosen), accounts: listAccounts(account.budgetId) };
+  }
+
+  function savedTransaction(id: string, account: Account, month?: string): SavedTransaction {
+    const saved = openTransaction(id);
+    return month === undefined ? saved : { ...saved, snapshot: registerSnapshot(account, month) };
+  }
+
   function readyToAssign(budgetId: string): number {
     return sumReadyToAssign(listAccounts(budgetId), Number(incomeOf.get(budgetId)?.total), Number(ledgerOf.get(budgetId)?.total));
   }
@@ -683,7 +702,7 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
         deleteRain.run(rainId);
       });
     },
-    addTransaction(accountId: string, input: unknown): Transaction {
+    addTransaction(accountId: string, input: unknown, registerMonth?: string): SavedTransaction {
       const fields = readNewTransaction(input);
       return transaction(() => {
         const account = openAccount(accountId);
@@ -699,14 +718,14 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
         insertRow(id, account, next, transferId, now);
         writeLines(id, next.category);
         if (transferId) insertPartner(account, next, transferId, now);
-        return openTransaction(id);
+        return savedTransaction(id, account, registerMonth);
       });
     },
     openTransaction,
     // A closed account's balance stays 0, so its transactions' amounts can't change and none can be deleted.
     // A transfer edit carries the date and amount to the other side (whose account must then be open too);
     // the payee and memo stay this side's own. Refiling to or from a transfer creates or deletes the other side.
-    editTransaction(id: string, input: unknown): Transaction {
+    editTransaction(id: string, input: unknown, registerMonth?: string): SavedTransaction {
       const edit = readTransactionEdit(input);
       return transaction(() => {
         const existing = openTransaction(id);
@@ -730,14 +749,15 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
         writeLines(id, next.category);
         if (partner && otherId) updatePartner.run(otherId, next.date, -next.amount, now, partner.id);
         if (!partner && transferId) insertPartner(account, next, transferId, now);
-        return openTransaction(id);
+        return savedTransaction(id, account, registerMonth);
       });
     },
     // Deleting either side of a transfer deletes both. A transaction holding money in an archived bucket stays.
-    deleteTransaction(id: string): void {
-      transaction(() => {
+    deleteTransaction(id: string, registerMonth?: string): RegisterSnapshot | undefined {
+      return transaction(() => {
         const existing = openTransaction(id);
-        assertOpen(openAccount(existing.accountId));
+        const account = openAccount(existing.accountId);
+        assertOpen(account);
         assertArchivedKept(existing, null);
         const partner = partnerOf(existing);
         if (partner) {
@@ -745,6 +765,7 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
           deleteTransactionRow.run(partner.id);
         }
         deleteTransactionRow.run(id);
+        return registerMonth === undefined ? undefined : registerSnapshot(account, registerMonth);
       });
     },
     /** The budget's latest transactions, newest first, at most `limit` (1 to 100); a transfer appears once. */

@@ -1,5 +1,5 @@
 import type {
-  Account, AccountMonth, MonthRange, Rain, RainPlan, AccountEditInput, ArchiveResult, AssignInput, Bucket, BucketMonth, BucketMonthView, BucketEditInput, BucketGroup, BucketRevertInput, BucketMoveInput, BucketTable, Budget, BudgetNameInput,
+  RegisterSnapshot, SavedTransaction, Account, AccountMonth, MonthRange, Rain, RainPlan, AccountEditInput, ArchiveResult, AssignInput, Bucket, BucketMonth, BucketMonthView, BucketEditInput, BucketGroup, BucketRevertInput, BucketMoveInput, BucketTable, Budget, BudgetNameInput,
   GroupNameInput, Health, MoveInput, NewAccountInput, NewBucketInput, NewTransactionInput, PayeeHistory, RegisterTransaction, Transaction, TransactionEditInput,
 } from "./core/index.js";
 
@@ -42,6 +42,7 @@ export function createClient(baseUrl: string) {
   const budgetPath = (id: string) => `/api/budgets/${encodeURIComponent(id)}`;
   const group = (id: string) => `/api/groups/${encodeURIComponent(id)}`;
   const bucket = (id: string) => `/api/buckets/${encodeURIComponent(id)}`;
+  const registerQuery = (month?: string) => month === undefined ? "" : `?registerMonth=${encodeURIComponent(month)}`;
   const transaction = (id: string) => `/api/transactions/${encodeURIComponent(id)}`;
 
   return {
@@ -80,10 +81,13 @@ export function createClient(baseUrl: string) {
     readyToAssign: (budgetId: string) => request<{ readyToAssign: number }>(`${budgetPath(budgetId)}/ready-to-assign`),
     recentTransactions: (budgetId: string, limit: number) => request<Transaction[]>(`${budgetPath(budgetId)}/transactions?limit=${limit}`),
     listTransactions: (accountId: string) => request<{ transactions: RegisterTransaction[] }>(`${account(accountId)}/transactions`),
-    addTransaction: (accountId: string, input: NewTransactionInput) => request<Transaction>(`${account(accountId)}/transactions`, send("POST", input)),
+    addTransaction: (accountId: string, input: NewTransactionInput, month?: string) =>
+      request<SavedTransaction>(`${account(accountId)}/transactions${registerQuery(month)}`, send("POST", input)),
     openTransaction: (id: string) => request<Transaction>(transaction(id)),
-    editTransaction: (id: string, input: TransactionEditInput) => request<Transaction>(transaction(id), send("PATCH", input)),
-    deleteTransaction: (id: string) => request<void>(transaction(id), send("DELETE")),
+    editTransaction: (id: string, input: TransactionEditInput, month?: string) =>
+      request<SavedTransaction>(transaction(id) + registerQuery(month), send("PATCH", input)),
+    deleteTransaction: (id: string, month?: string) =>
+      request<RegisterSnapshot | undefined>(transaction(id) + registerQuery(month), send("DELETE")),
     /** The budget's month range and the server's today, "YYYY-MM-DD" (ADR-0007). */
     monthRange: (budgetId: string) => request<MonthRange & { today: string }>(`${budgetPath(budgetId)}/month-range`),
     accountBalances: (budgetId: string, month: string) =>

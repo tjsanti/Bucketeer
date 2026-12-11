@@ -70,12 +70,26 @@ export async function openApp(t: Teardown, options: {
   // The app logs a bug it has handled, such as a failed redraw, with console.error. A failed request is logged too,
   // by the browser, but a test that makes one checks the page's response to it instead.
   page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) pageErrors.push(`console.error: ${message.text()}`);
+    if (message.type() !== "error" || message.text().startsWith("Failed to load resource")) return;
+    const index = pageErrors.push(`console.error: ${message.text()}`) - 1;
+    // Firefox can report just "Error" or "JSHandle@object". Keep the original entry if the page closes first.
+    const args = message.args();
+    const [arg] = args;
+    if (arg && args.length === 1) {
+      arg.evaluate((value) => value instanceof Error ? value.toString() : null).then((detail) => {
+        if (detail && !message.text().includes(detail)) pageErrors[index] = `console.error: ${detail}`;
+      }, () => undefined);
+    }
   });
   page.on("request", (request) => {
     if (new URL(request.url()).origin !== url) foreignRequests.push(request.url());
   });
   return { url, page, pageErrors, foreignRequests };
+}
+
+/** Fail reads until the route is removed, or return a successful response the page cannot draw. */
+export async function failRefresh(page: Page, path: string, failure: "read" | "render"): Promise<void> {
+  await page.route(path, (route) => route.fulfill({ status: failure === "read" ? 503 : 200, json: {} }));
 }
 
 /** Retries `check` until it passes or `timeout` ms go by, then throws its last failure. */
