@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator, Page } from "playwright-core";
-import { engine, eventually, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { engine, eventually, failNextRefresh, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 import type { App } from "./harness.js";
 
 // Independent expectations, taken from the plan and the locked design (not from the code under test).
@@ -1404,14 +1404,14 @@ test("on a touch phone, only the grip drags in Reorder mode; swipes on rows scro
   assert.deepEqual(app.pageErrors, []);
 });
 
-for (const failure of ["read", "render"]) {
+for (const failure of ["read", "render"] as const) {
   test(`a refused move keeps its message and focus after a failed ${failure}`, async (t) => {
     const app = await openApp(t);
     const { page } = app;
     const { budgetId, groups } = await seed(app, { kids: true });
     await openBuckets(app, budgetId);
     await api(app, "DELETE", `/api/groups/${groups.Kids}`);
-    await page.route("**/api/budgets/*/months/*", (route) => route.fulfill({ status: failure === "read" ? 503 : 200, json: {} }));
+    await failNextRefresh(page, "**/api/budgets/*/months/*", failure);
     await page.getByRole("button", { name: "Edit Vacation" }).press("Alt+ArrowDown");
     await pageNote(page).filter({ hasText: /./ }).waitFor();
     assert.equal(compact(await pageNote(page).innerText()), "Group not found.");

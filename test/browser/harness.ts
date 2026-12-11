@@ -73,10 +73,11 @@ export async function openApp(t: Teardown, options: {
     if (message.type() !== "error" || message.text().startsWith("Failed to load resource")) return;
     const index = pageErrors.push(`console.error: ${message.text()}`) - 1;
     // Firefox can report just "Error" or "JSHandle@object". Keep the original entry if the page closes first.
-    const [arg] = message.args();
-    if (arg && message.args().length === 1) {
+    const args = message.args();
+    const [arg] = args;
+    if (arg && args.length === 1) {
       arg.evaluate((value) => value instanceof Error ? value.toString() : null).then((detail) => {
-        if (detail) pageErrors[index] = `console.error: ${detail}`;
+        if (detail && !message.text().includes(detail)) pageErrors[index] = `console.error: ${detail}`;
       }, () => undefined);
     }
   });
@@ -84,6 +85,11 @@ export async function openApp(t: Teardown, options: {
     if (new URL(request.url()).origin !== url) foreignRequests.push(request.url());
   });
   return { url, page, pageErrors, foreignRequests };
+}
+
+/** Fail one read, or return a successful response the page cannot draw. */
+export async function failNextRefresh(page: Page, path: string, failure: "read" | "render"): Promise<void> {
+  await page.route(path, (route) => route.fulfill({ status: failure === "read" ? 503 : 200, json: {} }), { times: 1 });
 }
 
 /** Retries `check` until it passes or `timeout` ms go by, then throws its last failure. */

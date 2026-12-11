@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator } from "playwright-core";
-import { eventually, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { eventually, failNextRefresh, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 
 const MINUS = "−";
 const over = { light: "rgb(179, 36, 59)", dark: "rgb(255, 150, 164)" }; // --over
@@ -167,6 +167,7 @@ test("a transaction that saved says so when the register cannot re-read or draw 
   // The register still works from what it shows: a row opens for editing and closes.
   await rows.first().click();
   await page.keyboard.press("Escape");
+  assert.equal(await note.textContent(), "");
   reply = "server";
   await enter("Dee");
   await eventually(async () => assert.equal(await rows.count(), 4));
@@ -255,7 +256,7 @@ test("a new transaction's date defaults to the server's today, not the browser's
 });
 
 for (const action of ["Save", "Delete"]) {
-  for (const failure of ["read", "render"]) {
+  for (const failure of ["read", "render"] as const) {
     test(`inline ${action} closes after a failed ${failure} and Undo clears the warning`, async (t) => {
       const { page, url, pageErrors } = await openApp(t);
       const { budgetId, checking } = await household(url);
@@ -263,7 +264,7 @@ for (const action of ["Save", "Delete"]) {
       await post(url, `${account}/transactions`, { date: today(), payee: "Original", amount: 500, category: { kind: "income" } });
       await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
       await ready(page);
-      await page.route(`**${account}/months/*`, (route) => route.fulfill({ status: failure === "read" ? 503 : 200, json: {} }), { times: 1 });
+      await failNextRefresh(page, `**${account}/months/*`, failure);
       const writes: string[] = [];
       page.on("request", (request) => {
         if (request.method() !== "GET") writes.push(request.method());
@@ -275,7 +276,7 @@ for (const action of ["Save", "Delete"]) {
       const note = page.locator(".page > .note");
       await note.filter({ hasText: "saved, but the register could not refresh" }).waitFor();
       assert.equal(await editor.count(), 0);
-      if (action === "Delete") assert.equal(await page.locator(".rrow").count(), 0);
+      assert.deepEqual(await page.locator(".rrow .pn").allTextContents(), action === "Save" ? ["Changed"] : []);
       assert.deepEqual(writes, [action === "Save" ? "PATCH" : "DELETE"]);
       const stored = async () => {
         const response = await fetch(`${url}${account}/months/${today().slice(0, 7)}`);
@@ -287,6 +288,7 @@ for (const action of ["Save", "Delete"]) {
       await eventually(async () => assert.equal(await note.textContent(), ""));
       assert.deepEqual(await stored(), ["Original"]);
       assert.equal(pageErrors.length, failure === "read" ? 0 : 1);
+      if (failure === "render") assert.match(pageErrors[0]!, /^console\.error: /);
     });
   }
 }

@@ -252,21 +252,22 @@ async function route(): Promise<void> {
             read = await Promise.all([loadSide(budget.id), load()]);
           } catch {
             if (!stale()) saved();
-            return;
+            return false;
           }
-          if (stale()) return;
+          if (stale()) return false;
           const [next, data] = read;
           try {
             showSide(next);
             const current = next.accounts.find((candidate) => candidate.id === account.id);
-            if (current) {
-              page.render({ account: current, accounts: next.accounts, ...data });
-              page.note(null);
-            }
+            if (!current) return false;
+            page.render({ account: current, accounts: next.accounts, ...data });
+            page.note(null);
+            return true;
           } catch (error) {
             // A failure drawing what was read is a bug.
             console.error(error);
             saved();
+            return false;
           }
         },
       });
