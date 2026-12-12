@@ -595,9 +595,13 @@ test("Reconcile compares across months, keeps ticks and only records a match", a
   const rows = page.locator(".rrow");
   await eventually(async () => assert.deepEqual(await rows.locator(".pn").allInnerTexts(), [previous, today()]));
   await date.fill(iso(localDate(1)));
-  await eventually(async () => assert.equal(await rows.count(), 1));
-  await rows.getByRole("checkbox").check();
-  await page.getByText("$5.00", { exact: true }).waitFor();
+  await eventually(async () => assert.deepEqual(await rows.locator(".pn").allInnerTexts(), [previous]));
+  // Clearing removes the row, so check the result instead of asking Playwright to recheck a detached input.
+  await rows.getByRole("checkbox", { name: "Cleared" }).click();
+  await eventually(async () => {
+    assert.equal(await rows.count(), 0);
+    assert.equal(compact(await page.locator(".difference").innerText()), "Difference $5.00 Done");
+  });
   await done.click();
   await start.waitFor();
   assert.deepEqual(await rows.locator(".pn").allInnerTexts(), [today()]);
