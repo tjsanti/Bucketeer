@@ -40,8 +40,8 @@ export interface RegisterData {
   accounts: Account[];
 }
 
-const columns = ["Date", "Payee", "Category", "Memo", "Amount", "Balance"] as const;
-const columnClass = ["date", "payee", "cat", "memo", "amt", "bal"] as const;
+const columns = ["Cleared", "Date", "Payee", "Category", "Memo", "Amount", "Balance"] as const;
+const columnClass = ["cleared", "date", "payee", "cat", "memo", "amt", "bal"] as const;
 const MINUS = "−";
 const phone = window.matchMedia("(max-width: 760px)");
 
@@ -58,7 +58,7 @@ const describe = (transaction: { payee: string; amount: number }) => transaction
 
 /** The fields that re-create a deleted transaction. */
 const fieldsOf = (transaction: RegisterTransaction): NewTransactionInput => ({
-  date: transaction.date, payee: transaction.payee, memo: transaction.memo, amount: transaction.amount, category: transaction.category,
+  cleared: transaction.cleared, date: transaction.date, payee: transaction.payee, memo: transaction.memo, amount: transaction.amount, category: transaction.category,
 });
 
 type Sign = -1 | 1;
@@ -73,6 +73,7 @@ interface Draft {
   payee: HTMLInputElement;
   picker: CategoryPicker;
   memo: HTMLInputElement;
+  cleared: HTMLInputElement;
   amount: HTMLInputElement;
   /** A split's lines; shown while the category is Split. */
   splits: SplitLines;
@@ -80,7 +81,7 @@ interface Draft {
   setSign(sign: Sign): void;
   load(transaction: RegisterTransaction | null, keepDate?: boolean): void;
   /** The values to save, payee and memo trimmed, or a thrown error naming the field at fault. */
-  read(): { date: string; payee: string; memo: string; amount: number; category: CategoryInput };
+  read(): { cleared: boolean; date: string; payee: string; memo: string; amount: number; category: CategoryInput };
   /** For a transfer, the other account's balance before → after this transaction; hidden otherwise. */
   preview: HTMLElement;
   mark(field: string | undefined): void;
@@ -131,6 +132,8 @@ function createDraft(config: {
   const preview = el("div", { class: "xfer-prev", hidden: true });
   const input = (name: string, attrs: Record<string, string> = {}) =>
     el("input", { class: config.inputClass, name, "aria-label": name[0]!.toUpperCase() + name.slice(1), autocomplete: "off", ...attrs });
+  const cleared = input("cleared", { type: "checkbox", class: config.inline ? "clear-switch" : "clear-tick" });
+  if (config.inline) cleared.setAttribute("role", "switch");
   const date = input("date", { type: "date", class: `${config.inputClass} num` });
   const payee = input("payee", { type: "text", maxlength: "120", list: config.payeeList });
   const memo = input("memo", { type: "text", maxlength: "500" });
@@ -216,12 +219,13 @@ function createDraft(config: {
 
   const fields: Record<string, HTMLInputElement> = { date, payee, memo, amount, category: picker.input };
   const draft: Draft = {
-    date, payee, picker, memo, amount, splits, preview,
+    date, payee, picker, memo, cleared, amount, splits, preview,
     sign: () => sign,
     setSign,
     load(transaction, keepDate = false) {
       categoryChosen = !!transaction;
       loaded = transaction;
+      cleared.checked = transaction?.cleared ?? false;
       payee.value = transaction?.payee ?? "";
       memo.value = transaction?.memo ?? "";
       amount.value = transaction ? formatMoney(Math.abs(transaction.amount)).replaceAll(",", "") : "";
@@ -246,7 +250,7 @@ function createDraft(config: {
       if (!chosen) throw new DraftError("Choose a category.", "category");
       const category: CategoryInput = chosen.kind === "split" ? { kind: "split", lines: splits.read(sign) } : chosen;
       // Trimmed as the server trims them, so spaces alone never count as an edit.
-      return { date: date.value, payee: payee.value.trim(), memo: memo.value.trim(), amount: cents * sign, category };
+      return { cleared: cleared.checked, date: date.value, payee: payee.value.trim(), memo: memo.value.trim(), amount: cents * sign, category };
     },
     mark(field) {
       const target = field ? fields[field] : undefined;
@@ -263,7 +267,7 @@ function createDraft(config: {
 function diff(before: RegisterTransaction, after: ReturnType<Draft["read"]>): { changes: TransactionEditInput; previous: TransactionEditInput } {
   const changes: TransactionEditInput = {};
   const previous: TransactionEditInput = {};
-  for (const key of ["date", "payee", "memo", "amount"] as const) {
+  for (const key of ["cleared", "date", "payee", "memo", "amount"] as const) {
     if (after[key] !== before[key]) {
       (changes as Record<string, unknown>)[key] = after[key];
       (previous as Record<string, unknown>)[key] = before[key];
@@ -321,8 +325,8 @@ export function createRegisterPage(ctx: RegisterContext) {
     const cell = (index: number, child: HTMLElement) => el("div", { class: `c ${columnClass[index]}` }, child);
     const footer = el("div", { class: "efoot" }, draft.preview);
     const node = el("form", { class: `editor ${kind === "new" ? "entry" : "edit"}`, novalidate: true, "aria-label": kind === "new" ? "New transaction" : "Edit transaction" },
-      el("div", { class: "erow" }, cell(0, draft.date), cell(1, draft.payee), cell(2, draft.picker.root), cell(3, draft.memo),
-        cell(4, el("div", { class: "amt-wrap" }, sign, draft.amount)), el("div", { class: "c bal" })),
+      el("div", { class: "erow" }, cell(0, draft.cleared), cell(1, draft.date), cell(2, draft.payee), cell(3, draft.picker.root), cell(4, draft.memo),
+        cell(5, el("div", { class: "amt-wrap" }, sign, draft.amount)), el("div", { class: "c bal" })),
       draft.splits.root,
       footer);
     node.addEventListener("submit", (event) => event.preventDefault());
@@ -414,7 +418,7 @@ export function createRegisterPage(ctx: RegisterContext) {
 
   /**
    * Deletes a transaction (both sides of a transfer) and returns its Undo. Re-adding a transfer re-creates the
-   * other side with no payee and this side's memo, so Undo gives it back its own, read before the delete.
+   * other side uncleared with no payee and this side's memo, so Undo gives it back its own, read before the delete.
    */
   async function deleteWithUndo(transaction: RegisterTransaction): Promise<() => Promise<void>> {
     const partner = await partnerOf(transaction);
@@ -427,8 +431,8 @@ export function createRegisterPage(ctx: RegisterContext) {
     return async () => {
       const back = await client.addTransaction(transaction.accountId, fieldsOf(transaction), ctx.month);
       const other = partner && await partnerOf(back);
-      if (partner && other && (other.payee !== partner.payee || other.memo !== partner.memo)) {
-        await client.editTransaction(other.id, { payee: partner.payee, memo: partner.memo });
+      if (partner && other && (other.payee !== partner.payee || other.memo !== partner.memo || other.cleared !== partner.cleared)) {
+        await client.editTransaction(other.id, { payee: partner.payee, memo: partner.memo, cleared: partner.cleared });
       }
       highlight(back.id);
       ctx.refresh(back.snapshot);
@@ -608,7 +612,8 @@ export function createRegisterPage(ctx: RegisterContext) {
         labelled("Category", draft.picker.root, draft.picker.input),
         draft.preview,
         draft.splits.root,
-        el("div", { class: "two" }, labelled("Date", draft.date, draft.date), labelled("Memo", draft.memo, draft.memo))),
+        el("div", { class: "two" }, labelled("Date", draft.date, draft.date), labelled("Memo", draft.memo, draft.memo)),
+        el("label", { class: "clear-field" }, "Cleared", draft.cleared)),
       el("div", { class: "sheet-footer" }, primary, el("div", { class: "frow2" }, secondary)));
     const dialog = el("dialog", { class: "sheet tx-sheet", "aria-labelledby": titleId }, form);
     draft.load(transaction);
@@ -650,9 +655,10 @@ export function createRegisterPage(ctx: RegisterContext) {
         snack(`Added ${lastSaved}.`, undoAdd(added.id));
         return;
       }
-      // Ready for the next one: the date and account stay.
+      // Ready for the next one: the date, account and cleared state stay.
       draft.load(null, true);
       draft.date.value = values.date;
+      draft.cleared.checked = values.cleared;
       setStatus("ok", `Added ${lastSaved}.`, undoAdd(added.id));
       draft.amount.focus();
     }
@@ -698,7 +704,22 @@ export function createRegisterPage(ctx: RegisterContext) {
     const { category } = transaction;
     const name = category.kind === "transfer" ? transferLabel(category.accountId, transaction.amount, accounts) : categoryLabel(category, table);
     const sub = el("span", { class: "sub" }, el("span", { class: "st" }, `${name} · ${shortDate(transaction.date)}`));
+    const tick = el("input", { type: "checkbox", class: "clear-tick", "aria-label": "Cleared", checked: transaction.cleared });
+    tick.addEventListener("click", (event) => event.stopPropagation());
+    tick.addEventListener("change", () => {
+      const cleared = tick.checked;
+      tick.disabled = true;
+      setNote(note, null);
+      reportFailure(write(async () => {
+        showEdit(await client.editTransaction(transaction.id, { cleared }, ctx.month));
+      }), (message) => {
+        tick.checked = transaction.cleared;
+        tick.disabled = false;
+        setNote(note, message);
+      });
+    });
     const row = el("div", { role: "row", class: `rrow${transaction.id === highlightId ? " just-saved" : ""}`, tabindex: "0", "data-id": transaction.id },
+      el("div", { role: "cell", class: "c cleared" }, tick),
       el("div", { role: "cell", class: "c date num" }, shortDate(transaction.date)),
       el("div", { role: "cell", class: "c payee" }, el("span", { class: "pn" }, transaction.payee), sub),
       el("div", { role: "cell", class: "c cat" }, categoryDot(transaction.category, table), el("span", { class: "cn" }, name)),
@@ -714,7 +735,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     };
     row.addEventListener("click", open);
     row.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.target !== row || (event.key !== "Enter" && event.key !== " ")) return;
       event.preventDefault();
       open();
     });

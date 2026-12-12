@@ -52,7 +52,7 @@ test("desktop: a transfer from the picker previews the other balance, and Recent
 
   const rows = page.locator(".rrow");
   await rows.filter({ hasText: "To Visa" }).waitFor();
-  assert.deepEqual((await cells(rows.first())).slice(2, 5), ["To Visa", "", `${MINUS}412.09`]);
+  assert.deepEqual((await cells(rows.first())).slice(3, 6), ["To Visa", "", `${MINUS}412.09`]);
   assert.equal(await preview.isHidden(), true);
   const sideVisa = page.locator("#side-accounts li.row", { hasText: "Visa" });
   assert.equal(compact(await sideVisa.innerText()), "Visa 0.00");
@@ -60,7 +60,7 @@ test("desktop: a transfer from the picker previews the other balance, and Recent
   // The other side shows in Visa's register.
   await sideVisa.getByRole("link").click();
   await ready(page);
-  assert.deepEqual((await cells(page.locator(".rrow").first())).slice(2, 6), ["From Checking", "", "412.09", "0.00"]);
+  assert.deepEqual((await cells(page.locator(".rrow").first())).slice(3, 7), ["From Checking", "", "412.09", "0.00"]);
 
   // Recent activity on the Accounts overview: the transfer once, unsigned, with the path in the Account column.
   await page.goto(`${app.url}/budgets/${budgetId}/accounts`);
@@ -84,13 +84,13 @@ test("desktop: a transfer from the picker previews the other balance, and Recent
   assert.deepEqual(app.foreignRequests, []);
 });
 
-test("undoing a transfer's delete restores the other side's own payee and memo", { timeout: 60_000 }, async (t) => {
+test("undoing a transfer's delete restores the other side's own payee and memo and both cleared states", { timeout: 60_000 }, async (t) => {
   const app = await openApp(t);
   const { page } = app;
   const { budgetId, checking, savings } = await household(app.url);
-  const sent = await api(app.url, "POST", `/api/accounts/${checking.id}/transactions`, { payee: "Rainy day", memo: "November", amount: -5_000, category: { kind: "transfer", accountId: savings.id } });
+  const sent = await api(app.url, "POST", `/api/accounts/${checking.id}/transactions`, { cleared: true, payee: "Rainy day", memo: "November", amount: -5_000, category: { kind: "transfer", accountId: savings.id } });
   const sideOf = async () => ((await api(app.url, "GET", `/api/accounts/${savings.id}/transactions`)).transactions as any[])[0];
-  await api(app.url, "PATCH", `/api/transactions/${(await sideOf()).id}`, { payee: "From checking", memo: "Emergency fund" });
+  await api(app.url, "PATCH", `/api/transactions/${(await sideOf()).id}`, { cleared: true, payee: "From checking", memo: "Emergency fund" });
   await page.goto(`${app.url}/budgets/${budgetId}/accounts/${checking.id}`);
   await ready(page);
 
@@ -107,6 +107,7 @@ test("undoing a transfer's delete restores the other side's own payee and memo",
   assert.deepEqual([back.payee, back.memo, back.amount], ["Rainy day", "November", -5_000]);
   assert.notEqual(back.id, sent.id);
   const other = await sideOf();
+  assert.deepEqual([back.cleared, other.cleared], [true, true]);
   assert.deepEqual([other.payee, other.memo, other.amount, other.category.transferId], ["From checking", "Emergency fund", 5_000, back.category.transferId]);
   assert.deepEqual(app.pageErrors, []);
 });

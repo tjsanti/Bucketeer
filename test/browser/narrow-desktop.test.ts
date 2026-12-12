@@ -156,7 +156,7 @@ test("from 800 to 1280px the register keeps its desktop entry row, under a top b
       await open(checking, width);
       const register = page.getByRole("table", { name: "Everyday Checking register" });
       const headers = register.getByRole("columnheader");
-      assert.deepEqual(await headers.allInnerTexts(), ["Date", "Payee", "Category", "Memo", "Amount", "Balance"]);
+      assert.deepEqual(await headers.allInnerTexts(), ["Cleared", "Date", "Payee", "Category", "Memo", "Amount", "Balance"]);
       await assertTextFits(headers, `${where} the header`);
       const labels = await textBoxes(headers);
       for (const [index, label] of labels.slice(0, -1).entries()) {

@@ -52,7 +52,7 @@ test("income entered in the register updates the register and the account balanc
   assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,000.00");
 
   const register = page.getByRole("table", { name: "Checking register" });
-  assert.deepEqual((await register.getByRole("columnheader").allInnerTexts()).map(compact), ["Date", "Payee", "Category", "Memo", "Amount", "Balance"]);
+  assert.deepEqual((await register.getByRole("columnheader").allInnerTexts()).map(compact), ["Cleared", "Date", "Payee", "Category", "Memo", "Amount", "Balance"]);
   assert.equal(await register.locator(".rrow").count(), 0);
   assert.equal(compact(await register.locator(".reg-end").innerText()), `Balance before ${monthStart} 1,000.00`);
 
@@ -74,6 +74,7 @@ test("income entered in the register updates the register and the account balanc
   assert.equal(await entry.locator("button.sign").textContent(), "+");
   assert.equal(await amount.getAttribute("aria-label"), "Amount, money in");
 
+  await entry.getByRole("checkbox", { name: "Cleared" }).check();
   await date.fill(earlier);
   await payee.fill("Acme Payroll");
   await memo.fill("November");
@@ -82,7 +83,8 @@ test("income entered in the register updates the register and the account balanc
   const rows = register.locator(".rrow");
   await rows.first().waitFor();
   const cells = async (row: Locator) => (await row.locator("[role=cell]").allInnerTexts()).map(compact);
-  assert.deepEqual(await cells(rows.first()), [earlierLabel, "Acme Payroll", "Income", "November", "2,000.00", "3,000.00"]);
+  assert.deepEqual(await cells(rows.first()), ["", earlierLabel, "Acme Payroll", "Income", "November", "2,000.00", "3,000.00"]);
+  assert.equal(await rows.first().getByRole("checkbox", { name: "Cleared" }).isChecked(), true);
   // Enter saved and readied the next row: same date, cleared fields, focus back at the start.
   assert.deepEqual([await date.inputValue(), await payee.inputValue(), await memo.inputValue(), await amount.inputValue()], [earlier, "", "", ""]);
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Payee");
@@ -96,8 +98,8 @@ test("income entered in the register updates the register and the account balanc
   await payee.fill("Refund");
   await payee.press("Enter");
   await rows.nth(1).waitFor();
-  assert.deepEqual((await cells(rows.first())).slice(1), ["Refund", "Income", "", "50.00", "3,050.00"]);
-  assert.deepEqual((await cells(rows.nth(1))).slice(4), ["2,000.00", "3,000.00"]);
+  assert.deepEqual((await cells(rows.first())).slice(2), ["Refund", "Income", "", "50.00", "3,050.00"]);
+  assert.deepEqual((await cells(rows.nth(1))).slice(5), ["2,000.00", "3,000.00"]);
 
   // Problems keep the draft and use neutral ink; Escape cancels the draft.
   await payee.fill("Mystery");
@@ -439,4 +441,25 @@ test("Undo of an addition closes the editor for the removed transaction", { time
   await page.locator("form.edit").waitFor({ state: "detached" });
   assert.equal(await page.locator(".rrow").count(), 0);
   assert.deepEqual(pageErrors, []);
+});
+
+test("ticking a register row saves both ways without opening the editor", async (t) => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 500, category: { kind: "income" } });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const tick = page.getByRole("row").getByRole("checkbox", { name: "Cleared" });
+  for (const cleared of [true, false]) {
+    assert.equal(await tick.isChecked(), !cleared);
+    await tick.click();
+    await eventually(async () => {
+      assert.equal(await page.locator("form.edit").count(), 0);
+      assert.equal(await tick.isEnabled(), true);
+      assert.equal(await tick.isChecked(), cleared);
+    });
+    await page.reload();
+    await ready(page);
+    assert.equal(await tick.isChecked(), cleared);
+  }
 });

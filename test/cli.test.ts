@@ -365,20 +365,22 @@ test("CLI tx and ready commands record income with dollars, tab-separated text a
 
     const paycheck = await json("tx", "add", ...a, "--amount", "2,000", "--income", "--payee", "Acme Payroll", "--memo", "November", "--date", "2026-11-14");
     assert.deepEqual([paycheck.amount, paycheck.category, paycheck.date, paycheck.payee, paycheck.memo], [200_000, { kind: "income" }, "2026-11-14", "Acme Payroll", "November"]);
-    // Text: id, date, payee, category, amount, running balance. The date defaults to today in the server's zone.
-    const added = await cli("tx", "add", ...a, "--amount", "50", "--income", "--payee", "Refund");
+    // Text: id, date, payee, category, amount, running balance, cleared state. The date defaults to today in the server's zone.
+    const added = await cli("tx", "add", ...a, "--amount", "50", "--income", "--payee", "Refund", "--cleared");
     const bonusId = added.stdout.split("\t")[0]!;
-    assert.deepEqual(added, { code: 0, stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t50.00\t3,050.00`, stderr: "" });
+    assert.deepEqual(added, { code: 0, stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t50.00\t3,050.00\tcleared`, stderr: "" });
     assert.deepEqual(await cli("tx", "list", ...a), {
       code: 0, stderr: "",
-      stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t50.00\t3,050.00\n${paycheck.id}\t2026-11-14\tAcme Payroll\tIncome\t2,000.00\t3,000.00`,
+      stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t50.00\t3,050.00\tcleared\n${paycheck.id}\t2026-11-14\tAcme Payroll\tIncome\t2,000.00\t3,000.00\tuncleared`,
     });
     const listed = await json("tx", "list", ...a);
+    assert.deepEqual(listed.transactions.map((row: { cleared: boolean }) => row.cleared), [true, false]);
     assert.deepEqual(listed.transactions.map((row: { amount: number; runningBalance: number }) => [row.amount, row.runningBalance]), [[5_000, 305_000], [200_000, 300_000]]);
     assert.deepEqual(await json("ready", "--budget", budget.id), { readyToAssign: 263_791 });
 
+    assert.equal((await json("tx", "edit", bonusId, "--uncleared")).cleared, false);
     const edited = await cli("tx", "edit", bonusId, "--amount", "75.5", "--memo", "Store credit");
-    assert.deepEqual(edited, { code: 0, stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t75.50\t3,075.50`, stderr: "" });
+    assert.deepEqual(edited, { code: 0, stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t75.50\t3,075.50\tuncleared`, stderr: "" });
     assert.equal((await json("tx", "edit", bonusId, "--income", "--payee", "")).payee, "");
     assert.deepEqual(await json("tx", "delete", bonusId), { id: bonusId, deleted: true });
     assert.deepEqual(await cli("tx", "delete", paycheck.id), { code: 0, stdout: `Deleted transaction ${paycheck.id}.`, stderr: "" });
@@ -396,6 +398,7 @@ test("CLI tx and ready commands record income with dollars, tab-separated text a
     await failure("usage", "tx", "add", ...a, "--amount", "5", "--income", "--name", "x");
     await failure("usage", "tx", "list");
     await failure("usage", "tx", "edit", paycheck.id);
+    await failure("usage", "tx", "edit", paycheck.id, "--cleared", "--uncleared");
     await failure("usage", "ready");
 
     // Buckets: either sign, the bucket's name in text output, and archived buckets refused.
@@ -404,7 +407,7 @@ test("CLI tx and ready commands record income with dollars, tab-separated text a
     const old = core.createBucket(budget.id, { name: "Old", groupId: group.id, type: "plain" });
     const dinner = await cli("tx", "add", ...a, "--amount", "-120", "--bucket", eatingOut.id, "--payee", "Noodle Bar");
     const dinnerId = dinner.stdout.split("\t")[0]!;
-    assert.deepEqual(dinner, { code: 0, stdout: `${dinnerId}\t2026-11-20\tNoodle Bar\tEating out\t−120.00\t880.00`, stderr: "" });
+    assert.deepEqual(dinner, { code: 0, stdout: `${dinnerId}\t2026-11-20\tNoodle Bar\tEating out\t−120.00\t880.00\tuncleared`, stderr: "" });
     const back = await json("tx", "add", ...a, "--amount", "30", "--bucket", eatingOut.id);
     assert.deepEqual(back.category, { kind: "bucket", bucketId: eatingOut.id });
     const eatingOutNow = core.bucketMonth(budget.id, "2026-11").buckets.find((row) => row.id === eatingOut.id)!;

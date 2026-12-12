@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openBucketeer } from "../src/core/index.js";
 import { LATEST_VERSION, migrate } from "../src/core/migrations.js";
-import { createMainDatabase, schemaVersion } from "./fixtures/main-database.js";
+import { createMainDatabase, createRegisterDatabase, schemaVersion } from "./fixtures/main-database.js";
 
 function inDirectory(run: (filename: string) => void): void {
   const directory = mkdtempSync(join(tmpdir(), "bucketeer-migrations-"));
@@ -46,7 +46,7 @@ for (const beforePreviousGoalMonth of [false, true]) {
       } finally {
         core.close();
       }
-      assert.equal(schemaVersion(filename), 3);
+      assert.equal(schemaVersion(filename), LATEST_VERSION);
     });
   });
 }
@@ -57,8 +57,8 @@ test("an unversioned database from main is stamped, not rebuilt", () => {
     const database = new DatabaseSync(filename);
     try {
       // Stamping runs nothing; only migrations after 1 do.
-      assert.deepEqual(migrate(database), [2, 3]);
-      assert.equal(Number(database.prepare("PRAGMA user_version").get()?.user_version), 3);
+      assert.deepEqual(migrate(database), [2, 3, 4]);
+      assert.equal(Number(database.prepare("PRAGMA user_version").get()?.user_version), LATEST_VERSION);
       assert.equal(Number(database.prepare("SELECT count(*) AS n FROM buckets").get()?.n), 3);
     } finally {
       database.close();
@@ -80,7 +80,7 @@ test("a fresh database is created at the latest version, and re-opening it runs 
   });
   const memory = new DatabaseSync(":memory:");
   try {
-    assert.deepEqual(migrate(memory), [1, 2, 3]);
+    assert.deepEqual(migrate(memory), [1, 2, 3, 4]);
     assert.deepEqual(migrate(memory), []);
   } finally {
     memory.close();
@@ -93,5 +93,19 @@ test("a database newer than this Bucketeer is refused rather than opened", () =>
     database.exec(`PRAGMA user_version = ${LATEST_VERSION + 1}`);
     database.close();
     assert.throws(() => openBucketeer(filename), /newer/);
+  });
+});
+
+test("upgrading a register keeps its transactions and starts them uncleared", () => {
+  inDirectory((filename) => {
+    createRegisterDatabase(filename);
+    const upgraded = openBucketeer(filename);
+    try {
+      assert.deepEqual(upgraded.listTransactions("a1").transactions.map((row) => [row.payee, row.amount, row.runningBalance, row.cleared]), [
+        ["", -300, 100_200, false], ["Bonus", 500, 100_500, false],
+      ]);
+    } finally {
+      upgraded.close();
+    }
   });
 });

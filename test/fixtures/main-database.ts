@@ -95,3 +95,49 @@ export function schemaVersion(filename: string): number {
     database.close();
   }
 }
+
+/** A frozen version 2 register, before the assignment ledger and cleared state. */
+export function createRegisterDatabase(filename: string): void {
+  createMainDatabase(filename);
+  const database = new DatabaseSync(filename);
+  try {
+    database.exec(`
+    CREATE TABLE transactions (
+      id TEXT PRIMARY KEY,
+      budget_id TEXT NOT NULL REFERENCES budgets(id),
+      account_id TEXT NOT NULL REFERENCES accounts(id),
+      date TEXT NOT NULL CHECK(date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(date) = date),
+      payee TEXT NOT NULL CHECK(length(payee) <= 120),
+      memo TEXT NOT NULL CHECK(length(memo) <= 500),
+      amount INTEGER NOT NULL CHECK(amount <> 0 AND amount BETWEEN -99999999999 AND 99999999999),
+      kind TEXT NOT NULL CHECK(kind IN ('income', 'bucket', 'split', 'transfer')),
+      bucket_id TEXT REFERENCES buckets(id),
+      transfer_account_id TEXT REFERENCES accounts(id),
+      transfer_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      CHECK(kind <> 'income' OR amount > 0),
+      CHECK((kind = 'bucket') = (bucket_id IS NOT NULL)),
+      CHECK((kind = 'transfer') = (transfer_account_id IS NOT NULL AND transfer_id IS NOT NULL))
+    ) STRICT;
+    CREATE INDEX transactions_by_account ON transactions(account_id, date);
+    CREATE INDEX transactions_by_bucket ON transactions(bucket_id);
+    CREATE INDEX transactions_by_budget ON transactions(budget_id, date);
+    CREATE INDEX transactions_by_transfer ON transactions(transfer_id);
+    CREATE TABLE transaction_lines (
+      transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+      idx INTEGER NOT NULL CHECK(idx >= 0),
+      bucket_id TEXT NOT NULL REFERENCES buckets(id),
+      amount INTEGER NOT NULL CHECK(amount <> 0 AND amount BETWEEN -99999999999 AND 99999999999),
+      memo TEXT NOT NULL CHECK(length(memo) <= 500),
+      PRIMARY KEY (transaction_id, idx)
+    ) STRICT;
+    CREATE INDEX transaction_lines_by_bucket ON transaction_lines(bucket_id);
+    INSERT INTO transactions VALUES ('t1', 'b1', 'a1', '2026-11-12', 'Bonus', '', 500, 'income', NULL, NULL, NULL, '${t}', '${t}');
+    INSERT INTO transactions VALUES ('t2', 'b1', 'a1', '2026-11-13', '', '', -300, 'bucket', 'k1', NULL, NULL, '${t}', '${t}');
+    PRAGMA user_version = 2;
+    `);
+  } finally {
+    database.close();
+  }
+}

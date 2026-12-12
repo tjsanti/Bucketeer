@@ -347,13 +347,16 @@ test("HTTP exposes an account's transactions and Ready to assign, with status co
     const paycheck = await response.json();
     assert.equal(response.headers.get("location"), `/api/transactions/${paycheck.id}`);
     assert.deepEqual(await client.openTransaction(paycheck.id), paycheck);
-    const bonus = await client.addTransaction(checking.id, { payee: "Bonus", amount: 5_000, category: income });
+    const bonus = await client.addTransaction(checking.id, { payee: "Bonus", amount: 5_000, category: income, cleared: true });
+    assert.equal(bonus.cleared, true);
     assert.equal(bonus.date, "2026-11-20");
     assert.deepEqual(await client.listTransactions(checking.id), { transactions: [{ ...bonus, runningBalance: 305_000 }, { ...paycheck, runningBalance: 300_000 }] });
     assert.deepEqual(await client.readyToAssign(budget.id), { readyToAssign: 263_791 });
     assert.equal((await client.openAccount(checking.id)).balance, 305_000);
 
-    const edited = await client.editTransaction(bonus.id, { amount: 6_000, memo: "Year end" });
+    const edited = await client.editTransaction(bonus.id, { amount: 6_000, memo: "Year end", cleared: false });
+    assert.equal(edited.cleared, false);
+    assert.equal((await client.openTransaction(bonus.id)).cleared, false);
     assert.deepEqual([edited.amount, edited.memo], [6_000, "Year end"]);
     // A register write returns the selected month's rows and the sidebar's current balances together.
     const path = `/api/transactions/${bonus.id}?registerMonth=`;

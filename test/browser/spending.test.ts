@@ -85,7 +85,7 @@ test("desktop entry: the category picker, the sign control, payee history, a hig
 
   const rows = page.locator(".rrow");
   await rows.first().waitFor();
-  assert.deepEqual((await cells(rows.first())).slice(1), ["Noodle Bar", "Eating out", "", `${MINUS}12.00`, `${MINUS}424.09`]);
+  assert.deepEqual((await cells(rows.first())).slice(2), ["Noodle Bar", "Eating out", "", `${MINUS}12.00`, `${MINUS}424.09`]);
   assert.equal(await rows.first().evaluate((node) => node.classList.contains("just-saved")), true);
   assert.equal(compact(await page.locator(".acct-summary").innerText()), `Balance ${MINUS}$424.09`);
   // Enter readied the next row: the category clears with the rest.
@@ -98,14 +98,14 @@ test("desktop entry: the category picker, the sign control, payee history, a hig
   await amount.press("Enter");
   await rows.nth(1).waitFor();
   // A new row lands at the top of its date.
-  assert.deepEqual((await cells(rows.first())).slice(1, 3), ["corner shop", "Groceries"]);
+  assert.deepEqual((await cells(rows.first())).slice(2, 4), ["corner shop", "Groceries"]);
 
   // Undo in the snackbar deletes the new transaction.
   const snack = page.locator("#snack");
   assert.equal(compact(await snack.locator(".msg").innerText()), "Added corner shop.");
   await snack.getByRole("button", { name: "Undo" }).click();
   await page.locator(".rrow").nth(1).waitFor({ state: "detached" });
-  assert.deepEqual((await cells(rows.first())).slice(1, 3), ["Noodle Bar", "Eating out"]);
+  assert.deepEqual((await cells(rows.first())).slice(2, 4), ["Noodle Bar", "Eating out"]);
 
   // No category is a neutral note, not a save.
   await payee.fill("Mystery");
@@ -146,19 +146,19 @@ test("desktop: clicking a row edits it in place, and Undo restores an edit and r
   await editor.getByLabel("Memo").fill("Shared");
   await editor.getByLabel("Memo").press("Enter");
   await editor.waitFor({ state: "detached" });
-  assert.deepEqual((await cells(rows.first())).slice(1, 5), ["Noodle Bar", "Eating out", "Shared", `${MINUS}95.50`]);
+  assert.deepEqual((await cells(rows.first())).slice(2, 6), ["Noodle Bar", "Eating out", "Shared", `${MINUS}95.50`]);
   assert.equal(compact(await page.locator(".acct-summary").innerText()), `Balance ${MINUS}$507.59`);
   const snack = page.locator("#snack");
   assert.equal(compact(await snack.locator(".msg").innerText()), "Saved Noodle Bar.");
   await snack.getByRole("button", { name: "Undo" }).click();
   await page.locator(".rrow", { hasText: "Friday" }).waitFor();
-  assert.deepEqual((await cells(rows.first())).slice(1, 5), ["Noodle Bar", "Eating out", "Friday", `${MINUS}120.00`]);
+  assert.deepEqual((await cells(rows.first())).slice(2, 6), ["Noodle Bar", "Eating out", "Friday", `${MINUS}120.00`]);
   const restored = await api(app.url, "GET", `/api/transactions/${dinner.id}`);
   assert.deepEqual([restored.amount, restored.memo], [-12_000, "Friday"]);
 
   // Escape cancels an edit; the archived bucket keeps its name in the row and its memo can change.
   const landlord = rows.filter({ hasText: "Landlord" }).first();
-  assert.equal((await cells(landlord))[2], "Rent");
+  assert.equal((await cells(landlord))[3], "Rent");
   await landlord.click();
   await editor.waitFor();
   assert.equal(await editor.getByRole("combobox", { name: "Category" }).inputValue(), "Rent");
@@ -179,7 +179,7 @@ test("desktop: clicking a row edits it in place, and Undo restores an edit and r
   assert.equal(compact(await snack.locator(".msg").innerText()), "Deleted Noodle Bar.");
   await snack.getByRole("button", { name: "Undo" }).click();
   await rows.nth(2).waitFor();
-  assert.deepEqual((await cells(rows.first())).slice(1, 5), ["Noodle Bar", "Eating out", "Friday", `${MINUS}120.00`]);
+  assert.deepEqual((await cells(rows.first())).slice(2, 6), ["Noodle Bar", "Eating out", "Friday", `${MINUS}120.00`]);
   assert.deepEqual(app.pageErrors, []);
 });
 
@@ -265,15 +265,21 @@ test("phone: the bottom sheet adds (Save and add another, Save and close) and ed
     assert.ok(size.height >= 44 && size.width >= 44, `${await target.evaluate((node) => node.outerHTML.slice(0, 60))} is ${size.width}x${size.height}`);
   }
   const date = await sheet.getByLabel("Date").inputValue();
+  const cleared = sheet.getByRole("switch", { name: "Cleared" });
+  assert.equal(await cleared.count(), 1);
+  assert.equal(await cleared.isChecked(), false);
+  await cleared.tap();
   await sheet.getByRole("button", { name: "Save and add another" }).tap();
 
   // Saved feedback and Undo stay inside the sheet; the date is kept and the fields clear.
   const status = sheet.locator(".sstat");
   await status.filter({ hasText: "Added Noodle Bar." }).waitFor();
+  assert.equal(await cleared.isChecked(), true);
   assert.deepEqual([await amount.inputValue(), await sheet.getByLabel("Payee").inputValue(), await category.inputValue(), await sheet.getByLabel("Date").inputValue()], ["", "", "", date]);
   assert.equal(await page.locator("#snack").isVisible(), false);
   const rows = page.locator(".rrow");
   assert.equal(await rows.count(), 1);
+  assert.equal(await rows.first().getByRole("checkbox", { name: "Cleared" }).isChecked(), true);
   await status.getByRole("button", { name: "Undo" }).tap();
   await status.filter({ hasText: "Undid Noodle Bar." }).waitFor();
   assert.equal(await rows.count(), 0);

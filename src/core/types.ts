@@ -219,6 +219,7 @@ export interface Transaction {
   memo: string;
   /** Signed integer cents, never 0. Income is always positive. */
   amount: number;
+  cleared: boolean;
   category: Category;
   createdAt: string;
   updatedAt: string;
@@ -234,6 +235,7 @@ export interface NewTransactionInput {
   date?: string;
   payee?: string;
   memo?: string;
+  cleared?: boolean;
   amount: number;
   category: CategoryInput;
 }
@@ -249,7 +251,7 @@ export interface PayeeHistory {
 export type BudgetErrorCode = "invalid_input" | "not_found" | "name_taken" | "balance_not_zero" | "group_not_empty" | "bucket_overspent" | "bucket_changed" | "account_closed" | "bucket_archived" | "bucket_has_future" | "not_enough_ready" | "not_enough_available" | "money_moved" | "rain_changed";
 
 /** The input a validation error belongs to, so clients can mark the right field without reading the message. */
-export type BudgetErrorField = "name" | "group" | "colour" | "type" | "amount" | "month" | "date" | "payee" | "memo" | "category";
+export type BudgetErrorField = "name" | "group" | "colour" | "type" | "amount" | "month" | "date" | "payee" | "memo" | "cleared" | "category";
 
 /** An edit that undoes an earlier edit: bucket fields plus the `updatedAt` the earlier edit left behind. */
 export type BucketRevertInput = BucketEditInput & { revertOf: string };

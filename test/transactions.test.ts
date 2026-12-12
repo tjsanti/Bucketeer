@@ -22,7 +22,7 @@ test("income fills Ready to assign and the account's balance; a card's debt stil
     const paycheck = core.addTransaction(checking.id, { date: "2026-11-14", payee: "  Acme Payroll ", memo: " November ", amount: 200_000, category: income });
     assert.deepEqual(paycheck, {
       id: paycheck.id, budgetId: budget.id, accountId: checking.id, date: "2026-11-14", payee: "Acme Payroll", memo: "November",
-      amount: 200_000, category: income, createdAt: "2026-11-20T12:00:00.000Z", updatedAt: "2026-11-20T12:00:00.000Z",
+      cleared: false, amount: 200_000, category: income, createdAt: "2026-11-20T12:00:00.000Z", updatedAt: "2026-11-20T12:00:00.000Z",
     });
     assert.equal(core.readyToAssign(budget.id), 258_791);
     assert.equal(core.openAccount(checking.id).balance, 300_000);
@@ -277,6 +277,36 @@ test("payees remember the category of their latest transaction", () => {
       { payee: "Corner Shop", category: { kind: "bucket", bucketId: groceries.id } },
     ]);
     assert.throws(() => core.payees("missing"), code("not_found"));
+  } finally {
+    core.close();
+  }
+});
+
+test("a split clears and unclears as one transaction, keeping its lines", () => {
+  const { core, visa, groceries, eatingOut } = withBuckets();
+  try {
+    const category = { kind: "split", lines: [
+      { bucketId: groceries.id, amount: -100, memo: "" }, { bucketId: eatingOut.id, amount: -200, memo: "" },
+    ] };
+    const split = core.addTransaction(visa.id, { amount: -300, category });
+    assert.equal(core.editTransaction(split.id, { cleared: true }).cleared, true);
+    assert.deepEqual(core.openTransaction(split.id).category, category);
+    core.editTransaction(split.id, { cleared: false });
+    assert.equal(core.openTransaction(split.id).cleared, false);
+    assert.throws(() => core.editTransaction(split.id, { cleared: "false" }), code("invalid_input"));
+  } finally {
+    core.close();
+  }
+});
+
+test("Undo can re-add a deleted transaction with its saved cleared state", () => {
+  const { core, checking } = household();
+  try {
+    const saved = core.addTransaction(checking.id, { amount: 500, category: income, cleared: true });
+    core.deleteTransaction(saved.id);
+    const { date, payee, memo, amount, category, cleared } = saved;
+    const restored = core.addTransaction(checking.id, { date, payee, memo, amount, category, cleared });
+    assert.equal(core.openTransaction(restored.id).cleared, true);
   } finally {
     core.close();
   }

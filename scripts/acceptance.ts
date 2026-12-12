@@ -109,7 +109,7 @@ try {
   assert.deepEqual([paycheck.amount, paycheck.category, paycheck.payee], [200000, { kind: "income" }, "Acme Payroll"]);
   assert.equal(ready(), 258791);
   assert.equal(JSON.parse(cli("account", "list", ...budgetArgs, "--json"))[0].balance, 300000);
-  assert.deepEqual(cli("tx", "list", ...accountArgs).split("\n"), [`${paycheck.id}\t${paycheck.date}\tAcme Payroll\tIncome\t2,000.00\t3,000.00`]);
+  assert.deepEqual(cli("tx", "list", ...accountArgs).split("\n"), [`${paycheck.id}\t${paycheck.date}\tAcme Payroll\tIncome\t2,000.00\t3,000.00\tuncleared`]);
   cliFails("invalid_input", "tx", "add", ...accountArgs, "--amount", "-5", "--income");
   cliFails("invalid_input", "tx", "add", ...accountArgs, "--amount", "5", "--income", "--date", "2999-01-01");
   cliFails("invalid_input", "tx", "add", ...accountArgs, "--amount", "5", "--income", "--date", "2000-01-01");
@@ -134,7 +134,7 @@ try {
   const lastMonth = new Date(Date.UTC(Number(thisMonth.slice(0, 4)), Number(thisMonth.slice(5, 7)) - 2, 15)).toISOString().slice(0, 7);
   const backPay = JSON.parse(cli("tx", "add", "--account", savings.id, "--amount", "25", "--income", "--date", `${lastMonth}-15`, "--json"));
   assert.deepEqual(cli("tx", "list", "--account", savings.id, "--month", lastMonth).split("\n"), [
-    `${backPay.id}\t${lastMonth}-15\t\tIncome\t25.00\t25.00`,
+    `${backPay.id}\t${lastMonth}-15\t\tIncome\t25.00\t25.00\tuncleared`,
     `Balance at end of ${lastMonth}\t25.00`,
   ]);
   assert.deepEqual(cli("tx", "list", "--account", savings.id, "--month", thisMonth).split("\n"), ["No transactions.", `Balance at end of ${thisMonth}\t25.00`]);
@@ -445,7 +445,7 @@ try {
   });
   compose("up", "-d", "--build", "--wait", "--wait-timeout", "60");
   assert.deepEqual(currentState(), oldState);
-  assert.equal(userVersion(), 3);
+  assert.equal(userVersion(), 4);
   // The migrated volume takes transactions.
   const oldAccount = oldState.accounts[0].id;
   cli("tx", "add", "--account", oldAccount, "--amount", "10", "--income");
@@ -455,9 +455,9 @@ try {
   timeZone = "America/Los_Angeles";
   compose("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "60");
   assert.deepEqual(currentState(), oldState);
-  assert.equal(userVersion(), 3);
+  assert.equal(userVersion(), 4);
   assert.equal(compose("exec", "-T", "bucketeer", "node", "-e", "console.log(Intl.DateTimeFormat().resolvedOptions().timeZone)"), "America/Los_Angeles");
-  console.log("PASS: a volume from main upgrades in place to schema version 3 and keeps its data across a container recreate; TZ reaches the server.");
+  console.log("PASS: a volume from main upgrades in place to schema version 4 and keeps its data across a container recreate; TZ reaches the server.");
 } finally {
   for (const name of [mainProject, upgradeProject]) {
     project = name;

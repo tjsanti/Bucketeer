@@ -11,6 +11,7 @@ export interface TransactionFields {
   date?: string;
   payee?: string;
   memo?: string;
+  cleared?: boolean;
   amount?: number;
   category?: CategoryInput;
 }
@@ -19,7 +20,7 @@ function invalid(message: string, field?: BudgetErrorField): never {
   throw new BudgetError("invalid_input", message, field);
 }
 
-const allowed = ["date", "payee", "memo", "amount", "category"];
+const allowed = ["date", "payee", "memo", "cleared", "amount", "category"];
 
 function readObject(input: unknown): Record<string, unknown> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) invalid("A transaction object is required.");
@@ -102,6 +103,10 @@ function readFields(fields: Record<string, unknown>): TransactionFields {
   if ("date" in fields) read.date = readDate(fields.date);
   if ("payee" in fields) read.payee = readText(fields.payee, MAX_PAYEE_LENGTH, "Payee");
   if ("memo" in fields) read.memo = readText(fields.memo, MAX_MEMO_LENGTH, "Memo");
+  if ("cleared" in fields) {
+    if (typeof fields.cleared !== "boolean") invalid("Cleared must be true or false.", "cleared");
+    read.cleared = fields.cleared;
+  }
   if ("amount" in fields) read.amount = readAmount(fields.amount);
   if ("category" in fields) read.category = readCategory(fields.category);
   return read;
@@ -116,7 +121,7 @@ export function readNewTransaction(input: unknown): TransactionFields & { amount
 
 export function readTransactionEdit(input: unknown): TransactionEditInput {
   const edit = readFields(readObject(input));
-  if (Object.keys(edit).length === 0) invalid("Provide a date, payee, memo, amount or category to change.");
+  if (Object.keys(edit).length === 0) invalid("Provide a date, payee, memo, amount, category or cleared state to change.");
   return edit;
 }
 

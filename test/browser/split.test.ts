@@ -95,7 +95,7 @@ test("desktop: build a split, Left to assign reaches 0.00, the note clears, and 
   await amount2.press("Enter");
   const rows = page.locator(".rrow");
   await rows.first().waitFor();
-  assert.deepEqual((await cells(rows.first())).slice(1), ["Superstore", "Groceries, Household", "", `${MINUS}80.00`, `${MINUS}492.09`]);
+  assert.deepEqual((await cells(rows.first())).slice(2), ["Superstore", "Groceries, Household", "", `${MINUS}80.00`, `${MINUS}492.09`]);
   assert.equal(await rows.first().locator(".cat .dot").count(), 2);
   assert.deepEqual([await available(groceries.id), await available(home.id)], [-5_000, -3_000]);
   // The entry row is ready again, without lines.
@@ -119,7 +119,7 @@ test("desktop: build a split, Left to assign reaches 0.00, the note clears, and 
   assert.equal(compact(await editLines.locator(".sleft").innerText()), "Left to assign 0.00");
   await editor.getByRole("button", { name: "Save" }).click();
   await editor.waitFor({ state: "detached" });
-  assert.equal((await cells(rows.first()))[2], "Groceries, Household, Clothing");
+  assert.equal((await cells(rows.first()))[3], "Groceries, Household, Clothing");
   assert.deepEqual([await available(groceries.id), await available(home.id)], [-4_000, -3_000]);
 
   const snack = page.locator("#snack");

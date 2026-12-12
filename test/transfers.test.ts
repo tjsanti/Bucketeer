@@ -173,3 +173,26 @@ test("a split refiled as a transfer gives its buckets their money back", () => {
     core.close();
   }
 });
+
+test("transfer halves clear independently through edits and refiling", () => {
+  const { core, checking, visa } = household();
+  try {
+    const payment = core.addTransaction(checking.id, { amount: -500, category: transfer(visa.id), cleared: true });
+    assert.equal(payment.cleared, true);
+    const [other] = core.listTransactions(visa.id).transactions;
+    assert.ok(other);
+    assert.equal(other.cleared, false);
+    core.editTransaction(other.id, { date: "2026-11-19", amount: 600 });
+    assert.equal(core.openTransaction(payment.id).cleared, true);
+    assert.equal(core.openTransaction(other.id).cleared, false);
+    core.editTransaction(other.id, { cleared: true });
+    core.editTransaction(payment.id, { cleared: false });
+    assert.equal(core.openTransaction(other.id).cleared, true);
+    core.editTransaction(other.id, { category: { kind: "income" } });
+    const refiled = core.editTransaction(other.id, { category: transfer(checking.id) });
+    assert.equal(refiled.cleared, true);
+    assert.equal(core.listTransactions(checking.id).transactions[0]?.cleared, false);
+  } finally {
+    core.close();
+  }
+});

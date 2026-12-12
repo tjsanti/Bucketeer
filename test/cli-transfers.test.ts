@@ -29,12 +29,12 @@ test("CLI tx add --transfer moves money between accounts and prints Transfer →
     const added = await cli("tx", "add", "--account", checking.id, "--amount", "-412.09", "--transfer", visa.id, "--date", "2026-11-18", "--payee", "Visa payment");
     assert.equal(added.code, 0, added.stderr);
     const [id, ...rest] = added.stdout.split("\t");
-    assert.deepEqual(rest, ["2026-11-18", "Visa payment", "Transfer → Visa", "−412.09", "587.91"]);
+    assert.deepEqual(rest, ["2026-11-18", "Visa payment", "Transfer → Visa", "−412.09", "587.91", "uncleared"]);
     assert.equal(core.openAccount(visa.id).balance, 0);
     assert.equal(core.readyToAssign(budget.id), 58_791);
 
     const otherSide = core.listTransactions(visa.id).transactions[0]!;
-    assert.deepEqual(await cli("tx", "list", "--account", visa.id), { code: 0, stderr: "", stdout: `${otherSide.id}\t2026-11-18\t\tTransfer → Checking\t412.09\t0.00` });
+    assert.deepEqual(await cli("tx", "list", "--account", visa.id), { code: 0, stderr: "", stdout: `${otherSide.id}\t2026-11-18\t\tTransfer → Checking\t412.09\t0.00\tuncleared` });
 
     const json = JSON.parse((await cli("tx", "edit", otherSide.id, "--amount", "400", "--json")).stdout);
     assert.equal(json.amount, 40_000);
