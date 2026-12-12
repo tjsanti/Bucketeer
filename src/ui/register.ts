@@ -297,7 +297,12 @@ export function createRegisterPage(ctx: RegisterContext) {
   // New entries start today, or on a past month's last day; that day's balance is the summary's.
   const defaultDate = () => ctx.past ? lastDayOf(ctx.month) : ctx.today;
   const summaryLabel = ctx.past ? `Balance on ${shortDate(lastDayOf(ctx.month))}` : "Balance";
-  const summary = el("div", { class: "acct-summary card" }, el("p", { class: "label" }, summaryLabel), balance);
+  const cleared = el("p", { class: "num" });
+  const uncleared = el("p", { class: "num" });
+  const summary = el("div", { class: "acct-summary card" },
+    el("div", { class: "closing" }, el("p", { class: "label" }, summaryLabel), balance),
+    el("div", {}, el("p", { class: "label" }, "Cleared"), cleared),
+    el("div", {}, el("p", { class: "label" }, "Uncleared"), uncleared));
   const note = el("div", { class: "note", role: "alert" });
   let refreshNotice: ChildNode | null = null;
   const payeeListId = uid("payees");
@@ -787,7 +792,7 @@ export function createRegisterPage(ctx: RegisterContext) {
      */
     render(data: RegisterData): void {
       const shown = { account, table, accounts, payees, transactions, editing };
-      let built: { rows: HTMLElement[]; options: HTMLElement[]; closing: string; ends: HTMLElement[] };
+      let built: { rows: HTMLElement[]; options: HTMLElement[]; closing: string; cleared: string; ends: HTMLElement[] };
       try {
         account = data.account;
         table = data.table;
@@ -801,6 +806,7 @@ export function createRegisterPage(ctx: RegisterContext) {
           rows: rows(),
           options: payees.map((entry) => el("option", { value: entry.payee })),
           closing: formatMoney(data.register.balance, { symbol: true }),
+          cleared: formatMoney(account.clearedBalance, { symbol: true }),
           ends: [el("span", {}, `Balance before ${shortDate(`${ctx.month}-01`)}`), el("span", {}, formatMoney(opening))],
         };
       } catch (error) {
@@ -812,6 +818,8 @@ export function createRegisterPage(ctx: RegisterContext) {
       entry.hidden = addbar.hidden = account.closed;
       tableNode.setAttribute("aria-label", `${account.name} register`);
       balance.textContent = built.closing;
+      cleared.textContent = built.cleared;
+      uncleared.textContent = String(account.unclearedCount);
       payeeList.replaceChildren(...built.options);
       const focused = document.activeElement;
       const rowId = focused instanceof HTMLElement && focused.parentNode === body ? focused.dataset.id : undefined;

@@ -49,7 +49,7 @@ test("income entered in the register updates the register and the account balanc
   assert.equal(await page.getByRole("heading", { level: 1 }).textContent(), "Checking");
   assert.equal(await page.locator("#nav-accounts").getAttribute("aria-current"), "page");
   assert.equal(await page.title(), "Checking · Household · Bucketeer");
-  assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,000.00");
+  assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), "Balance $1,000.00");
 
   const register = page.getByRole("table", { name: "Checking register" });
   assert.deepEqual((await register.getByRole("columnheader").allInnerTexts()).map(compact), ["Cleared", "Date", "Payee", "Category", "Memo", "Amount", "Balance"]);
@@ -88,7 +88,7 @@ test("income entered in the register updates the register and the account balanc
   // Enter saved and readied the next row: same date, cleared fields, focus back at the start.
   assert.deepEqual([await date.inputValue(), await payee.inputValue(), await memo.inputValue(), await amount.inputValue()], [earlier, "", "", ""]);
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Payee");
-  assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $3,000.00");
+  assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), "Balance $3,000.00");
   assert.equal(compact(await page.locator("#side-list li.row").first().innerText()), "Checking 3,000.00");
 
   // A second entry lands newest first with its running balance; typing in Payee then Enter also saves.
@@ -186,7 +186,7 @@ test("the overview's account names open their registers, and an unknown account 
   await ready(page);
   assert.equal(new URL(page.url()).pathname, `/budgets/${budgetId}/accounts/${visa.id}`);
   // A card's debt is neutral ink, never red.
-  assert.equal(compact(await page.locator(".acct-summary").innerText()), `Balance ${MINUS}$412.09`);
+  assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), `Balance ${MINUS}$412.09`);
   await page.goBack();
   await ready(page);
   assert.equal(await page.getByRole("heading", { level: 1 }).textContent(), "Accounts");
@@ -280,7 +280,7 @@ for (const action of ["Save", "Delete"]) {
       await note.filter({ hasText: "saved, but the register could not refresh" }).waitFor();
       assert.equal(await editor.count(), 0);
       assert.deepEqual(await page.locator(".rrow .pn").allTextContents(), action === "Save" ? ["Changed"] : []);
-      assert.equal(compact(await page.locator(".acct-summary").innerText()), action === "Save" ? "Balance $1,005.00" : "Balance $1,000.00");
+      assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), action === "Save" ? "Balance $1,005.00" : "Balance $1,000.00");
       assert.deepEqual(writes, [action === "Save" ? "PATCH" : "DELETE"]);
       const stored = async () => {
         const response = await fetch(`${url}${account}/months/${today().slice(0, 7)}`);
@@ -323,7 +323,7 @@ test("a saved edit updates balances before a slow refresh and retries only the r
   try {
     await eventually(() => assert.equal(reads, 1));
     assert.equal(await page.getByRole("button", { name: "Undo" }).isVisible(), true);
-    assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,012.00");
+    assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), "Balance $1,012.00");
     assert.deepEqual(await page.locator(".rrow .bal").allTextContents(), ["1,012.00", "1,010.00"]);
     assert.equal(compact(await page.locator("#side-list li.row").first().innerText()), "Checking 1,012.00");
   } finally {
@@ -388,7 +388,7 @@ test("a delayed register read cannot put a deleted row back out of sync after Un
   await page.getByRole("button", { name: "Delete" }).click();
   try {
     await eventually(() => assert.equal(reads, 1));
-    assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,000.00");
+    assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), "Balance $1,000.00");
     const undoRead = page.waitForResponse(months);
     await page.getByRole("button", { name: "Undo" }).click();
     await undoRead;
@@ -398,7 +398,7 @@ test("a delayed register read cannot put a deleted row back out of sync after Un
   }
   await eventually(() => assert.equal(reads, 2));
   await page.waitForLoadState("networkidle");
-  assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,005.00");
+  assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), "Balance $1,005.00");
   assert.deepEqual(await page.locator(".rrow .pn").allTextContents(), ["Wages"]);
   assert.deepEqual(pageErrors, []);
 });
@@ -457,6 +457,8 @@ test("ticking a register row saves both ways without opening the editor", async 
       assert.equal(await page.locator("form.edit").count(), 0);
       assert.equal(await tick.isEnabled(), true);
       assert.equal(await tick.isChecked(), cleared);
+      assert.equal(compact(await page.locator(".acct-summary").innerText()),
+        cleared ? "Balance $1,005.00 Cleared $1,005.00 Uncleared 0" : "Balance $1,005.00 Cleared $1,000.00 Uncleared 1");
     });
     await page.reload();
     await ready(page);

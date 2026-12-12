@@ -71,11 +71,15 @@ test("accounts can be added, edited, closed, undone and reopened", { timeout: 60
   assert.equal(compact(await sidebar.locator("li.total").innerText()), "Total $587.91");
   assert.deepEqual(await table.locator("tbody tr").evaluateAll((rows) => rows.map((row) => [row.querySelector("th")?.textContent, row.querySelector("td.bal")?.textContent])), [["Checking", "1,000.00"], ["Credit card", `${MINUS}412.09`], ["Cash", "0.00"]]);
   assert.equal(await table.locator("tfoot td.bal").textContent(), "$587.91");
-  assert.deepEqual(await table.locator("thead th").allInnerTexts(), ["Account", "Balance", "Edit"]);
+  assert.deepEqual(await table.locator("thead th").allInnerTexts(), ["Account", "Cleared", "Uncleared count", "Balance", "Edit"]);
 
   // A card's negative balance is neutral ink, never the overspent red.
   const cardBalance = table.locator("tr", { hasText: "Credit card" }).locator("td.bal");
   assert.equal(await colorOf(cardBalance), await colorOf(table.locator("tr", { hasText: "Checking" }).locator("td.bal")));
+  const cardCells = table.locator("tr", { hasText: "Credit card" }).getByRole("cell");
+  assert.equal(await cardCells.nth(0).innerText(), `${MINUS}412.09`);
+  assert.equal(await colorOf(cardCells.nth(0)), ink);
+  assert.equal(await cardCells.nth(1).innerText(), "0");
   assert.equal(await colorOf(cardBalance), ink);
   assert.notEqual(await colorOf(cardBalance), over);
   assert.equal(await colorOf(sidebar.locator("li.row", { hasText: "Credit card" }).locator("span").last()), ink);
@@ -348,12 +352,18 @@ for (const width of [390, 375, 360]) {
     const { page } = app;
     const budgetId = await openAccounts(app);
     await seedAccount(app.url, budgetId, { name: "Checking", type: "checking", startingBalance: 246335 });
-    await seedAccount(app.url, budgetId, { name: "Credit card", type: "credit-card", startingBalance: -41209 });
+    const card = await seedAccount(app.url, budgetId, { name: "Credit card", type: "credit-card", startingBalance: -41209 });
+    await page.request.post(`${app.url}/api/accounts/${card.id}/transactions`, {
+      data: { amount: 500, category: { kind: "income" } },
+    });
     await seedAccount(app.url, budgetId, { name: "An account with a very long name that goes on and on and on", type: "savings", startingBalance: 99999999999 });
     const old = await seedAccount(app.url, budgetId, { name: "Old savings", type: "savings", startingBalance: 0 });
     await fetch(`${app.url}/api/accounts/${old.id}/close`, { method: "POST" });
     await page.reload();
     await ready(page);
+    const cardRow = page.locator("tbody tr", { hasText: "Credit card" });
+    assert.match(compact(await cardRow.innerText()), /Cleared −412.09/);
+    assert.match(compact(await cardRow.innerText()), /Uncleared 1/);
     assert.equal(await noHorizontalScroll(page), true);
     await page.locator("details.closed summary").click();
     assert.equal(await noHorizontalScroll(page), true);

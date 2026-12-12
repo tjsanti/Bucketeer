@@ -71,7 +71,7 @@ test("the overview and an account page browse months, keep the month in the URL 
   assert.equal(await rows.count(), 1);
   assert.equal(compact(await rows.first().locator(".c.payee .pn").innerText()), "Acme Payroll");
   assert.equal(compact(await rows.first().locator(".c.bal").innerText()), "1,200.00");
-  assert.match(compact(await page.locator(".acct-summary").innerText()), /\$1,200\.00$/);
+  assert.match(compact(await page.locator(".acct-summary .closing").innerText()), /\$1,200\.00$/);
   // A past month's entry row starts on its last day.
   assert.equal(await page.locator("form.entry").getByLabel("Date").inputValue(), lastDayOfPrevious);
 
@@ -81,7 +81,7 @@ test("the overview and an account page browse months, keep the month in the URL 
   assert.equal(compact(await label(page).innerText()), current.label);
   assert.equal(await rows.count(), 1);
   assert.equal(compact(await rows.first().locator(".c.bal").innerText()), "1,250.00");
-  assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,250.00");
+  assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), "Balance $1,250.00");
   assert.equal(await page.locator("form.entry").getByLabel("Date").inputValue(), today);
 
   // Back and forward move through the months too.

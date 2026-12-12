@@ -31,6 +31,9 @@ export type {
   NewTransactionInput, PayeeHistory, RegisterTransaction, SplitLine, Transaction, TransactionEditInput,
 } from "./types.js";
 
+/** Month-end balance and current clearing figures, by account ID. */
+export type AccountBalances = Record<string, Pick<Account, "balance" | "clearedBalance" | "unclearedCount">>;
+
 /** One month's register and the current balances of all accounts, including transfer partners. */
 export interface RegisterSnapshot {
   register: AccountMonth;
@@ -65,6 +68,8 @@ function accountFromRow(row: Record<string, SQLOutputValue>): Account {
     startingBalance,
     startingDate: String(row.starting_date),
     balance: accountBalance({ startingBalance, activity: Number(row.activity) }),
+    clearedBalance: accountBalance({ startingBalance, activity: Number(row.cleared_activity) }),
+    unclearedCount: Number(row.uncleared_count),
     order: Number(row.sort_order),
     closed: row.closed_at !== null,
     closedAt: row.closed_at === null ? null : String(row.closed_at),
@@ -159,7 +164,12 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
   const insert = database.prepare("INSERT INTO budgets (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)");
   const update = database.prepare("UPDATE budgets SET name = ?, updated_at = ? WHERE id = ?");
   const health = database.prepare("SELECT id FROM budgets LIMIT 1");
-  const withActivity = "SELECT accounts.*, (SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE account_id = accounts.id) AS activity FROM accounts";
+  const withActivity = `
+    SELECT accounts.*,
+      (SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE account_id = accounts.id) AS activity,
+      (SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE account_id = accounts.id AND cleared) AS cleared_activity,
+      (SELECT COUNT(*) FROM transactions WHERE account_id = accounts.id AND NOT cleared) AS uncleared_count
+    FROM accounts`;
   const findAccount = database.prepare(`${withActivity} WHERE id = ?`);
   const accountsOf = database.prepare(`${withActivity} WHERE budget_id = ? ORDER BY sort_order, created_at, id`);
   const insertAccount = database.prepare(`
@@ -783,9 +793,13 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
       return { transactions: registerOf(openAccount(accountId)).reverse() };
     },
     /** Each account's balance at the end of the month, by account ID; closed accounts included. */
-    accountBalances(budgetId: string, month: string): Record<string, number> {
+    accountBalances(budgetId: string, month: string): AccountBalances {
       const chosen = readMonth(month, monthRange(budgetId));
-      return Object.fromEntries(listAccounts(budgetId).map((account) => [account.id, accountMonthOf(account, chosen).balance]));
+      return Object.fromEntries(listAccounts(budgetId).map((account) => [account.id, {
+        balance: accountMonthOf(account, chosen).balance,
+        clearedBalance: account.clearedBalance,
+        unclearedCount: account.unclearedCount,
+      }]));
     },
     /**
      * The account in one month: its balance at the end of the month (today's, for the current month, since

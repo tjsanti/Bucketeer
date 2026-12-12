@@ -311,3 +311,26 @@ test("Undo can re-add a deleted transaction with its saved cleared state", () =>
     core.close();
   }
 });
+
+test("cleared balance includes postings before the starting date and follows both halves of a transfer", () => {
+  const { core, budget, checking, visa } = household();
+  try {
+    function figures() {
+      return core.listAccounts(budget.id).map(({ clearedBalance, unclearedCount }) => [clearedBalance, unclearedCount]);
+    }
+    const payment = core.addTransaction(checking.id, {
+      date: "2026-10-31", amount: -500, category: { kind: "transfer", accountId: visa.id }, cleared: true,
+    });
+    assert.deepEqual(figures(), [[99_500, 0], [-41_209, 1]]);
+    const other = core.listTransactions(visa.id).transactions[0]!;
+    core.editTransaction(other.id, { cleared: true });
+    core.editTransaction(payment.id, { amount: -700 });
+    assert.deepEqual(figures(), [[99_300, 0], [-40_509, 0]]);
+    core.editTransaction(payment.id, { cleared: false });
+    assert.deepEqual(figures(), [[100_000, 1], [-40_509, 0]]);
+    core.deleteTransaction(payment.id);
+    assert.deepEqual(figures(), [[100_000, 0], [-41_209, 0]]);
+  } finally {
+    core.close();
+  }
+});

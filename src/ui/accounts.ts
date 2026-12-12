@@ -1,7 +1,7 @@
 // The Accounts page: the table, the closed list, and the Add and Edit dialogs.
 // Amounts come from the server in cents; parsing and formatting live in core/money.
 import type { createClient } from "../client.js";
-import type { Account, AccountType, Budget } from "../core/index.js";
+import type { Account, AccountBalances, AccountType, Budget } from "../core/index.js";
 import { formatMoney, parseMoney } from "../core/money.js";
 import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
 import { field, moneyInput, openSheet, segmented, textInput, uid } from "./sheet.js";
@@ -154,13 +154,16 @@ export function createAccountsPage(ctx: AccountsContext) {
     }
   }
 
-  function renderTable(open: Account[], balanceOf: (account: Account) => number): HTMLElement {
-    const total = open.reduce((sum, account) => sum + balanceOf(account), 0);
+  function renderTable(open: Account[], balances: AccountBalances): HTMLElement {
+    const total = open.reduce((sum, account) => sum + (balances[account.id]?.balance ?? account.balance), 0);
     const rows = open.map((account) => {
       const edit = el("button", { class: "row-edit", type: "button", "aria-label": `Edit ${account.name}`, "data-edit-id": account.id }, icon("pencil"));
+      const figures = balances[account.id] ?? account;
       const row = el("tr", { class: "orow" },
         el("th", { scope: "row", class: "aname" }, routeLink(el("a", { href: accountPath(budget.id, account.id) }, account.name), ctx.navigate)),
-        el("td", { class: "bal num" }, formatMoney(balanceOf(account))),
+        el("td", { class: "posted num" }, el("span", {}, "Cleared "), formatMoney(figures.clearedBalance)),
+        el("td", { class: "pending num" }, el("span", {}, "Uncleared "), String(figures.unclearedCount)),
+        el("td", { class: "bal num" }, formatMoney(figures.balance)),
         el("td", { class: "go" }, edit));
       row.addEventListener("click", (event) => {
         if (!(event.target instanceof Element && event.target.closest("a"))) openEdit(account);
@@ -170,11 +173,13 @@ export function createAccountsPage(ctx: AccountsContext) {
     return el("div", { class: "otable card" }, el("table", { "aria-label": "Accounts" },
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "Account"),
+        el("th", { scope: "col", class: "posted" }, "Cleared"),
+        el("th", { scope: "col", class: "pending" }, "Uncleared count"),
         el("th", { scope: "col", class: "bal" }, "Balance"),
         el("th", { scope: "col", class: "go" }, el("span", { class: "sr-only" }, "Edit")))),
       el("tbody", {}, ...rows),
       el("tfoot", {}, el("tr", { class: "ototal" },
-        el("th", { scope: "row" }, "Total"),
+        el("th", { scope: "row", colspan: "3" }, "Total"),
         el("td", { class: "bal num" }, formatMoney(total, { symbol: true })),
         el("td", { class: "go" })))));
   }
@@ -194,12 +199,12 @@ export function createAccountsPage(ctx: AccountsContext) {
   }
 
   /** `balances` are each account's balance at the end of the header's month, by ID. */
-  function render(next: Account[], balances: Record<string, number>): void {
+  function render(next: Account[], balances: AccountBalances): void {
     const open = next.filter((account) => !account.closed);
     const closed = next.filter((account) => account.closed);
     if (closed.length === 0) closedOpen = false;
     content.replaceChildren(
-      open.length ? renderTable(open, (account) => balances[account.id] ?? account.balance) : el("p", { class: "empty" }, "No accounts yet."),
+      open.length ? renderTable(open, balances) : el("p", { class: "empty" }, "No accounts yet."),
       ...(closed.length ? [renderClosed(closed)] : []));
   }
 
