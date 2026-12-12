@@ -82,9 +82,9 @@ try {
   assert.deepEqual(JSON.parse(cli("account", "list", ...budgetArgs, "--json")), [checking, visa, wallet]);
   const accountText = cli("account", "list", ...budgetArgs).split("\n");
   assert.deepEqual(accountText, [
-    `${checking.id}\tChecking\tchecking\t1,000.00`,
-    `${visa.id}\tVisa\tcredit-card\t\u2212412.09`,
-    `${wallet.id}\tWallet\tcash\t0.00`,
+    `${checking.id}\tChecking\tchecking\t1,000.00\t1,000.00\t0\t—`,
+    `${visa.id}\tVisa\tcredit-card\t\u2212412.09\t\u2212412.09\t0\t—`,
+    `${wallet.id}\tWallet\tcash\t0.00\t0.00\t0\t—`,
   ]);
   const renamed = JSON.parse(cli("account", "edit", checking.id, "--name", "Main checking", "--json"));
   assert.equal(renamed.name, "Main checking");
@@ -399,7 +399,7 @@ try {
   `);
   console.log("PASS: Docker health on default and custom ports, CLI budget, account, income, spending, group and bucket flows, rain, container recreation, persistence, errors, UI assets, and bounded shutdown.");
 
-  // Upgrade: a volume written by the image from main, before versioned migrations, opens in place with the current build.
+  // Upgrade: a volume written by the image from main opens in place with the current build.
   console.log("Building the image from main and filling an old volume with it...");
   docker(["build", "-q", "-t", mainImage, "-"], execFileSync("git", ["archive", "--format=tar", "main"], { maxBuffer: 100 * 1024 * 1024 }));
   const volume = `${upgradeProject}_bucketeer-data`;
@@ -444,8 +444,10 @@ try {
     buckets: JSON.parse(cli("bucket", "list", ...oldBudgetArgs, "--archived", "--json")),
   });
   compose("up", "-d", "--build", "--wait", "--wait-timeout", "60");
+  // The old account has a starting balance and no transactions.
+  Object.assign(oldState.accounts[0], { clearedBalance: 25000, unclearedCount: 0, lastReconciledDate: null });
   assert.deepEqual(currentState(), oldState);
-  assert.equal(userVersion(), 4);
+  assert.equal(userVersion(), 5);
   // The migrated volume takes transactions.
   const oldAccount = oldState.accounts[0].id;
   cli("tx", "add", "--account", oldAccount, "--amount", "10", "--income");
@@ -455,9 +457,9 @@ try {
   timeZone = "America/Los_Angeles";
   compose("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "60");
   assert.deepEqual(currentState(), oldState);
-  assert.equal(userVersion(), 4);
+  assert.equal(userVersion(), 5);
   assert.equal(compose("exec", "-T", "bucketeer", "node", "-e", "console.log(Intl.DateTimeFormat().resolvedOptions().timeZone)"), "America/Los_Angeles");
-  console.log("PASS: a volume from main upgrades in place to schema version 4 and keeps its data across a container recreate; TZ reaches the server.");
+  console.log("PASS: a volume from main upgrades in place to schema version 5 and keeps its data across a container recreate; TZ reaches the server.");
 } finally {
   for (const name of [mainProject, upgradeProject]) {
     project = name;
