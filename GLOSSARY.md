@@ -105,6 +105,31 @@ _Avoid_: Underfunded, shortfall
 A goal bucket's portion for a month: what remained to save at the start of the month divided by the months left, including this one.
 _Avoid_: Pace, installment
 
+## Reconciling
+
+**Cleared / Uncleared**:
+A transaction's two states: cleared once the bank has posted it, uncleared until then. Each half of a transfer clears on its own; a balance is never cleared.
+_Avoid_: Reconciled (as a state), posted, pending
+
+**Cleared balance**:
+An account's starting balance plus its cleared transactions. It should equal the bank balance.
+
+**Bank balance**:
+The balance the bank shows for an account, with the date it applies to: today's online balance or a statement's closing balance. It is typed in each time you reconcile and never kept.
+_Avoid_: Statement balance
+
+**Reconcile**:
+Comparing an account's cleared balance with the bank balance, then clearing, adding, correcting or deleting transactions until they match. It can stop partway at any point.
+_Avoid_: Balance check, finish
+
+**Difference**:
+The bank balance minus the cleared balance. A difference that isn't 0.00 is a gap still to find; it blocks nothing.
+_Avoid_: Discrepancy, adjustment
+
+**Last reconciled date**:
+The bank balance's date from the most recent reconcile that ended at a difference of 0.00. It is the only record a reconcile leaves.
+_Avoid_: Reconciled date, reconciliation history
+
 ## Time
 
 **Month**:

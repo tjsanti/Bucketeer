@@ -96,8 +96,8 @@ Beside the 252px sidebar the desktop pages ran out of room below about 1130px wi
 ## Accounts page
 
 - **Structure:** `/accounts` overview plus one register page per account (prev/next arrows; sidebar accounts link to them).
-  - Desktop overview: compact table (Account, Cleared, Uncleared count, Reconciled date, **Balance** in the emphasised column), Total, a "Cash / Owed on cards" line, closed accounts folded away, Recent activity (Account column, "View all transactions").
-  - Phone overview: account cards (Balance, Cleared, uncleared count, reconciled date), tap → register with an "Accounts" back control.
+  - Desktop overview: compact table (Account, Cleared, Uncleared count, Last reconciled date, **Balance** in the emphasised column), Total, a "Cash / Owed on cards" line, closed accounts folded away, Recent activity (Account column, "View all transactions").
+  - Phone overview: account cards (Balance, Cleared, uncleared count, last reconciled date), tap → register with an "Accounts" back control.
   - The overview and account pages have the same month header as the Buckets page. An account's summary shows its end-of-month balance, and its register is filtered to that month.
   - Recent activity shows a transfer once: "Transfer · Checking → Credit card", unsigned amount.
 - **Account page:** summary strip (Balance largest, Cleared, Uncleared, Reconcile), then the register: cleared · Date · Payee · Category · Memo · Amount · running Balance, newest first. Columns are shared so the Transactions page can add an Account column.
@@ -110,16 +110,17 @@ Beside the 252px sidebar the desktop pages ran out of room below about 1130px wi
 - **Transfers:** a linked pair across two accounts, touching no bucket. Editing the memo changes neither balance; amount/date edits update both; delete removes both with one Undo. A compact "Credit card −412.09 → 0.00" preview, no prose.
 - **Credit cards:** simple, like Buckets. Negative balance = owed, shown with a true minus in neutral ink (not red). Purchases spend from buckets; paying the card is a transfer. No payment bucket.
 - **Money colours:** money in is green with +; outflows neutral with true minus; red only for overspent.
-- **Cleared + reconcile:** each row shows an empty circle, a ticked circle or a lock. Reconcile replaces the summary strip while the register stays tickable: Statement balance (starts empty; cards get Owed | In credit), Cleared balance, live Difference. Finish is disabled until the difference is 0.00; "Finish with adjustment" asks an explicit confirm. Where the difference goes is open; it does not go to Ready to assign by default. Finished rows lock behind a "Reconciled <date>" divider; editing a locked row's amount or date needs "Change anyway". Phone: while reconciling, the bottom bar becomes "Difference … · Finish".
+- **Cleared + reconcile (ADR-0008):** each row shows an empty circle (uncleared) or a ticked circle (cleared), tickable at any time and saved at once. Reconcile replaces the summary strip: Bank balance and its date (both start empty every time; the date defaults to today and must fall between the account's starting date and today; cards get Owed | In credit), Cleared balance, live Difference. While reconciling, the register lists every uncleared transaction dated on or before the bank balance's date, from any month, oldest first. Done is always enabled; at a difference of 0.00 it sets the last reconciled date to the bank balance's date, otherwise it just closes the reconcile. No locks, no adjustment transaction. In the app, changing a cleared transaction's amount, date or account, or deleting it, asks "This is cleared. Changing it changes your Cleared balance." Phone: while reconciling, the bottom bar becomes "Difference … · Done".
 - **Accounts:** add (name, type checking/savings/credit card/cash, starting balance, date), edit, close (only at 0.00 balance; reason "Balance must be 0.00"). No bank import and no off-budget accounts yet.
 - **Undo:** Cmd/Ctrl+Z is native text undo inside any field; app Undo only outside fields. Snackbar with Undo after save and delete.
 
 ### Core requirements from the Accounts design
 - Account: name, type, starting balance and date, closed flag (close requires zero balance), order.
 - **Starting balance counts as money to assign**: an account's opening balance flows into Ready to assign; a card's negative opening reduces it.
-- Transaction: account, date, payee, memo, signed amount (cents), cleared, reconciled; category = bucket | Income | transfer (linked pair) | split (lines summing exactly to the amount).
-- Balance, cleared balance, uncleared count per account; payee → last category lookup.
-- Reconcile: given a statement balance, finish locks cleared transactions and records the reconciled date; an optional adjustment transaction, whose category is open.
+- Transaction: account, date, payee, memo, signed amount (cents), cleared (new transactions start uncleared; each half of a transfer clears on its own); category = bucket | Income | transfer (linked pair) | split (lines summing exactly to the amount).
+- Balance, cleared balance, uncleared count, last reconciled date per account; payee → last category lookup.
+- Reconcile (ADR-0008): the account stores only its last reconciled date; the bank balance is never stored. Cleared balance = starting balance + cleared transactions.
+- CLI: mark a transaction cleared or uncleared, and show an account's cleared balance. The reconcile screen is app-only.
 - Undo stays an inverse adjustment (not a snapshot), as for the bucket screen.
 
 ## Buckets page: rows, dialog and reordering
