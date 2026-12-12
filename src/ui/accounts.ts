@@ -1,7 +1,7 @@
 // The Accounts page: the table, the closed list, and the Add and Edit dialogs.
 // Amounts come from the server in cents; parsing and formatting live in core/money.
 import type { createClient } from "../client.js";
-import type { Account, AccountBalances, AccountType, Budget } from "../core/index.js";
+import type { Account, AccountType, Budget } from "../core/index.js";
 import { formatMoney, parseMoney } from "../core/money.js";
 import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
 import { field, moneyInput, openSheet, segmented, textInput, uid } from "./sheet.js";
@@ -154,17 +154,16 @@ export function createAccountsPage(ctx: AccountsContext) {
     }
   }
 
-  function renderTable(open: Account[], balances: AccountBalances): HTMLElement {
-    const total = open.reduce((sum, account) => sum + (balances[account.id]?.balance ?? account.balance), 0);
+  function renderTable(open: Account[], balances: Record<string, number>): HTMLElement {
+    const total = open.reduce((sum, account) => sum + (balances[account.id] ?? account.balance), 0);
     const rows = open.map((account) => {
       const edit = el("button", { class: "row-edit", type: "button", "aria-label": `Edit ${account.name}`, "data-edit-id": account.id }, icon("pencil"));
-      const figures = balances[account.id] ?? account;
       const row = el("tr", { class: "orow" },
         el("th", { scope: "row", class: "aname" }, routeLink(el("a", { href: accountPath(budget.id, account.id) }, account.name), ctx.navigate)),
-        el("td", { class: "cleared num" }, el("span", {}, "Cleared "), formatMoney(figures.clearedBalance)),
-        el("td", { class: "uncleared num" }, el("span", {}, "Uncleared "), String(figures.unclearedCount)),
-        el("td", { class: "matched num" }, el("span", {}, "Last reconciled date "), accountDate(figures.lastReconciledDate) || "—"),
-        el("td", { class: "bal num" }, formatMoney(figures.balance)),
+        el("td", { class: "cleared num" }, el("span", {}, "Cleared "), formatMoney(account.clearedBalance)),
+        el("td", { class: "uncleared num" }, el("span", {}, "Uncleared "), String(account.unclearedCount)),
+        el("td", { class: "matched num" }, el("span", {}, "Last reconciled date "), accountDate(account.lastReconciledDate) || "—"),
+        el("td", { class: "bal num" }, formatMoney(balances[account.id] ?? account.balance)),
         el("td", { class: "go" }, edit));
       row.addEventListener("click", (event) => {
         if (!(event.target instanceof Element && event.target.closest("a"))) openEdit(account);
@@ -201,7 +200,7 @@ export function createAccountsPage(ctx: AccountsContext) {
   }
 
   /** `balances` are each account's balance at the end of the header's month, by ID. */
-  function render(next: Account[], balances: AccountBalances): void {
+  function render(next: Account[], balances: Record<string, number>): void {
     const open = next.filter((account) => !account.closed);
     const closed = next.filter((account) => account.closed);
     if (closed.length === 0) closedOpen = false;

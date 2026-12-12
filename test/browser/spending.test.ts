@@ -281,7 +281,7 @@ test("phone: the bottom sheet adds (Save and add another, Save and close) and ed
   const rows = page.locator(".rrow");
   assert.equal(await rows.count(), 1);
   assert.equal(await rows.first().getByRole("checkbox", { name: "Cleared" }).isChecked(), true);
-  page.once("dialog", dialog => dialog.accept());
+  page.once("dialog", dialog => { void dialog.dismiss(); });
   await status.getByRole("button", { name: "Undo" }).tap();
   await status.filter({ hasText: "Undid Noodle Bar." }).waitFor();
   assert.equal(await rows.count(), 0);

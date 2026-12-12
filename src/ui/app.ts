@@ -5,7 +5,7 @@
 //   /budgets/<id>/buckets      -> the Buckets page
 // The Accounts and Buckets pages take ?month=YYYY-MM (absent for the current month); in-app links keep the chosen month.
 import { createClient } from "../client.js";
-import type { Account, AccountBalances, Budget, MonthRange, RegisterSnapshot } from "../core/index.js";
+import type { Account, Budget, MonthRange, RegisterSnapshot } from "../core/index.js";
 import { createAccountsPage } from "./accounts.js";
 import { createBucketsPage } from "./buckets.js";
 import { byId, el, messageOf, reportFailure, setNote } from "./dom.js";
@@ -352,7 +352,7 @@ async function route(): Promise<void> {
       navigate: (target) => reportFailure(navigate(target), showProblem),
       async refresh() {
         const saved = () => page.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
-        let read: [Side, AccountBalances];
+        let read: [Side, Record<string, number>];
         try {
           read = await Promise.all([loadSide(budget.id), client.accountBalances(budget.id, month)]);
         } catch {

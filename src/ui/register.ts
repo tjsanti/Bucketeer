@@ -422,7 +422,15 @@ export function createRegisterPage(ctx: RegisterContext) {
     if (!note.contains(retry)) setNote(note, null);
   }
 
+  function editingRow(): boolean {
+    if (!editing) return false;
+    setNote(note, "Save or cancel the transaction edit first.");
+    editing.draft.payee.focus();
+    return true;
+  }
+
   start.addEventListener("click", () => {
+    if (editingRow()) return;
     clearBankError();
     bank.input.value = "";
     date.value = ctx.today;
@@ -452,6 +460,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     loadReconcile();
   });
   done.addEventListener("click", () => {
+    if (editingRow()) return;
     setNote(note, null);
     reportFailure(write(async () => {
       if (reconcile.hidden) return;
@@ -547,8 +556,8 @@ export function createRegisterPage(ctx: RegisterContext) {
     return added;
   }
 
-  async function undoAdd(id: string): Promise<void | false> {
-    if (!await confirmedChange(id)) return false;
+  async function undoAdd({ id, updatedAt }: Transaction): Promise<void | false> {
+    if (!await confirmedChange(id, undefined, updatedAt)) return false;
     const snapshot = await client.deleteTransaction(id, ctx.month);
     showDeletion(id, snapshot);
   }
@@ -567,7 +576,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     const removesPartner = partner && changes?.category && !sameCategory(category, changes.category);
     const affected = (changesBoth && transaction.cleared) || ((changesBoth || removesPartner) && partner?.cleared);
     const alreadyConfirmed = confirmedAt === transaction.updatedAt && (!partner || partner.updatedAt === confirmedAt);
-    if (affected && !alreadyConfirmed && !confirmClearedChange()) return;
+    if (affected && !alreadyConfirmed && !window.confirm("This is cleared. Changing it changes your Cleared balance.")) return;
     return { transaction, partner, confirmed: !!affected };
   }
 
@@ -584,29 +593,27 @@ export function createRegisterPage(ctx: RegisterContext) {
     editing = null;
     showDeletion(transaction.id, snapshot);
     return async () => {
-      const back = partner
-        ? await client.restoreTransfer(transaction.accountId, fieldsOf(transaction), {
-          cleared: partner.cleared, payee: partner.payee, memo: partner.memo,
-        }, ctx.month)
-        : await client.addTransaction(transaction.accountId, fieldsOf(transaction), ctx.month);
+      const back = await client.addTransaction(transaction.accountId, { ...fieldsOf(transaction), ...restoreFields(partner) }, ctx.month);
       highlight(back.id);
       ctx.refresh(back.snapshot);
     };
   }
 
-  function confirmClearedChange(): boolean {
-    return window.confirm("This is cleared. Changing it changes your Cleared balance.");
+  function restoreFields(partner?: Transaction) {
+    if (!partner) return {};
+    const { cleared, payee, memo } = partner;
+    return { restorePartner: { cleared, payee, memo } };
   }
 
   async function saveChanges(id: string, changes: TransactionEditInput, previous: TransactionEditInput) {
-    const current = await confirmedChange(id, changes);
+    const needsCheck = changes.amount !== undefined || changes.date !== undefined || changes.category !== undefined;
+    const current = needsCheck ? await confirmedChange(id, changes) : { confirmed: false, partner: undefined };
     if (!current) return;
     const partner = previous.category?.kind === "transfer" ? current.partner : undefined;
-    const restorePartner = partner && { cleared: partner.cleared, payee: partner.payee, memo: partner.memo };
     const saved = await client.editTransaction(id, changes, ctx.month);
     const undo = async (): Promise<void | false> => {
-      if (!await confirmedChange(id, previous, current.confirmed ? saved.updatedAt : undefined)) return false;
-      showEdit(await client.editTransaction(id, restorePartner ? { ...previous, restorePartner } : previous, ctx.month));
+      if (needsCheck && !await confirmedChange(id, previous, current.confirmed ? saved.updatedAt : undefined)) return false;
+      showEdit(await client.editTransaction(id, { ...previous, ...restoreFields(partner) }, ctx.month));
     };
     return { saved, undo };
   }
@@ -637,7 +644,7 @@ export function createRegisterPage(ctx: RegisterContext) {
         const added = await add(date ? values : rest);
         entryDraft.load(null, true);
         entryDraft.payee.focus();
-        snack(`Added ${describe(added)}.`, () => undoAdd(added.id));
+        snack(`Added ${describe(added)}.`, () => undoAdd(added));
       } catch (error) {
         showError(entryDraft, error);
       }
@@ -758,9 +765,12 @@ export function createRegisterPage(ctx: RegisterContext) {
     accountStatus();
     const setStatus = (kind: "ok" | "err", message: string, undo?: () => Promise<void>) => {
       status.className = `sstat ${kind}`;
-      const undoButton = undo ? el("button", { class: "btn btn-quiet sm", type: "button" }, "Undo") : null;
-      if (undo) undoButton?.addEventListener("click", () => run(undo));
-      status.replaceChildren(icon(kind === "ok" ? "check" : "alert", "sm"), el("span", {}, message), ...(undoButton ? [undoButton] : []));
+      status.replaceChildren(icon(kind === "ok" ? "check" : "alert", "sm"), el("span", {}, message));
+      if (undo) {
+        const button = el("button", { class: "btn btn-quiet sm", type: "button" }, "Undo");
+        button.addEventListener("click", () => run(undo));
+        status.append(button);
+      }
     };
     let lastSaved = "";
 
@@ -819,7 +829,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       lastSaved = describe(added);
       if (close) {
         dialog.close();
-        snack(`Added ${lastSaved}.`, () => undoAdd(added.id));
+        snack(`Added ${lastSaved}.`, () => undoAdd(added));
         return;
       }
       // Ready for the next one: the date, account and cleared state stay.
@@ -827,7 +837,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       draft.date.value = values.date;
       draft.cleared.checked = values.cleared;
       setStatus("ok", `Added ${lastSaved}.`, async () => {
-        if (await undoAdd(added.id) === false) return;
+        if (await undoAdd(added) === false) return;
         setStatus("ok", `Undid ${lastSaved}.`);
         draft.amount.focus();
       });
@@ -874,11 +884,14 @@ export function createRegisterPage(ctx: RegisterContext) {
     draft.amount.focus();
   }
 
+  // Writes are queued, but a previous save can repaint any row while its tick is pending.
+  const pendingTicks = new Map<string, boolean>();
   function renderRow(transaction: RegisterTransaction): HTMLElement {
     const { category } = transaction;
     const name = category.kind === "transfer" ? transferLabel(category.accountId, transaction.amount, accounts) : categoryLabel(category, table);
     const sub = el("span", { class: "sub" }, el("span", { class: "st" }, `${name} · ${shortDate(transaction.date)}`));
-    const tick = el("input", { type: "checkbox", class: "clear-tick", "aria-label": "Cleared", checked: transaction.cleared });
+    const tick = el("input", { type: "checkbox", class: "clear-tick", "aria-label": "Cleared", checked: pendingTicks.get(transaction.id) ?? transaction.cleared });
+    if (pendingTicks.has(transaction.id)) tick.setAttribute("aria-disabled", "true");
     tick.addEventListener("click", (event) => {
       event.stopPropagation();
       if (tick.hasAttribute("aria-disabled")) event.preventDefault();
@@ -886,16 +899,19 @@ export function createRegisterPage(ctx: RegisterContext) {
     tick.addEventListener("change", () => {
       const cleared = tick.checked;
       const offerUndo = !reconcile.hidden && cleared;
+      pendingTicks.set(transaction.id, cleared);
       tick.setAttribute("aria-disabled", "true");
       setNote(note, null);
       reportFailure(write(async () => {
-        showEdit(await client.editTransaction(transaction.id, { cleared }, ctx.month));
+        const saved = await client.editTransaction(transaction.id, { cleared }, ctx.month);
+        pendingTicks.delete(transaction.id);
+        showEdit(saved);
         if (offerUndo) snack(`Cleared ${describe(transaction)}.`, async () => {
           showEdit(await client.editTransaction(transaction.id, { cleared: false }, ctx.month));
         });
       }), (message) => {
-        tick.checked = transaction.cleared;
-        tick.removeAttribute("aria-disabled");
+        pendingTicks.delete(transaction.id);
+        paint();
         setNote(note, message);
       });
     });

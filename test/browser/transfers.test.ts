@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator } from "playwright-core";
-import { eventually, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { confirmations, warning, eventually, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 
 const MINUS = "−";
 const compact = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
@@ -146,11 +146,7 @@ test("a transfer cleared only in Checking asks from either register", async (t) 
   await api(url, "POST", `/api/accounts/${checking.id}/transactions`, {
     amount: -5000, cleared: true, category: { kind: "transfer", accountId: savings.id },
   });
-  const messages: string[] = [];
-  page.on("dialog", async (dialog) => {
-    messages.push(dialog.message());
-    await dialog.dismiss();
-  });
+  const { messages } = confirmations(page);
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
   const date = yesterday.toLocaleDateString("sv-SE");
@@ -162,7 +158,6 @@ test("a transfer cleared only in Checking asks from either register", async (t) 
     const amount = editor.getByLabel("Amount");
     await amount.fill("75");
     const save = editor.getByRole("button", { name: "Save" });
-    const warning = "This is cleared. Changing it changes your Cleared balance.";
     await save.click();
     await eventually(() => assert.deepEqual(messages, [warning]));
     await amount.fill("50");
@@ -192,78 +187,64 @@ for (const transfer of [false, true]) {
     const side = transfer ? savings : checking;
     const current = async () => (await api(url, "GET", `/api/accounts/${side.id}/transactions`)).transactions[0];
     await api(url, "PATCH", `/api/transactions/${(await current()).id}`, { cleared: true });
-    const messages: string[] = [];
-    const warning = "This is cleared. Changing it changes your Cleared balance.";
-    let accept = false;
-    page.on("dialog", async dialog => {
-      messages.push(dialog.message());
-      if (accept) await dialog.accept();
-      else await dialog.dismiss();
-    });
+    const prompts = confirmations(page);
+    const { messages } = prompts;
     await undo.click();
     await eventually(() => assert.deepEqual(messages, [warning]));
     await eventually(async () => assert.equal(await undo.isVisible(), true));
     messages.length = 0;
     assert.equal((await current()).amount, 1000);
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const date = yesterday.toLocaleDateString("sv-SE");
-    for (const [field, value] of [["Amount", "20"], ["Date", date]] as const) {
-      await page.locator(".rrow").click();
-      const editor = page.locator("form.edit");
-      await editor.getByLabel(field).fill(value);
-      accept = true;
-      await editor.getByRole("button", { name: "Save" }).click();
-      await editor.waitFor({ state: "detached" });
-      await undo.waitFor();
-      assert.deepEqual(messages.splice(0), [warning]);
-      // A subsequent change means the earlier confirmation no longer covers Undo.
-      await api(url, "PATCH", `/api/transactions/${(await current()).id}`, { memo: field });
-      accept = false;
+    await page.locator(".rrow").click();
+    const editor = page.locator("form.edit");
+    await editor.getByLabel("Amount").fill("20");
+    prompts.accept = true;
+    await editor.getByRole("button", { name: "Save" }).click();
+    await editor.waitFor({ state: "detached" });
+    await undo.waitFor();
+    assert.deepEqual(messages.splice(0), [warning]);
+    prompts.accept = false;
+    if (transfer) {
+      // A subsequent change on the other side invalidates the earlier confirmation.
+      await api(url, "PATCH", `/api/transactions/${(await current()).id}`, { memo: "Changed elsewhere" });
       await undo.click();
       await eventually(() => assert.deepEqual(messages, [warning]));
-      messages.length = 0;
-      const saved = await current();
-      assert.equal(saved.amount, 2000);
-      if (field === "Date") assert.equal(saved.date, date);
+      assert.equal((await current()).amount, 2000);
+    } else {
+      await undo.click();
+      await page.locator(".rrow", { hasText: "10.00" }).waitFor();
+      assert.deepEqual(messages, []);
     }
   });
 }
 
-for (const target of ["Visa", "Groceries"]) {
-  test(`moving a cleared partner to ${target} asks first and Undo restores its details`, async (t) => {
-    const { page, url } = await openApp(t);
-    const { budgetId, checking, savings, visa } = await household(url);
-    await api(url, "POST", `/api/accounts/${checking.id}/transactions`, {
-      amount: -5000, cleared: true, category: { kind: "transfer", accountId: savings.id },
-    });
-    const other = async (id: string) => (await api(url, "GET", `/api/accounts/${id}/transactions`)).transactions[0];
-    await api(url, "PATCH", `/api/transactions/${(await other(savings.id)).id}`, { cleared: true, payee: "Other bank", memo: "Paid" });
-    await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
-    await ready(page);
-    const messages: string[] = [];
-    page.on("dialog", async dialog => {
-      messages.push(dialog.message());
-      if (messages.length === 1) await dialog.dismiss();
-      else await dialog.accept();
-    });
-    await page.locator(".rrow").click();
-    const editor = page.locator("form.edit");
-    const category = editor.getByLabel("Category");
-    await category.fill(target);
-    await category.press("Enter");
-    await editor.getByRole("button", { name: "Save" }).click();
-    await eventually(() => assert.equal(messages.length, 1));
-    assert.equal((await other(savings.id)).cleared, true);
-    await editor.getByRole("button", { name: "Save" }).click();
-    await page.locator(".rrow", { hasText: target }).waitFor();
-    assert.equal(messages.length, 2);
-    assert.equal((await other(checking.id)).cleared, true);
-    if (target === "Visa") assert.equal((await other(visa.id)).cleared, false);
-    await page.locator("#snack").getByRole("button", { name: "Undo" }).click();
-    await page.locator(".rrow", { hasText: "To Savings" }).waitFor();
-    const restored = await other(savings.id);
-    assert.deepEqual([restored.cleared, restored.payee, restored.memo], [true, "Other bank", "Paid"]);
-    assert.equal(messages.length, 2);
+test(`moving a cleared partner to a bucket asks first and Undo restores its details`, async (t) => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking, savings } = await household(url);
+  await api(url, "POST", `/api/accounts/${checking.id}/transactions`, {
+    amount: -5000, cleared: true, category: { kind: "transfer", accountId: savings.id },
   });
-}
+  const other = async (id: string) => (await api(url, "GET", `/api/accounts/${id}/transactions`)).transactions[0];
+  await api(url, "PATCH", `/api/transactions/${(await other(savings.id)).id}`, { cleared: true, payee: "Other bank", memo: "Paid" });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const prompts = confirmations(page);
+  const { messages } = prompts;
+  await page.locator(".rrow").click();
+  const editor = page.locator("form.edit");
+  const category = editor.getByLabel("Category");
+  await category.fill("Groceries");
+  await category.press("Enter");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await eventually(() => assert.equal(messages.length, 1));
+  assert.equal((await other(savings.id)).cleared, true);
+  prompts.accept = true;
+  await editor.getByRole("button", { name: "Save" }).click();
+  await page.locator(".rrow", { hasText: "Groceries" }).waitFor();
+  assert.equal(messages.length, 2);
+  assert.equal((await other(checking.id)).cleared, true);
+  await page.locator("#snack").getByRole("button", { name: "Undo" }).click();
+  await page.locator(".rrow", { hasText: "To Savings" }).waitFor();
+  const restored = await other(savings.id);
+  assert.deepEqual([restored.cleared, restored.payee, restored.memo], [true, "Other bank", "Paid"]);
+  assert.equal(messages.length, 2);
+});

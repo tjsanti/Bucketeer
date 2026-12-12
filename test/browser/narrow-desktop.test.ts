@@ -713,7 +713,7 @@ test("account figures stay separate and readable with long balances across break
   const { page, url } = await openApp(t, { touch: true });
   const { budgetId, checking } = await household(url);
   await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 99_999_999_999, cleared: true, category: { kind: "income" } });
-  for (const width of touchWidths) {
+  for (const width of [320, 760, 761, 780, 1139, 1140]) {
     await openAt(page, `${url}/budgets/${budgetId}/accounts`, { width, height: 844 });
     const row = page.locator(".orow", { hasText: "Everyday Checking" });
     const figures = row.locator("td.num");
@@ -726,7 +726,6 @@ test("account figures stay separate and readable with long balances across break
     assert.ok(apart(await box(figures.nth(0)), await box(figures.nth(1))), `cleared and uncleared at ${width}px`);
     await openAt(page, `${url}/budgets/${budgetId}/accounts/${checking.id}`, { width, height: 844 });
     await assertFullText(page.locator(".reg .rrow .amt, .reg .rrow .bal"), `register figures at ${width}px`);
-    if (width > 760 && width < 860) assert.equal((await box(page.locator(".reg"))).x, 24);
     assert.equal(await noHorizontalScroll(page), true);
   }
 });

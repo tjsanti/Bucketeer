@@ -73,6 +73,8 @@ bucketeer account reopen <account-id> --json
 
 Types are `checking`, `savings`, `credit-card`, and `cash`; a type is fixed once the account exists. A card's debt is a negative balance. `--date` sets the starting balance date (default: today in the server's time zone). Names are unique within a budget, ignoring case. An account can be closed only when its balance is zero.
 
+`account list` includes the cleared balance, uncleared count and last reconciled date. In the app, open **Accounts**, choose an account and select **Reconcile**. Enter the bank’s posted balance and its date. Tick the matching transactions and use Undo for a mistaken tick. Done records the date only when the difference is zero. You can leave with a gap and keep your ticks.
+
 ### Transactions and Ready to assign
 
 ```sh
@@ -161,12 +163,16 @@ Everything the UI and CLI do goes through JSON routes under `/api`, plus `GET /h
 | Budgets | `GET`, `POST /api/budgets`; `GET`, `PUT /api/budgets/:id` |
 | Accounts | `GET`, `POST /api/budgets/:id/accounts`; `GET`, `PATCH /api/accounts/:id`; `POST /api/accounts/:id/close`, `/reopen` |
 | Transactions | `GET`, `POST /api/accounts/:id/transactions` (the register, newest first, with `runningBalance`); `GET`, `PATCH`, `DELETE /api/transactions/:id` |
+| Reconcile | `GET /api/accounts/:id/reconcile?date=YYYY-MM-DD` lists uncleared transactions through that date, oldest first. `POST /api/accounts/:id/reconcile` accepts `date` and `bankBalance` in signed cents and returns `difference` and `account`. |
+| Month-end balances | `GET /api/budgets/:id/account-balances?month=YYYY-MM` maps account IDs to balances in cents. Current clearing figures come from the accounts list. |
 | Recent activity | `GET /api/budgets/:id/transactions?limit=n` (1 to 100, default 10): the budget's newest transactions, each transfer once by its money-out side |
 | Ready to assign | `GET /api/budgets/:id/ready-to-assign` → `{ "readyToAssign" }` |
 | Months | `GET /api/budgets/:id/months/:month` → `{ "summary", "groups", "buckets" }` (one month of buckets, with group totals); `POST /api/buckets/:id/assign` `{ "month", "amount" }` → the bucket's month |
 | Payees | `GET /api/budgets/:id/payees` → `[{ "payee", "category" }]`, each payee's latest category |
 | Groups | `POST /api/budgets/:id/groups`; `PATCH`, `DELETE /api/groups/:id`; `POST /api/groups/:id/move` |
 | Buckets | `GET /api/budgets/:id/buckets` (groups and buckets together); `POST /api/budgets/:id/buckets`; `GET`, `PATCH /api/buckets/:id`; `POST /api/buckets/:id/move`, `/archive`, `/restore`, `/revert` |
+
+Transfer Undo can include `restorePartner` on transaction POST or PATCH. The object contains the other side’s `cleared`, `payee` and `memo`. Both sides are saved together. On PATCH the category must change to a transfer to a different account or from a non-transfer to a transfer. Without this object a new counterpart starts uncleared.
 
 Errors have the shape `{ "error": { "code", "message" } }` with a matching HTTP status, plus a `field` when one input is to blame.
 

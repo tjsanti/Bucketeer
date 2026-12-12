@@ -200,16 +200,17 @@ test("transfer halves clear independently through edits and refiling", () => {
 });
 
 test("restoring a deleted transfer saves both sides together, with their own details", () => {
-  const { core, checking, visa } = household();
+  const { core, budget, checking, visa } = household();
   try {
     const transferFields = { amount: -500, category: transfer(visa.id), memo: "Payment", cleared: false };
     const partner = { cleared: true, payee: "Checking", memo: "Received" };
-    const restore = { transaction: transferFields, partner };
+    const restore = { ...transferFields, restorePartner: partner };
     assert.throws(() => core.addTransaction(checking.id, { ...transferFields, partner }), code("invalid_input"));
-    assert.throws(() => core.restoreTransfer(checking.id, restore, "invalid"), code("invalid_input"));
+    assert.throws(() => core.addTransaction(checking.id, restore, "invalid"), code("invalid_input"));
     assert.equal(core.listTransactions(checking.id).transactions.length, 0);
     assert.equal(core.listTransactions(visa.id).transactions.length, 0);
-    const saved = core.restoreTransfer(checking.id, restore, "2026-11");
+    assert.throws(() => core.addTransaction(checking.id, { ...restore, category: { kind: "income" }, amount: 500 }), code("invalid_input"));
+    const saved = core.addTransaction(checking.id, restore, "2026-11");
     assert.equal(saved.cleared, false);
     assert.equal(saved.snapshot?.accounts.find(account => account.id === visa.id)?.clearedBalance, -40_709);
     const [other] = core.listTransactions(visa.id).transactions;
@@ -220,6 +221,12 @@ test("restoring a deleted transfer saves both sides together, with their own det
     assert.throws(() => core.editTransaction(saved.id, { ...undo, restorePartner: { cleared: true } }), code("invalid_input"));
     core.editTransaction(saved.id, { ...undo, amount: -500 });
     assert.equal(core.openAccount(visa.id).clearedBalance, -40_709);
+    const savings = core.createAccount(budget.id, { name: "Savings", type: "savings", startingBalance: 0, startingDate: "2026-11-01" });
+    core.editTransaction(saved.id, { category: transfer(savings.id) });
+    assert.equal(core.listTransactions(savings.id).transactions[0]?.cleared, false);
+    core.editTransaction(saved.id, undo);
+    const [restored] = core.listTransactions(visa.id).transactions;
+    assert.deepEqual([restored?.cleared, restored?.payee, restored?.memo], [true, "Checking", "Received"]);
   } finally {
     core.close();
   }

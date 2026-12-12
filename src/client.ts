@@ -1,5 +1,5 @@
 import type {
-  RegisterSnapshot, SavedTransaction, Account, AccountBalances, AccountMonth, MonthRange, Rain, RainPlan, AccountEditInput, ArchiveResult, AssignInput, Bucket, BucketMonth, BucketMonthView, BucketEditInput, BucketGroup, BucketRevertInput, BucketMoveInput, BucketTable, Budget, BudgetNameInput,
+  RegisterSnapshot, SavedTransaction, Account, AccountMonth, MonthRange, Rain, RainPlan, AccountEditInput, ArchiveResult, AssignInput, Bucket, BucketMonth, BucketMonthView, BucketEditInput, BucketGroup, BucketRevertInput, BucketMoveInput, BucketTable, Budget, BudgetNameInput,
   GroupNameInput, Health, MoveInput, NewAccountInput, NewBucketInput, NewTransactionInput, PayeeHistory, RegisterTransaction, Transaction, TransactionEditInput,
 } from "./core/index.js";
 
@@ -9,6 +9,8 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
 }
+
+type RestorePartner = { restorePartner?: Pick<Transaction, "cleared" | "payee" | "memo"> };
 
 export function createClient(baseUrl: string) {
   const base = new URL(baseUrl);
@@ -85,19 +87,17 @@ export function createClient(baseUrl: string) {
     finishReconcile: (accountId: string, input: { date: string; bankBalance: number }) =>
       request<{ difference: number; account: Account }>(`${account(accountId)}/reconcile`, send("POST", input)),
     listTransactions: (accountId: string) => request<{ transactions: RegisterTransaction[] }>(`${account(accountId)}/transactions`),
-    addTransaction: (accountId: string, input: NewTransactionInput, month?: string) =>
+    addTransaction: (accountId: string, input: NewTransactionInput & RestorePartner, month?: string) =>
       request<SavedTransaction>(`${account(accountId)}/transactions${registerQuery(month)}`, send("POST", input)),
-    restoreTransfer: (accountId: string, transaction: NewTransactionInput, partner: Pick<Transaction, "cleared" | "payee" | "memo">, month?: string) =>
-      request<SavedTransaction>(`${account(accountId)}/restore-transfer${registerQuery(month)}`, send("POST", { transaction, partner })),
     openTransaction: (id: string) => request<Transaction>(transaction(id)),
-    editTransaction: (id: string, input: TransactionEditInput & { restorePartner?: Pick<Transaction, "cleared" | "payee" | "memo"> }, month?: string) =>
+    editTransaction: (id: string, input: TransactionEditInput & RestorePartner, month?: string) =>
       request<SavedTransaction>(transaction(id) + registerQuery(month), send("PATCH", input)),
     deleteTransaction: (id: string, month?: string) =>
       request<RegisterSnapshot | undefined>(transaction(id) + registerQuery(month), send("DELETE")),
     /** The budget's month range and the server's today, "YYYY-MM-DD" (ADR-0007). */
     monthRange: (budgetId: string) => request<MonthRange & { today: string }>(`${budgetPath(budgetId)}/month-range`),
     accountBalances: (budgetId: string, month: string) =>
-      request<AccountBalances>(`${budgetPath(budgetId)}/account-balances?month=${encodeURIComponent(month)}`),
+      request<Record<string, number>>(`${budgetPath(budgetId)}/account-balances?month=${encodeURIComponent(month)}`),
     bucketMonth: (budgetId: string, month: string) => request<BucketMonthView>(`${budgetPath(budgetId)}/months/${encodeURIComponent(month)}`),
     assign: (bucketId: string, input: AssignInput) => request<BucketMonth>(`${bucket(bucketId)}/assign`, send("POST", input)),
     planRain: (budgetId: string, month: string) => request<RainPlan>(`${budgetPath(budgetId)}/months/${encodeURIComponent(month)}/rain`),

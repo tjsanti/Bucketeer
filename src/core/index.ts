@@ -13,7 +13,7 @@ import { monthName, monthRangeOf, readMonth } from "./months.js";
 import { monthlyShareOf, needOf, planRain, readRainRequest, samePlan } from "./rain.js";
 import type { Rain, RainPlan } from "./rain.js";
 import type { AccountMonth, MonthRange } from "./months.js";
-import { assertConsistent, bucketIdsOf, readDate, readNewTransaction, readTransactionEdit, readTransferRestore } from "./transactions.js";
+import { assertConsistent, bucketIdsOf, readDate, readNewTransaction, readTransactionEdit } from "./transactions.js";
 import type { BucketColour } from "./colours.js";
 import { BudgetError } from "./types.js";
 import type {
@@ -30,9 +30,6 @@ export type {
   Budget, BudgetErrorCode, BudgetErrorField, BudgetNameInput, Category, CategoryInput, GroupNameInput, Health, MoveInput, NewAccountInput, NewBucketInput,
   NewTransactionInput, PayeeHistory, RegisterTransaction, SplitLine, Transaction, TransactionEditInput,
 } from "./types.js";
-
-/** Month-end balance and current clearing figures, by account ID. */
-export type AccountBalances = Record<string, Pick<Account, "balance" | "clearedBalance" | "unclearedCount" | "lastReconciledDate">>;
 
 /** One month's register and the current balances of all accounts, including transfer partners. */
 export interface RegisterSnapshot {
@@ -534,25 +531,6 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
     return month === undefined ? saved : { ...saved, snapshot: registerSnapshot(account, month) };
   }
 
-  function createTransaction(accountId: string, fields: ReturnType<typeof readNewTransaction>, registerMonth?: string, partner?: Pick<Transaction, "cleared" | "payee" | "memo">): SavedTransaction {
-    return transaction(() => {
-      const account = openAccount(accountId);
-      assertOpen(account);
-      const next = { cleared: fields.cleared ?? false, date: fields.date ?? calendar.dateOf(clock()), payee: fields.payee ?? "", memo: fields.memo ?? "", amount: fields.amount, category: fields.category };
-      assertConsistent(next);
-      assertDateAllowed(openBudget(account.budgetId), next.date);
-      assertCategoryAllowed(account.budgetId, next.category);
-      if (next.category.kind === "transfer") assertTransferTarget(account, next.category.accountId);
-      const now = timestamp();
-      const id = randomUUID();
-      const transferId = next.category.kind === "transfer" ? randomUUID() : null;
-      insertRow(id, account, next, transferId, now);
-      writeLines(id, next.category);
-      if (transferId) insertPartner(account, next, transferId, now, partner);
-      return savedTransaction(id, account, registerMonth);
-    });
-  }
-
   function readyToAssign(budgetId: string): number {
     return sumReadyToAssign(listAccounts(budgetId), Number(incomeOf.get(budgetId)?.total), Number(ledgerOf.get(budgetId)?.total));
   }
@@ -743,18 +721,30 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
       });
     },
     addTransaction(accountId: string, input: unknown, registerMonth?: string): SavedTransaction {
-      return createTransaction(accountId, readNewTransaction(input), registerMonth);
-    },
-    restoreTransfer(accountId: string, input: unknown, registerMonth?: string): SavedTransaction {
-      const restore = readTransferRestore(input);
-      return createTransaction(accountId, restore.transaction, registerMonth, restore.partner);
+      const fields = readNewTransaction(input);
+      return transaction(() => {
+        const account = openAccount(accountId);
+        assertOpen(account);
+        const next = { cleared: fields.cleared ?? false, date: fields.date ?? calendar.dateOf(clock()), payee: fields.payee ?? "", memo: fields.memo ?? "", amount: fields.amount, category: fields.category };
+        assertConsistent(next);
+        assertDateAllowed(openBudget(account.budgetId), next.date);
+        assertCategoryAllowed(account.budgetId, next.category);
+        if (next.category.kind === "transfer") assertTransferTarget(account, next.category.accountId);
+        const now = timestamp();
+        const id = randomUUID();
+        const transferId = next.category.kind === "transfer" ? randomUUID() : null;
+        insertRow(id, account, next, transferId, now);
+        writeLines(id, next.category);
+        if (transferId) insertPartner(account, next, transferId, now, fields.restorePartner);
+        return savedTransaction(id, account, registerMonth);
+      });
     },
     openTransaction,
     // A closed account's balance stays 0, so its transactions' amounts can't change and none can be deleted.
     // A transfer edit carries the date and amount to the other side (whose account must then be open too);
     // the payee and memo stay this side's own. Refiling to or from a transfer creates or deletes the other side.
     editTransaction(id: string, input: unknown, registerMonth?: string): SavedTransaction {
-      const { edit, restorePartner } = readTransactionEdit(input);
+      const { restorePartner, ...edit } = readTransactionEdit(input);
       return transaction(() => {
         const existing = openTransaction(id);
         const account = openAccount(existing.accountId);
@@ -835,14 +825,9 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
       return { transactions: registerOf(openAccount(accountId)).reverse() };
     },
     /** Each account's balance at the end of the month, by account ID; closed accounts included. */
-    accountBalances(budgetId: string, month: string): AccountBalances {
+    accountBalances(budgetId: string, month: string): Record<string, number> {
       const chosen = readMonth(month, monthRange(budgetId));
-      return Object.fromEntries(listAccounts(budgetId).map((account) => [account.id, {
-        balance: accountMonthOf(account, chosen).balance,
-        clearedBalance: account.clearedBalance,
-        unclearedCount: account.unclearedCount,
-        lastReconciledDate: account.lastReconciledDate,
-      }]));
+      return Object.fromEntries(listAccounts(budgetId).map((account) => [account.id, accountMonthOf(account, chosen).balance]));
     },
     /**
      * The account in one month: its balance at the end of the month (today's, for the current month, since
