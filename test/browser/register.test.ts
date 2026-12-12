@@ -543,6 +543,28 @@ test("cleared payee, memo and category edits and uncleared changes save without 
   assert.deepEqual(messages, []);
 });
 
+test("Undo after clearing and changing an amount together restores both without asking", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 500, category: { kind: "income" } });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const { messages } = confirmations(page);
+  const row = page.locator(".rrow");
+  await row.click();
+  const editor = page.locator("form.edit");
+  await editor.getByLabel("Cleared").check();
+  await editor.getByLabel("Amount").fill("75");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await row.filter({ hasText: "75.00" }).waitFor();
+  await page.locator("#snack").getByRole("button", { name: "Undo" }).click();
+  await eventually(async () => {
+    assert.deepEqual(messages, []);
+    assert.equal(await row.getByRole("checkbox").isChecked(), false);
+    assert.match(await row.innerText(), /\b5\.00/);
+  });
+});
+
 test("Reconcile compares across months, keeps ticks and only records a match", async (t) => {
   const app = await openApp(t);
   const { page } = app;
@@ -565,12 +587,21 @@ test("Reconcile compares across months, keeps ticks and only records a match", a
   assert.equal(await memo.isVisible(), true);
   assert.equal(await memo.inputValue(), "Unfinished");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  const entryDate = page.locator("form.entry").getByLabel("Date");
+  await entryDate.fill(previous);
   await start.click();
+  assert.equal(await entryDate.inputValue(), previous);
   assert.equal(await bank.inputValue(), "");
   assert.equal(await date.inputValue(), today());
   await bank.fill("1010");
   const rows = page.locator(".rrow");
   await eventually(async () => assert.deepEqual(await rows.locator(".pn").allInnerTexts(), [previous, today()]));
+  await rows.last().click();
+  await memo.fill("Keep this draft");
+  await date.fill(previous);
+  assert.equal(await date.inputValue(), today());
+  assert.equal(await memo.inputValue(), "Keep this draft");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/reconcile**", async route => { await gate; await route.continue(); });

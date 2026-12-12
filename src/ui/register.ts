@@ -435,8 +435,8 @@ export function createRegisterPage(ctx: RegisterContext) {
     bank.input.value = "";
     date.value = ctx.today;
     direction.set("owed");
+    if (entryDraft.date.value === defaultDate()) entryDraft.date.value = date.value;
     bankDate = date.value;
-    entryDraft.date.value = bankDate;
     summary.replaceWith(reconcile);
     reconcile.append(addbar);
     end.hidden = ctx.monthHeader.hidden = true;
@@ -452,6 +452,10 @@ export function createRegisterPage(ctx: RegisterContext) {
     updateDifference();
   });
   date.addEventListener("input", () => {
+    if (editingRow()) {
+      date.value = bankDate ?? ctx.today;
+      return;
+    }
     clearBankError();
     if (date.validity.valid && date.value) {
       if (entryDraft.date.value === bankDate) entryDraft.date.value = date.value;
@@ -577,7 +581,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     const affected = (changesBoth && transaction.cleared) || ((changesBoth || removesPartner) && partner?.cleared);
     const alreadyConfirmed = confirmedAt === transaction.updatedAt && (!partner || partner.updatedAt === confirmedAt);
     if (affected && !alreadyConfirmed && !window.confirm("This is cleared. Changing it changes your Cleared balance.")) return;
-    return { transaction, partner, confirmed: !!affected };
+    return { transaction, partner };
   }
 
   function showDeletion(id: string, snapshot: RegisterSnapshot | undefined): void {
@@ -607,12 +611,12 @@ export function createRegisterPage(ctx: RegisterContext) {
 
   async function saveChanges(id: string, changes: TransactionEditInput, previous: TransactionEditInput) {
     const needsCheck = changes.amount !== undefined || changes.date !== undefined || changes.category !== undefined;
-    const current = needsCheck ? await confirmedChange(id, changes) : { confirmed: false, partner: undefined };
+    const current = needsCheck ? await confirmedChange(id, changes) : { partner: undefined };
     if (!current) return;
     const partner = previous.category?.kind === "transfer" ? current.partner : undefined;
     const saved = await client.editTransaction(id, changes, ctx.month);
     const undo = async (): Promise<void | false> => {
-      if (needsCheck && !await confirmedChange(id, previous, current.confirmed ? saved.updatedAt : undefined)) return false;
+      if (needsCheck && !await confirmedChange(id, previous, saved.updatedAt)) return false;
       showEdit(await client.editTransaction(id, { ...previous, ...restoreFields(partner) }, ctx.month));
     };
     return { saved, undo };
