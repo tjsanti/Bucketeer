@@ -163,7 +163,7 @@ try {
       options(2, "budget");
       const accounts = await client.listAccounts(budget());
       result = accounts;
-      if (!jsonOutput) console.log(accounts.length ? accounts.map(formatAccount).join("\n") : "No accounts.");
+      if (!jsonOutput) console.log(accounts.length ? accounts.map((account) => formatAccount(account, true)).join("\n") : "No accounts.");
     } else if (command === "account" && action === "add" && values.name !== undefined && values.type !== undefined) {
       options(2, "budget", "name", "type", "starting-balance", "date");
       const account = await client.createAccount(budget(), {
@@ -363,8 +363,9 @@ function formatBudget(budget: Budget): string {
   return `${budget.id}\t${budget.name}`;
 }
 
-function formatAccount(account: Account): string {
+function formatAccount(account: Account, includeClearing = false): string {
   const fields = [account.id, account.name, account.type, formatMoney(account.balance)];
+  if (includeClearing) fields.push(formatMoney(account.clearedBalance), String(account.unclearedCount));
   return (account.closed ? [...fields, "closed"] : fields).join("\t");
 }
 

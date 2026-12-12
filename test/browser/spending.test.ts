@@ -87,7 +87,7 @@ test("desktop entry: the category picker, the sign control, payee history, a hig
   await rows.first().waitFor();
   assert.deepEqual((await cells(rows.first())).slice(2), ["Noodle Bar", "Eating out", "", `${MINUS}12.00`, `${MINUS}424.09`]);
   assert.equal(await rows.first().evaluate((node) => node.classList.contains("just-saved")), true);
-  assert.equal(compact(await page.locator(".acct-summary").innerText()), `Balance ${MINUS}$424.09`);
+  assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), `Balance ${MINUS}$424.09`);
   // Enter readied the next row: the category clears with the rest.
   assert.deepEqual([await payee.inputValue(), await category.inputValue(), await amount.inputValue()], ["", "", ""]);
 
@@ -147,7 +147,7 @@ test("desktop: clicking a row edits it in place, and Undo restores an edit and r
   await editor.getByLabel("Memo").press("Enter");
   await editor.waitFor({ state: "detached" });
   assert.deepEqual((await cells(rows.first())).slice(2, 6), ["Noodle Bar", "Eating out", "Shared", `${MINUS}95.50`]);
-  assert.equal(compact(await page.locator(".acct-summary").innerText()), `Balance ${MINUS}$507.59`);
+  assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), `Balance ${MINUS}$507.59`);
   const snack = page.locator("#snack");
   assert.equal(compact(await snack.locator(".msg").innerText()), "Saved Noodle Bar.");
   await snack.getByRole("button", { name: "Undo" }).click();

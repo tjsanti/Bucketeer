@@ -28,6 +28,8 @@ export interface Account {
   startingDate: string;
   /** Integer cents: the starting balance plus every one of the account's transactions, whatever their date (ADR-0006). */
   balance: number;
+  clearedBalance: number;
+  unclearedCount: number;
   order: number;
   closed: boolean;
   closedAt: string | null;
