@@ -155,8 +155,9 @@ test("from 800 to 1280px the register keeps its desktop entry row, under a top b
       const where = `At ${width}px`;
       await open(checking, width);
       const register = page.getByRole("table", { name: "Everyday Checking register" });
+      if (topBar) assert.equal((await box(register)).x, 24, `${where} the register has a 24px gutter`);
       const headers = register.getByRole("columnheader");
-      assert.deepEqual(await headers.allInnerTexts(), ["Date", "Payee", "Category", "Memo", "Amount", "Balance"]);
+      assert.deepEqual(await headers.allInnerTexts(), ["Cleared", "Date", "Payee", "Category", "Memo", "Amount", "Balance"]);
       await assertTextFits(headers, `${where} the header`);
       const labels = await textBoxes(headers);
       for (const [index, label] of labels.slice(0, -1).entries()) {
@@ -692,4 +693,39 @@ test("the sideways-scroll check fails on a page wider than a touch phone's windo
   });
   assert.equal(await noHorizontalScroll(page), false);
   assert.deepEqual(app.pageErrors, []);
+});
+
+test("Reconcile keeps card controls and the full difference readable across breakpoints", async (t) => {
+  const { page, url } = await openApp(t, { touch: true });
+  const { budgetId, card } = await household(url);
+  await openAt(page, `${url}/budgets/${budgetId}/accounts/${card.id}`, { width: 390, height: 844 });
+  await page.getByRole("button", { name: "Reconcile" }).click();
+  await page.getByLabel("Bank balance", { exact: true }).fill("999999999.99");
+  for (const width of touchWidths) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.equal(await noHorizontalScroll(page), true, `at ${width}px`);
+    await assertFullText(page.locator(".difference"), `difference at ${width}px`);
+    await assertFullText(page.getByRole("radiogroup", { name: "Card balance" }), `card controls at ${width}px`);
+  }
+});
+
+test("account figures stay separate and readable with long balances across breakpoints", async (t) => {
+  const { page, url } = await openApp(t, { touch: true });
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 99_999_999_999, cleared: true, category: { kind: "income" } });
+  for (const width of [320, 760, 761, 780, 1139, 1140]) {
+    await openAt(page, `${url}/budgets/${budgetId}/accounts`, { width, height: 844 });
+    const row = page.locator(".orow", { hasText: "Everyday Checking" });
+    const figures = row.locator("td.num");
+    if (width >= 761) {
+      const lines = await row.locator(".aname a").evaluate(link => link.getClientRects().length);
+      assert.ok(lines <= 2, `account name takes ${lines} lines at ${width}px`);
+    }
+    assert.equal(await figures.count(), 4);
+    for (const [index, figure] of (await figures.all()).entries()) await assertFullText(figure, `account figure ${index} at ${width}px`);
+    assert.ok(apart(await box(figures.nth(0)), await box(figures.nth(1))), `cleared and uncleared at ${width}px`);
+    await openAt(page, `${url}/budgets/${budgetId}/accounts/${checking.id}`, { width, height: 844 });
+    await assertFullText(page.locator(".reg .rrow .amt, .reg .rrow .bal"), `register figures at ${width}px`);
+    assert.equal(await noHorizontalScroll(page), true);
+  }
 });

@@ -29,7 +29,7 @@ test("CLI tx list --month shows only that month and ends with the end-of-month b
     const a = ["tx", "list", "--account", checking.id];
 
     assert.deepEqual(await cli(...a, "--month", "2026-10"), {
-      code: 0, stderr: "", stdout: `${october.id}\t2026-10-15\tAcme\tIncome\t200.00\t1,200.00\nBalance at end of 2026-10\t1,200.00`,
+      code: 0, stderr: "", stdout: `${october.id}\t2026-10-15\tAcme\tIncome\t200.00\t1,200.00\tuncleared\nBalance at end of 2026-10\t1,200.00`,
     });
     assert.deepEqual(await cli(...a, "--month", "2026-09"), { code: 0, stderr: "", stdout: "No transactions.\nBalance at end of 2026-09\t1,000.00" });
     const json = await cli(...a, "--month", "2026-10", "--json");

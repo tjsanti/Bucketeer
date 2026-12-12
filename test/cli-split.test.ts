@@ -37,7 +37,7 @@ test("CLI tx add and edit take repeated --line <bucketId>:<amount> and show the 
     const text = await cli(...add, "--line", `${a.id}:-50`, "--line", `${b.id}:-30.00`);
     assert.equal(text.code, 0, text.stdout);
     const [id, ...rest] = text.stdout.split("\t");
-    assert.deepEqual(rest, ["2026-11-19", "Superstore", "Split (2)", "−80.00", "−492.09"]);
+    assert.deepEqual(rest, ["2026-11-19", "Superstore", "Split (2)", "−80.00", "−492.09", "uncleared"]);
     assert.deepEqual([core.openBucket(a.id).available, core.openBucket(b.id).available], [-5_000, -3_000]);
     assert.deepEqual(core.openTransaction(id!).category, {
       kind: "split", lines: [{ bucketId: a.id, amount: -5_000, memo: "" }, { bucketId: b.id, amount: -3_000, memo: "" }],

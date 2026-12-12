@@ -3,14 +3,14 @@
 // does both. Every add, edit and delete offers Undo.
 import type { createClient } from "../client.js";
 import { ApiError } from "../client.js";
-import type { Account, AccountMonth, BucketTable, Category, CategoryInput, NewTransactionInput, PayeeHistory, RegisterSnapshot, RegisterTransaction, SavedTransaction, Transaction, TransactionEditInput } from "../core/index.js";
+import type { Account, AccountMonth, BucketTable, CategoryInput, NewTransactionInput, PayeeHistory, RegisterSnapshot, RegisterTransaction, SavedTransaction, Transaction, TransactionEditInput } from "../core/index.js";
 import { formatMoney, parseMoney } from "../core/money.js";
 import { lastDayOf } from "../core/months.js";
 import { BudgetError } from "../core/types.js";
 import { categoryDot, categoryLabel, categoryPicker, sameCategory, transferLabel } from "./category-picker.js";
 import type { CategoryPicker } from "./category-picker.js";
 import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
-import { returnFocusOnClose, segmented, uid } from "./sheet.js";
+import { moneyInput, returnFocusOnClose, segmented, uid } from "./sheet.js";
 import { SplitError, splitLines } from "./split-lines.js";
 import type { SplitLines } from "./split-lines.js";
 
@@ -40,8 +40,8 @@ export interface RegisterData {
   accounts: Account[];
 }
 
-const columns = ["Date", "Payee", "Category", "Memo", "Amount", "Balance"] as const;
-const columnClass = ["date", "payee", "cat", "memo", "amt", "bal"] as const;
+const columns = ["Cleared", "Date", "Payee", "Category", "Memo", "Amount", "Balance"] as const;
+const columnClass = ["cleared", "date", "payee", "cat", "memo", "amt", "bal"] as const;
 const MINUS = "−";
 const phone = window.matchMedia("(max-width: 760px)");
 
@@ -57,8 +57,8 @@ const fieldOf = (error: unknown) => error instanceof ApiError || error instanceo
 const describe = (transaction: { payee: string; amount: number }) => transaction.payee || formatMoney(transaction.amount, { symbol: true });
 
 /** The fields that re-create a deleted transaction. */
-const fieldsOf = (transaction: RegisterTransaction): NewTransactionInput => ({
-  date: transaction.date, payee: transaction.payee, memo: transaction.memo, amount: transaction.amount, category: transaction.category,
+const fieldsOf = (transaction: Transaction): NewTransactionInput => ({
+  cleared: transaction.cleared, date: transaction.date, payee: transaction.payee, memo: transaction.memo, amount: transaction.amount, category: transaction.category,
 });
 
 type Sign = -1 | 1;
@@ -73,6 +73,7 @@ interface Draft {
   payee: HTMLInputElement;
   picker: CategoryPicker;
   memo: HTMLInputElement;
+  cleared: HTMLInputElement;
   amount: HTMLInputElement;
   /** A split's lines; shown while the category is Split. */
   splits: SplitLines;
@@ -80,7 +81,7 @@ interface Draft {
   setSign(sign: Sign): void;
   load(transaction: RegisterTransaction | null, keepDate?: boolean): void;
   /** The values to save, payee and memo trimmed, or a thrown error naming the field at fault. */
-  read(): { date: string; payee: string; memo: string; amount: number; category: CategoryInput };
+  read(): { cleared: boolean; date: string; payee: string; memo: string; amount: number; category: CategoryInput };
   /** For a transfer, the other account's balance before → after this transaction; hidden otherwise. */
   preview: HTMLElement;
   mark(field: string | undefined): void;
@@ -131,6 +132,8 @@ function createDraft(config: {
   const preview = el("div", { class: "xfer-prev", hidden: true });
   const input = (name: string, attrs: Record<string, string> = {}) =>
     el("input", { class: config.inputClass, name, "aria-label": name[0]!.toUpperCase() + name.slice(1), autocomplete: "off", ...attrs });
+  const cleared = input("cleared", { type: "checkbox", class: config.inline ? "clear-switch" : "clear-tick" });
+  if (config.inline) cleared.setAttribute("role", "switch");
   const date = input("date", { type: "date", class: `${config.inputClass} num` });
   const payee = input("payee", { type: "text", maxlength: "120", list: config.payeeList });
   const memo = input("memo", { type: "text", maxlength: "500" });
@@ -214,14 +217,15 @@ function createDraft(config: {
     else splits.close();
   });
 
-  const fields: Record<string, HTMLInputElement> = { date, payee, memo, amount, category: picker.input };
+  const fields: Record<string, HTMLInputElement> = { date, payee, memo, amount, cleared, category: picker.input };
   const draft: Draft = {
-    date, payee, picker, memo, amount, splits, preview,
+    date, payee, picker, memo, cleared, amount, splits, preview,
     sign: () => sign,
     setSign,
     load(transaction, keepDate = false) {
       categoryChosen = !!transaction;
       loaded = transaction;
+      cleared.checked = transaction?.cleared ?? false;
       payee.value = transaction?.payee ?? "";
       memo.value = transaction?.memo ?? "";
       amount.value = transaction ? formatMoney(Math.abs(transaction.amount)).replaceAll(",", "") : "";
@@ -246,7 +250,7 @@ function createDraft(config: {
       if (!chosen) throw new DraftError("Choose a category.", "category");
       const category: CategoryInput = chosen.kind === "split" ? { kind: "split", lines: splits.read(sign) } : chosen;
       // Trimmed as the server trims them, so spaces alone never count as an edit.
-      return { date: date.value, payee: payee.value.trim(), memo: memo.value.trim(), amount: cents * sign, category };
+      return { cleared: cleared.checked, date: date.value, payee: payee.value.trim(), memo: memo.value.trim(), amount: cents * sign, category };
     },
     mark(field) {
       const target = field ? fields[field] : undefined;
@@ -263,7 +267,7 @@ function createDraft(config: {
 function diff(before: RegisterTransaction, after: ReturnType<Draft["read"]>): { changes: TransactionEditInput; previous: TransactionEditInput } {
   const changes: TransactionEditInput = {};
   const previous: TransactionEditInput = {};
-  for (const key of ["date", "payee", "memo", "amount"] as const) {
+  for (const key of ["cleared", "date", "payee", "memo", "amount"] as const) {
     if (after[key] !== before[key]) {
       (changes as Record<string, unknown>)[key] = after[key];
       (previous as Record<string, unknown>)[key] = before[key];
@@ -291,9 +295,15 @@ export function createRegisterPage(ctx: RegisterContext) {
   const heading = el("h1", {}, account.name);
   const balance = el("p", { class: "figure num" });
   // New entries start today, or on a past month's last day; that day's balance is the summary's.
-  const defaultDate = () => ctx.past ? lastDayOf(ctx.month) : ctx.today;
+  let bankDate: string | undefined;
+  const defaultDate = () => bankDate ?? (ctx.past ? lastDayOf(ctx.month) : ctx.today);
   const summaryLabel = ctx.past ? `Balance on ${shortDate(lastDayOf(ctx.month))}` : "Balance";
-  const summary = el("div", { class: "acct-summary card" }, el("p", { class: "label" }, summaryLabel), balance);
+  const cleared = el("p", { class: "num" });
+  const uncleared = el("p", { class: "num" });
+  const summary = el("div", { class: "acct-summary card" },
+    el("div", { class: "closing" }, el("p", { class: "label" }, summaryLabel), balance),
+    el("div", {}, el("p", { class: "label" }, "Cleared"), cleared),
+    el("div", {}, el("p", { class: "label" }, "Uncleared"), uncleared));
   const note = el("div", { class: "note", role: "alert" });
   let refreshNotice: ChildNode | null = null;
   const payeeListId = uid("payees");
@@ -321,8 +331,8 @@ export function createRegisterPage(ctx: RegisterContext) {
     const cell = (index: number, child: HTMLElement) => el("div", { class: `c ${columnClass[index]}` }, child);
     const footer = el("div", { class: "efoot" }, draft.preview);
     const node = el("form", { class: `editor ${kind === "new" ? "entry" : "edit"}`, novalidate: true, "aria-label": kind === "new" ? "New transaction" : "Edit transaction" },
-      el("div", { class: "erow" }, cell(0, draft.date), cell(1, draft.payee), cell(2, draft.picker.root), cell(3, draft.memo),
-        cell(4, el("div", { class: "amt-wrap" }, sign, draft.amount)), el("div", { class: "c bal" })),
+      el("div", { class: "erow" }, cell(0, draft.cleared), cell(1, draft.date), cell(2, draft.payee), cell(3, draft.picker.root), cell(4, draft.memo),
+        cell(5, el("div", { class: "amt-wrap" }, sign, draft.amount)), el("div", { class: "c bal" })),
       draft.splits.root,
       footer);
     node.addEventListener("submit", (event) => event.preventDefault());
@@ -347,6 +357,154 @@ export function createRegisterPage(ctx: RegisterContext) {
   addButton.addEventListener("click", () => openPhoneSheet(null));
   const addbar = el("div", { class: "addbar" }, addButton);
   const root = el("div", { class: "page register" }, el("div", { class: "page-row" }, heading, ctx.monthHeader), summary, note, tableNode, addbar, payeeList);
+
+  const bank = moneyInput(uid("bank"), "");
+  const date = el("input", { class: "input num", type: "date", id: uid("date"), min: account.startingDate, max: ctx.today });
+  const difference = el("strong", { class: "num", "aria-live": "polite" });
+  const clearedBalance = el("strong", { class: "num" });
+  const done = el("button", { class: "btn btn-primary", type: "button" }, "Done");
+  const card = account.type === "credit-card";
+  const direction = segmented("Card balance", [["owed", "Owed"], ["credit", "In credit"]], "owed", { onChange: updateDifference });
+  const reconcile = el("div", { class: "acct-summary card reconcile", hidden: true },
+    el("div", { class: "field" }, el("label", { for: bank.input.id }, "Bank balance"), bank.wrap),
+    el("div", { class: "field" }, el("label", { for: date.id }, "Bank balance date"), date),
+    card && direction.root,
+    el("div", {}, el("p", { class: "label" }, "Cleared balance"), clearedBalance),
+    el("div", { class: "difference" }, el("span", { class: "label" }, "Difference "), difference, done));
+  const start = el("button", { class: "btn btn-quiet", type: "button" }, "Reconcile");
+  summary.append(start);
+
+  let monthRows: RegisterTransaction[] = [];
+  let listVersion = 0;
+  const retry = el("button", { class: "btn btn-quiet", type: "button" }, "Retry");
+  retry.addEventListener("click", loadReconcile);
+
+  function signedBalance(): number {
+    const cents = parseMoney(bank.input.value);
+    if (card && cents < 0) throw new Error("Enter a positive amount and choose Owed or In credit.");
+    return card && direction.value() === "owed" ? -cents : cents;
+  }
+
+  function updateDifference(): void {
+    clearedBalance.textContent = formatMoney(account.clearedBalance, { symbol: true });
+    try {
+      difference.textContent = formatMoney(signedBalance() - account.clearedBalance, { symbol: true });
+    } catch {
+      difference.textContent = "—";
+    }
+  }
+
+  // Date changes and writes can overlap. Only the newest list belongs to the screen.
+  function loadReconcile(): void {
+    const version = ++listVersion;
+    if (note.contains(retry)) setNote(note, null);
+    if (!date.value || !date.validity.valid) {
+      transactions = [];
+      paint();
+      return;
+    }
+    reportFailure(client.reconcileTransactions(account.id, date.value).then(result => {
+      if (version !== listVersion) return;
+      transactions = result.transactions;
+      paint();
+    }), message => {
+      if (version !== listVersion) return;
+      transactions = [];
+      paint();
+      setNote(note, message);
+      note.append(retry);
+    });
+  }
+
+  function clearBankError(): void {
+    bank.input.removeAttribute("aria-invalid");
+    date.removeAttribute("aria-invalid");
+    if (!note.contains(retry)) setNote(note, null);
+  }
+
+  function editingRow(): boolean {
+    if (!editing) return false;
+    setNote(note, "Save or cancel the transaction edit first.");
+    editing.draft.payee.focus();
+    return true;
+  }
+
+  start.addEventListener("click", () => {
+    if (editingRow()) return;
+    clearBankError();
+    bank.input.value = "";
+    date.value = ctx.today;
+    direction.set("owed");
+    if (entryDraft.date.value === defaultDate()) entryDraft.date.value = date.value;
+    bankDate = date.value;
+    summary.replaceWith(reconcile);
+    reconcile.append(addbar);
+    end.hidden = ctx.monthHeader.hidden = true;
+    reconcile.hidden = false;
+    transactions = [];
+    paint();
+    updateDifference();
+    loadReconcile();
+    bank.input.focus();
+  });
+  bank.input.addEventListener("input", () => {
+    clearBankError();
+    updateDifference();
+  });
+  date.addEventListener("input", () => {
+    if (editingRow()) {
+      date.value = bankDate ?? ctx.today;
+      return;
+    }
+    clearBankError();
+    if (date.validity.valid && date.value) {
+      if (entryDraft.date.value === bankDate) entryDraft.date.value = date.value;
+      bankDate = date.value;
+    }
+    loadReconcile();
+  });
+  done.addEventListener("click", () => {
+    if (editingRow()) return;
+    setNote(note, null);
+    reportFailure(write(async () => {
+      if (reconcile.hidden) return;
+      if (bank.input.value.trim()) {
+        let bankBalance;
+        try {
+          bankBalance = signedBalance();
+        } catch (error) {
+          bank.input.setAttribute("aria-invalid", "true");
+          throw error;
+        }
+        const expected = bankBalance - account.clearedBalance;
+        const result = await client.finishReconcile(account.id, { date: date.value, bankBalance }).catch(error => {
+          const field = fieldOf(error);
+          if (field === "date" || field === "amount") (field === "date" ? date : bank.input).setAttribute("aria-invalid", "true");
+          throw error;
+        });
+        // A known gap may be left for later. An unexpected gap deserves a chance to review it.
+        if (result.difference !== 0 && result.difference !== expected) {
+          account = result.account;
+          updateDifference();
+          loadReconcile();
+          setNote(note, "The cleared balance changed. Check the difference or choose Done to stop here.");
+          return;
+        }
+      }
+      ++listVersion;
+      reconcile.hidden = true;
+      reconcile.replaceWith(summary);
+      tableNode.after(addbar);
+      const oldDate = bankDate;
+      bankDate = undefined;
+      if (entryDraft.date.value === oldDate) entryDraft.date.value = defaultDate();
+      end.hidden = ctx.monthHeader.hidden = false;
+      transactions = monthRows;
+      paint();
+      ctx.refresh(undefined);
+      start.focus();
+    }), note);
+  });
 
   function highlight(id: string): void {
     highlightId = id;
@@ -376,8 +534,10 @@ export function createRegisterPage(ctx: RegisterContext) {
     return result;
   }
 
-  function snack(message: string, undo: () => Promise<void>): void {
-    ctx.snack(message, () => write(undo));
+  function snack(message: string, undo: () => Promise<void | false>): void {
+    ctx.snack(message, () => write(async () => {
+      if (await undo() === false) snack(message, undo);
+    }));
   }
 
   let saving = false;
@@ -400,54 +560,77 @@ export function createRegisterPage(ctx: RegisterContext) {
     return added;
   }
 
-  const undoAdd = (id: string) => async () => {
+  async function undoAdd({ id, updatedAt }: Transaction): Promise<void | false> {
+    if (!await confirmedChange(id, undefined, updatedAt)) return false;
     const snapshot = await client.deleteTransaction(id, ctx.month);
-    ctx.refresh(snapshot);
-  };
-  /** A transfer's other side, from its account's register; undefined for anything else. */
-  async function partnerOf(transaction: { id: string; category: Category }): Promise<RegisterTransaction | undefined> {
-    const category = transaction.category;
-    if (category.kind !== "transfer") return undefined;
-    const { transactions: rows } = await client.listTransactions(category.accountId);
-    return rows.find((row) => row.id !== transaction.id && row.category.kind === "transfer" && row.category.transferId === category.transferId);
+    showDeletion(id, snapshot);
   }
 
-  /**
-   * Deletes a transaction (both sides of a transfer) and returns its Undo. Re-adding a transfer re-creates the
-   * other side with no payee and this side's memo, so Undo gives it back its own, read before the delete.
-   */
-  async function deleteWithUndo(transaction: RegisterTransaction): Promise<() => Promise<void>> {
-    const partner = await partnerOf(transaction);
+  // A tick in another tab may have changed either side since the editor opened.
+  async function confirmedChange(id: string, changes?: TransactionEditInput, confirmedAt?: string) {
+    const transaction = await client.openTransaction(id);
+    const { category } = transaction;
+    let partner;
+    if (category.kind === "transfer") {
+      const { transactions: rows } = await client.listTransactions(category.accountId);
+      partner = rows.find(row => row.category.kind === "transfer" && row.category.transferId === category.transferId);
+      if (!partner) throw new Error("The transfer changed. Reload and try again.");
+    }
+    const changesBoth = !changes || changes.amount !== undefined || changes.date !== undefined;
+    const removesPartner = partner && changes?.category && !sameCategory(category, changes.category);
+    const affected = (changesBoth && transaction.cleared) || ((changesBoth || removesPartner) && partner?.cleared);
+    const alreadyConfirmed = confirmedAt === transaction.updatedAt && (!partner || partner.updatedAt === confirmedAt);
+    if (affected && !alreadyConfirmed && !window.confirm("This is cleared. Changing it changes your Cleared balance.")) return;
+    return { transaction, partner };
+  }
+
+  function showDeletion(id: string, snapshot: RegisterSnapshot | undefined): void {
+    transactions = transactions.filter(row => row.id !== id);
+    if (!ctx.refresh(snapshot)) paint();
+  }
+
+  async function deleteWithUndo(row: RegisterTransaction): Promise<(() => Promise<void>) | undefined> {
+    const current = await confirmedChange(row.id);
+    if (!current) return;
+    const { transaction, partner } = current;
     const snapshot = await client.deleteTransaction(transaction.id, ctx.month);
     editing = null;
-    if (!ctx.refresh(snapshot)) {
-      transactions = transactions.filter((row) => row.id !== transaction.id);
-      paint();
-    }
+    showDeletion(transaction.id, snapshot);
     return async () => {
-      const back = await client.addTransaction(transaction.accountId, fieldsOf(transaction), ctx.month);
-      const other = partner && await partnerOf(back);
-      if (partner && other && (other.payee !== partner.payee || other.memo !== partner.memo)) {
-        await client.editTransaction(other.id, { payee: partner.payee, memo: partner.memo });
-      }
+      const back = await client.addTransaction(transaction.accountId, { ...fieldsOf(transaction), ...restoreFields(partner) }, ctx.month);
       highlight(back.id);
       ctx.refresh(back.snapshot);
     };
   }
 
-  function showEdit({ snapshot, ...saved }: SavedTransaction): void {
-    highlight(saved.id);
-    if (ctx.refresh(snapshot)) return;
-    // Even if the register itself is undrawable, the write confirmed the edited fields.
-    transactions = saved.date.startsWith(ctx.month)
-      ? transactions.map((row) => row.id === saved.id ? { ...row, ...saved } : row)
-      : transactions.filter((row) => row.id !== saved.id);
-    paint();
+  function restoreFields(partner?: Transaction) {
+    if (!partner) return {};
+    const { cleared, payee, memo } = partner;
+    return { restorePartner: { cleared, payee, memo } };
   }
 
-  const undoEdit = (id: string, previous: TransactionEditInput) => async () => {
-    showEdit(await client.editTransaction(id, previous, ctx.month));
-  };
+  async function saveChanges(id: string, changes: TransactionEditInput, previous: TransactionEditInput) {
+    const needsCheck = changes.amount !== undefined || changes.date !== undefined || changes.category !== undefined;
+    const current = needsCheck ? await confirmedChange(id, changes) : { partner: undefined };
+    if (!current) return;
+    const partner = previous.category?.kind === "transfer" ? current.partner : undefined;
+    const saved = await client.editTransaction(id, changes, ctx.month);
+    const undo = async (): Promise<void | false> => {
+      if (needsCheck && !await confirmedChange(id, previous, saved.updatedAt)) return false;
+      showEdit(await client.editTransaction(id, { ...previous, ...restoreFields(partner) }, ctx.month));
+    };
+    return { saved, undo };
+  }
+
+  function showEdit({ snapshot, ...saved }: SavedTransaction): void {
+    highlight(saved.id);
+    // A month snapshot cannot replace the cross-month list. Apply the confirmed edit before the next read.
+    const visible = reconcile.hidden ? saved.date.startsWith(ctx.month) : !saved.cleared && saved.date <= date.value;
+    transactions = visible
+      ? transactions.map(row => row.id === saved.id ? { ...row, ...saved } : row)
+      : transactions.filter(row => row.id !== saved.id);
+    if (!ctx.refresh(snapshot)) paint();
+  }
 
   async function saveEntry(): Promise<void> {
     entryDraft.clearMarks();
@@ -465,7 +648,7 @@ export function createRegisterPage(ctx: RegisterContext) {
         const added = await add(date ? values : rest);
         entryDraft.load(null, true);
         entryDraft.payee.focus();
-        snack(`Added ${describe(added)}.`, undoAdd(added.id));
+        snack(`Added ${describe(added)}.`, () => undoAdd(added));
       } catch (error) {
         showError(entryDraft, error);
       }
@@ -533,11 +716,13 @@ export function createRegisterPage(ctx: RegisterContext) {
     }
     await busy(form, async () => {
       try {
-        const saved = await client.editTransaction(transaction.id, changes, ctx.month);
+        const result = await saveChanges(transaction.id, changes, previous);
+        if (!result) return;
+        const { saved, undo } = result;
         editing = null;
         showEdit(saved);
         body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(saved.id)}"]`)?.focus();
-        snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
+        snack(`Saved ${describe(saved)}.`, undo);
       } catch (error) {
         showError(draft, error);
       }
@@ -549,6 +734,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     await busy(form, async () => {
       try {
         const undo = await deleteWithUndo(transaction);
+        if (!undo) return;
         entryDraft.payee.focus();
         snack(`Deleted ${describe(transaction)}.`, undo);
       } catch (error) {
@@ -583,13 +769,12 @@ export function createRegisterPage(ctx: RegisterContext) {
     accountStatus();
     const setStatus = (kind: "ok" | "err", message: string, undo?: () => Promise<void>) => {
       status.className = `sstat ${kind}`;
-      const undoButton = undo ? el("button", { class: "btn btn-quiet sm", type: "button" }, "Undo") : null;
-      undoButton?.addEventListener("click", () => run(async () => {
-        await undo!();
-        setStatus("ok", `Undid ${lastSaved}.`);
-        draft.amount.focus();
-      }));
-      status.replaceChildren(icon(kind === "ok" ? "check" : "alert", "sm"), el("span", {}, message), ...(undoButton ? [undoButton] : []));
+      status.replaceChildren(icon(kind === "ok" ? "check" : "alert", "sm"), el("span", {}, message));
+      if (undo) {
+        const button = el("button", { class: "btn btn-quiet sm", type: "button" }, "Undo");
+        button.addEventListener("click", () => run(undo));
+        status.append(button);
+      }
     };
     let lastSaved = "";
 
@@ -608,7 +793,8 @@ export function createRegisterPage(ctx: RegisterContext) {
         labelled("Category", draft.picker.root, draft.picker.input),
         draft.preview,
         draft.splits.root,
-        el("div", { class: "two" }, labelled("Date", draft.date, draft.date), labelled("Memo", draft.memo, draft.memo))),
+        el("div", { class: "two" }, labelled("Date", draft.date, draft.date), labelled("Cleared", draft.cleared, draft.cleared)),
+        labelled("Memo", draft.memo, draft.memo)),
       el("div", { class: "sheet-footer" }, primary, el("div", { class: "frow2" }, secondary)));
     const dialog = el("dialog", { class: "sheet tx-sheet", "aria-labelledby": titleId }, form);
     draft.load(transaction);
@@ -647,13 +833,18 @@ export function createRegisterPage(ctx: RegisterContext) {
       lastSaved = describe(added);
       if (close) {
         dialog.close();
-        snack(`Added ${lastSaved}.`, undoAdd(added.id));
+        snack(`Added ${lastSaved}.`, () => undoAdd(added));
         return;
       }
-      // Ready for the next one: the date and account stay.
+      // Ready for the next one: the date, account and cleared state stay.
       draft.load(null, true);
       draft.date.value = values.date;
-      setStatus("ok", `Added ${lastSaved}.`, undoAdd(added.id));
+      draft.cleared.checked = values.cleared;
+      setStatus("ok", `Added ${lastSaved}.`, async () => {
+        if (await undoAdd(added) === false) return;
+        setStatus("ok", `Undid ${lastSaved}.`);
+        draft.amount.focus();
+      });
       draft.amount.focus();
     }
 
@@ -661,9 +852,11 @@ export function createRegisterPage(ctx: RegisterContext) {
       draft.clearMarks();
       const { changes, previous } = diff(existing, draft.read());
       if (Object.keys(changes).length) {
-        const saved = await client.editTransaction(existing.id, changes, ctx.month);
+        const result = await saveChanges(existing.id, changes, previous);
+        if (!result) return;
+        const { saved, undo } = result;
         showEdit(saved);
-        snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
+        snack(`Saved ${describe(saved)}.`, undo);
       }
       dialog.close();
     }
@@ -675,6 +868,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     secondary.addEventListener("click", () => run(async () => {
       if (!transaction) return saveNew(true);
       const undo = await deleteWithUndo(transaction);
+      if (!undo) return;
       dialog.close();
       snack(`Deleted ${describe(transaction)}.`, undo);
     }));
@@ -694,11 +888,39 @@ export function createRegisterPage(ctx: RegisterContext) {
     draft.amount.focus();
   }
 
+  // Writes are queued, but a previous save can repaint any row while its tick is pending.
+  const pendingTicks = new Map<string, boolean>();
   function renderRow(transaction: RegisterTransaction): HTMLElement {
     const { category } = transaction;
     const name = category.kind === "transfer" ? transferLabel(category.accountId, transaction.amount, accounts) : categoryLabel(category, table);
     const sub = el("span", { class: "sub" }, el("span", { class: "st" }, `${name} · ${shortDate(transaction.date)}`));
+    const tick = el("input", { type: "checkbox", class: "clear-tick", "aria-label": "Cleared", checked: pendingTicks.get(transaction.id) ?? transaction.cleared });
+    if (pendingTicks.has(transaction.id)) tick.setAttribute("aria-disabled", "true");
+    tick.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (tick.hasAttribute("aria-disabled")) event.preventDefault();
+    });
+    tick.addEventListener("change", () => {
+      const cleared = tick.checked;
+      const offerUndo = !reconcile.hidden && cleared;
+      pendingTicks.set(transaction.id, cleared);
+      tick.setAttribute("aria-disabled", "true");
+      setNote(note, null);
+      reportFailure(write(async () => {
+        const saved = await client.editTransaction(transaction.id, { cleared }, ctx.month);
+        pendingTicks.delete(transaction.id);
+        showEdit(saved);
+        if (offerUndo) snack(`Cleared ${describe(transaction)}.`, async () => {
+          showEdit(await client.editTransaction(transaction.id, { cleared: false }, ctx.month));
+        });
+      }), (message) => {
+        pendingTicks.delete(transaction.id);
+        paint();
+        setNote(note, message);
+      });
+    });
     const row = el("div", { role: "row", class: `rrow${transaction.id === highlightId ? " just-saved" : ""}`, tabindex: "0", "data-id": transaction.id },
+      el("div", { role: "cell", class: "c cleared" }, tick),
       el("div", { role: "cell", class: "c date num" }, shortDate(transaction.date)),
       el("div", { role: "cell", class: "c payee" }, el("span", { class: "pn" }, transaction.payee), sub),
       el("div", { role: "cell", class: "c cat" }, categoryDot(transaction.category, table), el("span", { class: "cn" }, name)),
@@ -714,7 +936,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     };
     row.addEventListener("click", open);
     row.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.target !== row || (event.key !== "Enter" && event.key !== " ")) return;
       event.preventDefault();
       open();
     });
@@ -730,6 +952,20 @@ export function createRegisterPage(ctx: RegisterContext) {
   function paint(next = rows()): void {
     // The follow-up read usually confirms the write without changing any visible rows.
     if (next.length === body.childElementCount && next.every((row, index) => row.isEqualNode(body.children.item(index)))) return;
+    const focused = document.activeElement;
+    const row = focused?.closest<HTMLElement>(".rrow");
+    const tick = focused?.matches(".clear-tick");
+    const index = row && row.parentNode === body ? Array.from(body.children).indexOf(row) : -1;
+    replaceRows(next);
+    if (index < 0 || !row || focused?.isConnected) return;
+    const same = next.find(item => item.dataset.id === row.dataset.id);
+    if (tick) {
+      const target = same ?? next[Math.min(index, next.length - 1)];
+      (target?.querySelector<HTMLElement>(".clear-tick") ?? (reconcile.hidden ? start : done)).focus();
+    } else if (focused === row) same?.focus({ preventScroll: true });
+  }
+
+  function replaceRows(next: HTMLElement[]): void {
     const editor = editing?.node;
     if (!editor || editor.parentNode !== body) {
       body.replaceChildren(...next);
@@ -751,36 +987,41 @@ export function createRegisterPage(ctx: RegisterContext) {
      */
     render(data: RegisterData): void {
       const shown = { account, table, accounts, payees, transactions, editing };
-      let built: { rows: HTMLElement[]; options: HTMLElement[]; closing: string; ends: HTMLElement[] };
+      let built: { rows: HTMLElement[]; options: HTMLElement[]; closing: string; cleared: string; ends: HTMLElement[] };
       try {
         account = data.account;
         table = data.table;
         accounts = data.accounts;
         payees = data.payees;
-        transactions = data.register.transactions;
+        if (reconcile.hidden) transactions = data.register.transactions;
         // The register ends with the balance the month began with.
-        const oldest = transactions.at(-1);
+        const oldest = data.register.transactions.at(-1);
         const opening = oldest ? oldest.runningBalance - oldest.amount : data.register.balance;
         built = {
           rows: rows(),
           options: payees.map((entry) => el("option", { value: entry.payee })),
           closing: formatMoney(data.register.balance, { symbol: true }),
+          cleared: formatMoney(account.clearedBalance, { symbol: true }),
           ends: [el("span", {}, `Balance before ${shortDate(`${ctx.month}-01`)}`), el("span", {}, formatMoney(opening))],
         };
       } catch (error) {
         ({ account, table, accounts, payees, transactions, editing } = shown);
         throw error;
       }
+      monthRows = data.register.transactions;
+      if (!reconcile.hidden) {
+        updateDifference();
+        loadReconcile();
+      }
       heading.textContent = account.name;
       // A closed account takes no new transactions.
       entry.hidden = addbar.hidden = account.closed;
       tableNode.setAttribute("aria-label", `${account.name} register`);
       balance.textContent = built.closing;
+      cleared.textContent = built.cleared;
+      uncleared.textContent = String(account.unclearedCount);
       payeeList.replaceChildren(...built.options);
-      const focused = document.activeElement;
-      const rowId = focused instanceof HTMLElement && focused.parentNode === body ? focused.dataset.id : undefined;
       paint(built.rows);
-      if (rowId) body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(rowId)}"]`)?.focus({ preventScroll: true });
       end.replaceChildren(...built.ends);
     },
     refreshWarning(state: "retrying" | "failed" | "clear"): void {

@@ -34,9 +34,9 @@ const help = `Usage:
   bucketeer bucket restore <id> [--json]
   bucketeer tx list --account <id> [--month <YYYY-MM>] [--json]
   bucketeer tx add --account <id> --amount <amount> (--income | --bucket <id> | --line <bucketId>:<amount> --line … | --transfer <account-id>)
-                   [--date <YYYY-MM-DD>] [--payee <payee>] [--memo <memo>] [--json]
+                   [--date <YYYY-MM-DD>] [--payee <payee>] [--memo <memo>] [--cleared | --uncleared] [--json]
   bucketeer tx edit <id> [--amount <amount>] [--income | --bucket <id> | --line <bucketId>:<amount> --line … | --transfer <account-id>]
-                   [--date <YYYY-MM-DD>] [--payee <payee>] [--memo <memo>] [--json]
+                   [--date <YYYY-MM-DD>] [--payee <payee>] [--memo <memo>] [--cleared | --uncleared] [--json]
   bucketeer tx delete <id> [--json]
   bucketeer ready --budget <id> [--json]
   bucketeer month --budget <id> [--month <YYYY-MM>] [--json]
@@ -116,6 +116,8 @@ try {
       transfer: { type: "string" },
       payee: { type: "string" },
       memo: { type: "string" },
+      cleared: { type: "boolean" },
+      uncleared: { type: "boolean" },
       month: { type: "string" },
       "dry-run": { type: "boolean" },
     },
@@ -127,6 +129,7 @@ try {
     const [command, action, id] = positionals;
     const client = createClient(values.url ?? process.env.BUCKETEER_URL ?? "http://localhost:3000");
     // Reject options a command does not use, so a typo never silently does something else.
+    const transactionOptions = ["amount", "income", "bucket", "line", "transfer", "date", "payee", "memo", "cleared", "uncleared"];
     const options = (count: number, ...allowed: string[]) => {
       const extra = Object.keys(values).filter((key) => !["json", "help", "url", ...allowed].includes(key));
       if (positionals.length !== count || extra.length) throw new ApiError("usage", help.trim());
@@ -161,7 +164,7 @@ try {
       options(2, "budget");
       const accounts = await client.listAccounts(budget());
       result = accounts;
-      if (!jsonOutput) console.log(accounts.length ? accounts.map(formatAccount).join("\n") : "No accounts.");
+      if (!jsonOutput) console.log(accounts.length ? accounts.map((account) => formatAccount(account, true)).join("\n") : "No accounts.");
     } else if (command === "account" && action === "add" && values.name !== undefined && values.type !== undefined) {
       options(2, "budget", "name", "type", "starting-balance", "date");
       const account = await client.createAccount(budget(), {
@@ -305,14 +308,14 @@ try {
         if (!jsonOutput) console.log(`${listed(month)}\nBalance at end of ${values.month}\t${formatMoney(month.balance)}`);
       }
     } else if (command === "tx" && action === "add" && values.account !== undefined && values.amount !== undefined) {
-      options(2, "account", "amount", "income", "bucket", "line", "transfer", "date", "payee", "memo");
+      options(2, "account", ...transactionOptions);
       const category = categoryOption(values);
       if (!category) throw new ApiError("usage", "Choose a category with --income, --bucket <id>, --line <bucketId>:<amount> or --transfer <account-id>.");
       const added = await client.addTransaction(values.account, { amount: parseMoney(values.amount), category, ...transactionFields(values) });
       result = added;
       if (!jsonOutput) console.log(await inRegister(added));
-    } else if (command === "tx" && action === "edit" && id && ["amount", "income", "bucket", "line", "transfer", "date", "payee", "memo"].some((key) => key in values)) {
-      options(3, "amount", "income", "bucket", "line", "transfer", "date", "payee", "memo");
+    } else if (command === "tx" && action === "edit" && id && transactionOptions.some((key) => key in values)) {
+      options(3, ...transactionOptions);
       const category = categoryOption(values);
       const edited = await client.editTransaction(id, {
         ...(values.amount !== undefined && { amount: parseMoney(values.amount) }),
@@ -361,8 +364,9 @@ function formatBudget(budget: Budget): string {
   return `${budget.id}\t${budget.name}`;
 }
 
-function formatAccount(account: Account): string {
+function formatAccount(account: Account, includeClearing = false): string {
   const fields = [account.id, account.name, account.type, formatMoney(account.balance)];
+  if (includeClearing) fields.push(formatMoney(account.clearedBalance), String(account.unclearedCount), account.lastReconciledDate ?? "—");
   return (account.closed ? [...fields, "closed"] : fields).join("\t");
 }
 
@@ -401,22 +405,24 @@ function splitLine(text: string): SplitLine {
   return { bucketId: text.slice(0, colon), amount: parseMoney(text.slice(colon + 1)), memo: "" };
 }
 
-function transactionFields(values: { date?: string; payee?: string; memo?: string }) {
+function transactionFields(values: { date?: string; payee?: string; memo?: string; cleared?: boolean; uncleared?: boolean }) {
+  if (values.cleared && values.uncleared) throw new ApiError("usage", "Choose either --cleared or --uncleared.");
   return {
     ...(values.date !== undefined && { date: values.date }),
     ...(values.payee !== undefined && { payee: values.payee }),
+    ...((values.cleared || values.uncleared) && { cleared: !!values.cleared }),
     ...(values.memo !== undefined && { memo: values.memo }),
   };
 }
 
-// id, date, payee, category, amount, running balance.
+// id, date, payee, category, amount, running balance, cleared state.
 function formatTransaction(transaction: RegisterTransaction, names: Map<string, string>): string {
   const { category: filed } = transaction;
   const category = filed.kind === "income" ? "Income"
     : filed.kind === "split" ? `Split (${filed.lines.length})`
     : filed.kind === "transfer" ? `Transfer → ${names.get(filed.accountId) ?? filed.accountId}`
     : names.get(filed.bucketId) ?? filed.bucketId;
-  return [transaction.id, transaction.date, transaction.payee, category, formatMoney(transaction.amount), formatMoney(transaction.runningBalance)].join("\t");
+  return [transaction.id, transaction.date, transaction.payee, category, formatMoney(transaction.amount), formatMoney(transaction.runningBalance), transaction.cleared ? "cleared" : "uncleared"].join("\t");
 }
 
 function formatGroup(group: BucketGroup): string {

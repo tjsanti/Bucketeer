@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator } from "playwright-core";
-import { noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { confirmations, warning, eventually, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 
 const MINUS = "−";
 const compact = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
@@ -52,7 +52,7 @@ test("desktop: a transfer from the picker previews the other balance, and Recent
 
   const rows = page.locator(".rrow");
   await rows.filter({ hasText: "To Visa" }).waitFor();
-  assert.deepEqual((await cells(rows.first())).slice(2, 5), ["To Visa", "", `${MINUS}412.09`]);
+  assert.deepEqual((await cells(rows.first())).slice(3, 6), ["To Visa", "", `${MINUS}412.09`]);
   assert.equal(await preview.isHidden(), true);
   const sideVisa = page.locator("#side-accounts li.row", { hasText: "Visa" });
   assert.equal(compact(await sideVisa.innerText()), "Visa 0.00");
@@ -60,7 +60,7 @@ test("desktop: a transfer from the picker previews the other balance, and Recent
   // The other side shows in Visa's register.
   await sideVisa.getByRole("link").click();
   await ready(page);
-  assert.deepEqual((await cells(page.locator(".rrow").first())).slice(2, 6), ["From Checking", "", "412.09", "0.00"]);
+  assert.deepEqual((await cells(page.locator(".rrow").first())).slice(3, 7), ["From Checking", "", "412.09", "0.00"]);
 
   // Recent activity on the Accounts overview: the transfer once, unsigned, with the path in the Account column.
   await page.goto(`${app.url}/budgets/${budgetId}/accounts`);
@@ -84,18 +84,20 @@ test("desktop: a transfer from the picker previews the other balance, and Recent
   assert.deepEqual(app.foreignRequests, []);
 });
 
-test("undoing a transfer's delete restores the other side's own payee and memo", { timeout: 60_000 }, async (t) => {
+test("undoing a transfer's delete restores the other side's own payee and memo and both cleared states", { timeout: 60_000 }, async (t) => {
   const app = await openApp(t);
   const { page } = app;
   const { budgetId, checking, savings } = await household(app.url);
-  const sent = await api(app.url, "POST", `/api/accounts/${checking.id}/transactions`, { payee: "Rainy day", memo: "November", amount: -5_000, category: { kind: "transfer", accountId: savings.id } });
+  const sent = await api(app.url, "POST", `/api/accounts/${checking.id}/transactions`, { cleared: false, payee: "Rainy day", memo: "November", amount: -5_000, category: { kind: "transfer", accountId: savings.id } });
   const sideOf = async () => ((await api(app.url, "GET", `/api/accounts/${savings.id}/transactions`)).transactions as any[])[0];
-  await api(app.url, "PATCH", `/api/transactions/${(await sideOf()).id}`, { payee: "From checking", memo: "Emergency fund" });
+  await api(app.url, "PATCH", `/api/transactions/${(await sideOf()).id}`, { cleared: true, payee: "From checking", memo: "Emergency fund" });
   await page.goto(`${app.url}/budgets/${budgetId}/accounts/${checking.id}`);
   await ready(page);
 
   await page.locator(".rrow", { hasText: "Rainy day" }).click();
+  await api(app.url, "PATCH", `/api/transactions/${sent.id}`, { cleared: true });
   const editor = page.locator("form.edit");
+  page.once("dialog", (dialog) => dialog.accept());
   await editor.getByRole("button", { name: "Delete" }).click();
   await editor.waitFor({ state: "detached" });
   assert.equal(await sideOf(), undefined);
@@ -107,6 +109,7 @@ test("undoing a transfer's delete restores the other side's own payee and memo",
   assert.deepEqual([back.payee, back.memo, back.amount], ["Rainy day", "November", -5_000]);
   assert.notEqual(back.id, sent.id);
   const other = await sideOf();
+  assert.deepEqual([back.cleared, other.cleared], [true, true]);
   assert.deepEqual([other.payee, other.memo, other.amount, other.category.transferId], ["From checking", "Emergency fund", 5_000, back.category.transferId]);
   assert.deepEqual(app.pageErrors, []);
 });
@@ -135,4 +138,113 @@ test("phone: Recent activity fits 390px and the sheet's transfer shows its previ
   assert.equal(compact(await sheet.locator(".xfer-prev").innerText()), "Savings 0.00 → 60.00");
   assert.equal(await noHorizontalScroll(page), true);
   assert.deepEqual(app.pageErrors, []);
+});
+
+test("a transfer cleared only in Checking asks from either register", async (t) => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking, savings } = await household(url);
+  await api(url, "POST", `/api/accounts/${checking.id}/transactions`, {
+    amount: -5000, cleared: true, category: { kind: "transfer", accountId: savings.id },
+  });
+  const { messages } = confirmations(page);
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const date = yesterday.toLocaleDateString("sv-SE");
+  for (const account of [savings, checking]) {
+    await page.goto(`${url}/budgets/${budgetId}/accounts/${account.id}`);
+    await ready(page);
+    await page.locator(".rrow").click();
+    const editor = page.locator("form.edit");
+    const amount = editor.getByLabel("Amount");
+    await amount.fill("75");
+    const save = editor.getByRole("button", { name: "Save" });
+    await save.click();
+    await eventually(() => assert.deepEqual(messages, [warning]));
+    await amount.fill("50");
+    await editor.getByLabel("Date").fill(date);
+    await save.click();
+    await eventually(() => assert.deepEqual(messages, [warning, warning]));
+    await editor.getByRole("button", { name: "Delete" }).click();
+    await eventually(() => assert.deepEqual(messages, [warning, warning, warning]));
+    messages.length = 0;
+  }
+});
+
+for (const transfer of [false, true]) {
+  test(`Undo checks current cleared state for a ${transfer ? "transfer" : "regular transaction"} after add and edit`, async (t) => {
+    const { page, url } = await openApp(t);
+    const { budgetId, checking, savings } = await household(url);
+    await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+    await ready(page);
+    const entry = page.locator("form.entry");
+    const category = entry.getByLabel("Category");
+    await category.fill(transfer ? "Sav" : "Inc");
+    await category.press("Enter");
+    await entry.getByLabel("Amount").fill("10");
+    await entry.getByLabel("Amount").press("Enter");
+    const undo = page.locator("#snack").getByRole("button", { name: "Undo" });
+    await undo.waitFor();
+    const side = transfer ? savings : checking;
+    const current = async () => (await api(url, "GET", `/api/accounts/${side.id}/transactions`)).transactions[0];
+    await api(url, "PATCH", `/api/transactions/${(await current()).id}`, { cleared: true });
+    const prompts = confirmations(page);
+    const { messages } = prompts;
+    await undo.click();
+    await eventually(() => assert.deepEqual(messages, [warning]));
+    await eventually(async () => assert.equal(await undo.isVisible(), true));
+    messages.length = 0;
+    assert.equal((await current()).amount, 1000);
+    await page.locator(".rrow").click();
+    const editor = page.locator("form.edit");
+    await editor.getByLabel("Amount").fill("20");
+    prompts.accept = true;
+    await editor.getByRole("button", { name: "Save" }).click();
+    await editor.waitFor({ state: "detached" });
+    await undo.waitFor();
+    assert.deepEqual(messages.splice(0), [warning]);
+    prompts.accept = false;
+    if (transfer) {
+      // A subsequent change on the other side invalidates the earlier confirmation.
+      await api(url, "PATCH", `/api/transactions/${(await current()).id}`, { memo: "Changed elsewhere" });
+      await undo.click();
+      await eventually(() => assert.deepEqual(messages, [warning]));
+      assert.equal((await current()).amount, 2000);
+    } else {
+      await undo.click();
+      await page.locator(".rrow", { hasText: "10.00" }).waitFor();
+      assert.deepEqual(messages, []);
+    }
+  });
+}
+
+test(`moving a cleared partner to a bucket asks first and Undo restores its details`, async (t) => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking, savings } = await household(url);
+  await api(url, "POST", `/api/accounts/${checking.id}/transactions`, {
+    amount: -5000, cleared: true, category: { kind: "transfer", accountId: savings.id },
+  });
+  const other = async (id: string) => (await api(url, "GET", `/api/accounts/${id}/transactions`)).transactions[0];
+  await api(url, "PATCH", `/api/transactions/${(await other(savings.id)).id}`, { cleared: true, payee: "Other bank", memo: "Paid" });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const prompts = confirmations(page);
+  const { messages } = prompts;
+  await page.locator(".rrow").click();
+  const editor = page.locator("form.edit");
+  const category = editor.getByLabel("Category");
+  await category.fill("Groceries");
+  await category.press("Enter");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await eventually(() => assert.equal(messages.length, 1));
+  assert.equal((await other(savings.id)).cleared, true);
+  prompts.accept = true;
+  await editor.getByRole("button", { name: "Save" }).click();
+  await page.locator(".rrow", { hasText: "Groceries" }).waitFor();
+  assert.equal(messages.length, 2);
+  assert.equal((await other(checking.id)).cleared, true);
+  await page.locator("#snack").getByRole("button", { name: "Undo" }).click();
+  await page.locator(".rrow", { hasText: "To Savings" }).waitFor();
+  const restored = await other(savings.id);
+  assert.deepEqual([restored.cleared, restored.payee, restored.memo], [true, "Other bank", "Paid"]);
+  assert.equal(messages.length, 2);
 });

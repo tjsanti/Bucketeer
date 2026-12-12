@@ -10,6 +10,8 @@ export class ApiError extends Error {
   }
 }
 
+type RestorePartner = { restorePartner?: Pick<Transaction, "cleared" | "payee" | "memo"> };
+
 export function createClient(baseUrl: string) {
   const base = new URL(baseUrl);
   if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error("Server URL must use HTTP or HTTPS.");
@@ -80,11 +82,15 @@ export function createClient(baseUrl: string) {
     payees: (budgetId: string) => request<PayeeHistory[]>(`${budgetPath(budgetId)}/payees`),
     readyToAssign: (budgetId: string) => request<{ readyToAssign: number }>(`${budgetPath(budgetId)}/ready-to-assign`),
     recentTransactions: (budgetId: string, limit: number) => request<Transaction[]>(`${budgetPath(budgetId)}/transactions?limit=${limit}`),
+    reconcileTransactions: (accountId: string, date: string) =>
+      request<{ transactions: RegisterTransaction[] }>(`${account(accountId)}/reconcile?date=${encodeURIComponent(date)}`),
+    finishReconcile: (accountId: string, input: { date: string; bankBalance: number }) =>
+      request<{ difference: number; account: Account }>(`${account(accountId)}/reconcile`, send("POST", input)),
     listTransactions: (accountId: string) => request<{ transactions: RegisterTransaction[] }>(`${account(accountId)}/transactions`),
-    addTransaction: (accountId: string, input: NewTransactionInput, month?: string) =>
+    addTransaction: (accountId: string, input: NewTransactionInput & RestorePartner, month?: string) =>
       request<SavedTransaction>(`${account(accountId)}/transactions${registerQuery(month)}`, send("POST", input)),
     openTransaction: (id: string) => request<Transaction>(transaction(id)),
-    editTransaction: (id: string, input: TransactionEditInput, month?: string) =>
+    editTransaction: (id: string, input: TransactionEditInput & RestorePartner, month?: string) =>
       request<SavedTransaction>(transaction(id) + registerQuery(month), send("PATCH", input)),
     deleteTransaction: (id: string, month?: string) =>
       request<RegisterSnapshot | undefined>(transaction(id) + registerQuery(month), send("DELETE")),

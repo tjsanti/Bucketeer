@@ -24,8 +24,8 @@ export interface AccountsContext {
 
 const typeOptions = [["checking", "Checking"], ["savings", "Savings"], ["credit-card", "Credit card"], ["cash", "Cash"]] as const;
 
-const closedDate = (iso: string | null) => iso
-  ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+const accountDate = (iso: string | null) => iso
+  ? new Date(iso.length === 10 ? iso + "T00:00:00" : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
   : "";
 
 export function createAccountsPage(ctx: AccountsContext) {
@@ -154,13 +154,16 @@ export function createAccountsPage(ctx: AccountsContext) {
     }
   }
 
-  function renderTable(open: Account[], balanceOf: (account: Account) => number): HTMLElement {
-    const total = open.reduce((sum, account) => sum + balanceOf(account), 0);
+  function renderTable(open: Account[], balances: Record<string, number>): HTMLElement {
+    const total = open.reduce((sum, account) => sum + (balances[account.id] ?? account.balance), 0);
     const rows = open.map((account) => {
       const edit = el("button", { class: "row-edit", type: "button", "aria-label": `Edit ${account.name}`, "data-edit-id": account.id }, icon("pencil"));
       const row = el("tr", { class: "orow" },
         el("th", { scope: "row", class: "aname" }, routeLink(el("a", { href: accountPath(budget.id, account.id) }, account.name), ctx.navigate)),
-        el("td", { class: "bal num" }, formatMoney(balanceOf(account))),
+        el("td", { class: "cleared num" }, el("span", {}, "Cleared "), formatMoney(account.clearedBalance)),
+        el("td", { class: "uncleared num" }, el("span", {}, "Uncleared "), String(account.unclearedCount)),
+        el("td", { class: "matched num" }, el("span", {}, "Last reconciled date "), accountDate(account.lastReconciledDate) || "—"),
+        el("td", { class: "bal num" }, formatMoney(balances[account.id] ?? account.balance)),
         el("td", { class: "go" }, edit));
       row.addEventListener("click", (event) => {
         if (!(event.target instanceof Element && event.target.closest("a"))) openEdit(account);
@@ -170,11 +173,14 @@ export function createAccountsPage(ctx: AccountsContext) {
     return el("div", { class: "otable card" }, el("table", { "aria-label": "Accounts" },
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "Account"),
+        el("th", { scope: "col", class: "cleared" }, "Cleared"),
+        el("th", { scope: "col", class: "uncleared" }, "Uncleared count"),
+        el("th", { scope: "col", class: "matched" }, "Last reconciled date"),
         el("th", { scope: "col", class: "bal" }, "Balance"),
         el("th", { scope: "col", class: "go" }, el("span", { class: "sr-only" }, "Edit")))),
       el("tbody", {}, ...rows),
       el("tfoot", {}, el("tr", { class: "ototal" },
-        el("th", { scope: "row" }, "Total"),
+        el("th", { scope: "row", colspan: "4" }, "Total"),
         el("td", { class: "bal num" }, formatMoney(total, { symbol: true })),
         el("td", { class: "go" })))));
   }
@@ -185,7 +191,7 @@ export function createAccountsPage(ctx: AccountsContext) {
       button.addEventListener("click", () => reportFailure(reopen(account, button), note));
       return el("li", {},
         el("span", { class: "cname" }, account.name),
-        el("span", { class: "cmeta num" }, `Closed ${closedDate(account.closedAt)} · ${formatMoney(account.balance)}`),
+        el("span", { class: "cmeta num" }, `Closed ${accountDate(account.closedAt)} · ${formatMoney(account.balance)}`),
         button);
     }));
     const details = el("details", { class: "closed", open: closedOpen }, el("summary", {}, `Closed accounts · ${closed.length}`, icon("down", "sm")), list);
@@ -199,7 +205,7 @@ export function createAccountsPage(ctx: AccountsContext) {
     const closed = next.filter((account) => account.closed);
     if (closed.length === 0) closedOpen = false;
     content.replaceChildren(
-      open.length ? renderTable(open, (account) => balances[account.id] ?? account.balance) : el("p", { class: "empty" }, "No accounts yet."),
+      open.length ? renderTable(open, balances) : el("p", { class: "empty" }, "No accounts yet."),
       ...(closed.length ? [renderClosed(closed)] : []));
   }
 

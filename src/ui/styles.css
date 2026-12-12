@@ -566,11 +566,19 @@ main { padding: var(--s-8) var(--s-10) var(--s-16); min-width: 0; max-width: 110
 .page > .note { align-self: stretch; }
 .empty { color: var(--text-muted); padding: var(--s-4) 0; }
 
-.otable { overflow: hidden; }
+.otable { overflow: hidden; overflow-wrap: anywhere; }
 .otable table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .otable th, .otable td { padding: 6px var(--s-4); text-align: left; font-weight: inherit; }
-.otable .bal { width: 160px; text-align: right; background: var(--avail-col); font-weight: var(--fw-bold); white-space: nowrap; }
+.otable :is(.cleared, .uncleared, .matched) span { display: none; }
+.otable .cleared { width: 160px; text-align: right; }
+.otable .matched { width: min(16%, 160px); text-align: right; }
+.otable .uncleared { width: min(12%, 132px); text-align: right; }
+.otable .bal { width: 160px; padding-inline: 8px; text-align: right; background: var(--avail-col); font-weight: var(--fw-bold); }
 .otable .go { width: 56px; padding: 0 var(--s-3) 0 0; text-align: center; }
+@media (min-width: 761px) {
+  .otable :is(.cleared, .uncleared, .bal) { padding-inline: 6px; }
+  .otable .matched { padding-inline: 4px; }
+}
 .otable thead th { height: 40px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-muted); letter-spacing: .02em; border-bottom: 1px solid var(--border-strong); }
 .otable thead th.bal { color: var(--text); }
 .otable .orow { height: var(--row-h); cursor: pointer; }
@@ -585,14 +593,16 @@ main { padding: var(--s-8) var(--s-10) var(--s-16); min-width: 0; max-width: 110
    One grid for the header, entry row and rows: Date · Payee · Category · Memo · Amount · Balance.
    ========================================================================== */
 .register > .card { align-self: stretch; }
-.acct-summary { display: flex; flex-direction: column; gap: 2px; padding: var(--s-4) var(--s-5); }
+.acct-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-3) var(--s-6); padding: var(--s-4) var(--s-5); }
+.acct-summary > div { min-width: 0; }
+.acct-summary .num { font-weight: var(--fw-bold); overflow-wrap: anywhere; }
 .acct-summary .label { font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--text-muted); }
-.acct-summary .figure { font-size: var(--fs-2xl); font-weight: var(--fw-heavy); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.acct-summary .figure { font-size: var(--fs-2xl); font-weight: var(--fw-heavy); letter-spacing: -0.01em; }
 /* Date is wide enough for every engine's date field with its year and calendar button (Firefox's is the widest).
    Category's field carries a dot and a chevron, so it gets the most of the flexible width. Balance is read-only:
    112px, with 4px on the side facing Amount, still holds −123,456.78 or 1,234,567.89. */
-.reg { overflow: hidden; --reg-date: 140px; --reg-cols: var(--reg-date) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.9fr) 128px 112px; }
-.reg [role="row"], .reg .erow { display: grid; grid-template-columns: var(--reg-cols); }
+.reg { overflow: hidden; --reg-clear: 56px; --reg-date: 140px; --reg-cols: var(--reg-date) minmax(94px, 1fr) minmax(125px, 1.2fr) minmax(0, 0.9fr) var(--reg-amount, 128px) 112px; }
+.reg [role="row"], .reg .erow { display: grid; grid-template-columns: var(--reg-clear) var(--reg-cols); }
 .reg .c { display: flex; align-items: center; padding: 0 var(--s-3); min-width: 0; gap: 8px; }
 .reg .c.amt, .reg .c.bal { justify-content: flex-end; }
 .reg .c.bal { padding-left: var(--s-1); }
@@ -604,7 +614,8 @@ main { padding: var(--s-8) var(--s-10) var(--s-16); min-width: 0; max-width: 110
 .reg .rrow .date { white-space: nowrap; }
 .reg .rrow .payee { font-weight: var(--fw-semibold); }
 .reg .rrow .memo { font-size: 14px; }
-.reg .rrow .amt { font-weight: var(--fw-semibold); white-space: nowrap; }
+.reg .rrow .amt { font-weight: var(--fw-semibold); }
+.reg .rrow :is(.amt, .bal) { overflow-wrap: anywhere; text-align: right; }
 .reg .rrow .amt.in { color: var(--ok); }
 .reg .rrow .sub { display: none; }
 .reg .entry { background: var(--surface-sunken); }
@@ -612,7 +623,13 @@ main { padding: var(--s-8) var(--s-10) var(--s-16); min-width: 0; max-width: 110
 .reg .entry:focus-within { box-shadow: inset 3px 0 0 var(--focus); }
 .reg .erow { min-height: 46px; }
 .reg .erow .c { padding: 0 4px; }
-.reg .erow .c:first-child { padding-left: 8px; }
+.reg .c.cleared, .reg .rrow > .c.cleared { justify-content: center; padding: 0; }
+.clear-tick { appearance: none; margin: 0; width: 38px; height: 38px; display: grid; place-items: center; cursor: pointer; color: var(--text-muted); }
+.clear-tick::before { content: ""; grid-area: 1 / 1; width: 18px; height: 18px; border: 2px solid currentColor; border-radius: 50%; }
+.clear-tick:checked { color: var(--ok); }
+.clear-tick:checked::after { content: ""; grid-area: 1 / 1; width: 5px; height: 9px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+.clear-tick[aria-disabled="true"] { cursor: progress; }
+.reg .splits { padding-left: var(--reg-clear); }
 .cin { width: 100%; height: 32px; min-width: 0; padding: 0 8px; border: 1px solid var(--border-control); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; appearance: none; -webkit-appearance: none; transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease); }
 .cin:hover { border-color: var(--text-muted); }
 .cin:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px var(--focus-halo); }
@@ -724,6 +741,12 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
 .amount .sign.in { color: var(--ok); }
 .amount.big .input { height: 56px; padding-left: 48px; font-size: 24px; font-weight: var(--fw-bold); }
 .tx-sheet .input { height: var(--touch); }
+.clear-switch { flex-shrink: 0; appearance: none; display: grid; align-items: center; width: 46px; height: var(--touch); margin: 0; cursor: pointer; }
+.clear-switch::before, .clear-switch::after { content: ""; grid-area: 1 / 1; border-radius: 20px; }
+.clear-switch::before { width: 46px; height: 26px; background: var(--text-muted); }
+.clear-switch:checked::before { background: var(--ok); }
+.clear-switch::after { width: 20px; height: 20px; margin: 3px; background: var(--surface); }
+.clear-switch:checked::after { justify-self: end; }
 .tx-sheet .amount.big .input { height: 56px; }
 .frow2 { display: flex; }
 .frow2 .btn { min-height: var(--touch); }
@@ -1047,6 +1070,11 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
    ========================================================================== */
 /* Beside the 252px sidebar the desktop pages run out of room below 1140px, so the sidebar gives its width back.
    The pages stay desktop down to 761px; the account list is on the Accounts page. */
+@media (760px < width < 860px) {
+  .reg { --reg-clear: 50px; --reg-amount: 108px; --reg-date: 136px; }
+  .reg .rrow .payee, .reg .rrow .memo { padding-inline: 6px; }
+  .reg .memo .cin, .reg .payee .cin { padding-inline: 4px; }
+}
 @media (width < 1140px) {
   .app { display: block; }
   .side { border-right: 0; border-bottom: 1px solid var(--border); }
@@ -1101,14 +1129,17 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   .atable .arow .pn:empty { display: none; }
   .atable .arow .pfall { display: block; max-width: 100%; overflow-wrap: anywhere; }
   .atable .arow .sub { display: block; max-width: 100%; font-size: var(--fs-sm); font-weight: var(--fw-regular); color: var(--text-muted); }
-  .reg [role="row"].rrow { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main amt" "main bal"; min-height: 60px; }
+  .reg [role="row"].rrow { grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "tick main amt" "tick main bal"; min-height: 60px; }
   .reg .rrow > .c { min-height: 0; }
+  .reg .rrow .c.cleared { grid-area: tick; }
+  .reg .clear-tick { width: 44px; height: 44px; }
   .reg .rrow .c.date, .reg .rrow .c.cat, .reg .rrow .c.memo { display: none; }
-  .reg .rrow .c.payee { grid-area: main; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 9px 4px 9px var(--s-3); }
+  .reg .rrow .c.payee { grid-area: main; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding: 9px 4px 9px 0; }
   .reg .rrow .c.amt { grid-area: amt; align-self: end; padding: 9px var(--s-3) 0 var(--s-2); }
   .reg .rrow .c.bal { grid-area: bal; align-self: start; padding: 0 var(--s-3) 9px var(--s-2); font-size: var(--fs-xs); }
   .reg .rrow .pn { max-width: 100%; }
   .reg .rrow .sub { display: flex; min-width: 0; max-width: 100%; font-size: var(--fs-sm); font-weight: var(--fw-regular); color: var(--text-muted); }
+  .acct-summary { padding: var(--s-3); gap: var(--s-3); justify-content: space-between; }
   .acct-summary .figure { font-size: var(--fs-xl); }
   .reg .rrow { min-height: 60px; }
   .addbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; padding: 12px var(--s-4) max(12px, env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 -6px 20px -14px rgba(21, 48, 60, .35); }
@@ -1127,16 +1158,20 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   .month-pick { left: 0; right: 0; width: auto; }
   .start { padding: var(--s-5); }
 
-  /* Account rows: name and a larger balance; the whole row opens Edit. */
+  /* Keep each account's current clearing figures together below its name and month-end balance. */
   .otable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .otable table, .otable tbody, .otable tfoot { display: block; }
+  .otable tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content) 100px 52px; align-items: center; }
   .otable th, .otable td { padding: 0 var(--s-3); }
-  .otable .orow { height: auto; min-height: 60px; }
-  /* Auto layout: the hidden header row must not set the column widths. The name takes the slack. */
-  .otable table { table-layout: auto; }
-  .otable tbody th, .otable tfoot th { width: 100%; white-space: normal; overflow-wrap: anywhere; }
-  .otable .bal { padding-right: 0; background: transparent; font-size: 17px; }
-  .otable .go { width: 52px; padding: 0 4px; }
-  .otable .ototal { height: 60px; }
+  .otable .orow { height: auto; padding: var(--s-1) 0 var(--s-3); }
+  .otable .cleared, .otable .uncleared, .otable .matched { grid-row: 2; width: auto; text-align: left; font-size: var(--fs-sm); }
+  .otable .matched { grid-area: 3 / 1 / 4 / -1; }
+  .otable .cleared { grid-column: 1 / 3; }
+  .otable .uncleared { grid-column: 3 / -1; text-align: right; }
+  .otable :is(.cleared, .uncleared, .matched) span { display: inline; color: var(--text-muted); }
+  .otable .bal { grid-area: 1 / 2 / 2 / 4; width: auto; max-width: 164px; justify-self: end; padding-right: 0; background: transparent; font-size: 17px; }
+  .otable .go { grid-area: 1 / 4; width: 52px; padding: 0 4px; }
+  .otable .ototal { min-height: 60px; height: auto; }
   .otable .ototal .bal { font-size: var(--fs-md); }
   .row-edit { width: var(--touch); height: var(--touch); }
   .closed li { flex-wrap: wrap; padding-left: var(--s-3); }
@@ -1255,4 +1290,24 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; scroll-behavior: auto !important; }
   .btn:active { transform: none; }
   .rain-layer { display: none; }
+}
+
+.reconcile { align-items: center; }
+.reconcile .field { width: 170px; }
+.difference { display: flex; align-items: center; gap: var(--s-2); }
+.difference .btn { margin-left: var(--s-3); }
+.reconcile .seg { grid-template-columns: 1fr 1fr; }
+@media (max-width: 760px) {
+  .reconcile .field { flex: 1 1 130px; }
+  .reconcile .seg { flex-basis: 100%; }
+  .reconcile .addbar { position: static; padding: 0; border: none; box-shadow: none; z-index: auto; }
+  .reconcile .difference {
+    position: fixed; inset: auto 0 0; z-index: 60; background: var(--surface); border-top: 1px solid var(--border);
+    padding: 12px var(--s-4) max(12px, env(safe-area-inset-bottom, 0px));
+  }
+  .difference .btn { margin-left: auto; height: var(--touch); }
+}
+@media (max-width: 390px) {
+  .reconcile .difference { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
+  .difference .btn { grid-area: 1 / 2 / 3 / 3; }
 }

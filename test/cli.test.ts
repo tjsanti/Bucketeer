@@ -126,11 +126,11 @@ test("CLI account commands handle dollars, signed amounts, budget selection, and
     assert.deepEqual((await json("account", "list", ...b)).map((account: { name: string }) => account.name), ["Checking", "Visa", "Amex", "Store card", "Wallet"]);
     assert.deepEqual(await json("account", "list", "--budget", other.id), []);
 
-    // Text output: id, name, type, balance (U+2212, grouped), and "closed" when closed.
+    // Text output: id, name, type, balance, cleared balance, uncleared count, last reconciled date, and "closed" when closed.
     const list = (await cli("account", "list", ...b)).stdout.split("\n");
-    assert.equal(list[0], `${main.id}\tChecking\tchecking\t1,000.00`);
-    assert.equal(list[1], `${visa.id}\tVisa\tcredit-card\t\u2212412.09`);
-    assert.equal(list[3], `${unicode.id}\tStore card\tcredit-card\t\u22121,234.50`);
+    assert.equal(list[0], `${main.id}\tChecking\tchecking\t1,000.00\t1,000.00\t0\t—`);
+    assert.equal(list[1], `${visa.id}\tVisa\tcredit-card\t\u2212412.09\t\u2212412.09\t0\t—`);
+    assert.equal(list[3], `${unicode.id}\tStore card\tcredit-card\t\u22121,234.50\t\u22121,234.50\t0\t—`);
     const textAdd = await cli("account", "add", ...b, "--name", "Jar", "--type", "cash", "--starting-balance", "12.5");
     assert.match(textAdd.stdout, /^[^\t]+\tJar\tcash\t12\.50$/);
 
@@ -141,14 +141,14 @@ test("CLI account commands handle dollars, signed amounts, budget selection, and
     assert.equal(JSON.parse((await run({ BUCKETEER_BUDGET: other.id }, "account", "list", ...b, "--json")).stdout).length, 6);
 
     const edited = await json("account", "edit", main.id, "--name", "Main checking", "--starting-balance", "-5.25", "--date", "2026-10-31");
-    assert.deepEqual({ ...edited, name: main.name, startingBalance: main.startingBalance, balance: main.balance, startingDate: main.startingDate, updatedAt: main.updatedAt }, main);
+    assert.deepEqual({ ...edited, name: main.name, startingBalance: main.startingBalance, balance: main.balance, clearedBalance: main.clearedBalance, startingDate: main.startingDate, updatedAt: main.updatedAt }, main);
     assert.deepEqual([edited.name, edited.startingBalance, edited.startingDate], ["Main checking", -525, "2026-10-31"]);
     assert.equal((await json("account", "edit", main.id, "--starting-balance=1000")).balance, 100_000);
     assert.equal((await cli("account", "edit", main.id, "--name", "Checking")).stdout, `${main.id}\tChecking\tchecking\t1,000.00`);
 
     const closed = await json("account", "close", wallet.id);
     assert.equal(closed.closed, true);
-    assert.equal((await cli("account", "list", ...b)).stdout.split("\n").at(-2), `${wallet.id}\tWallet\tcash\t0.00\tclosed`);
+    assert.equal((await cli("account", "list", ...b)).stdout.split("\n").at(-2), `${wallet.id}\tWallet\tcash\t0.00\t0.00\t0\t—\tclosed`);
     assert.equal((await json("account", "reopen", wallet.id)).closed, false);
     assert.equal((await cli("account", "close", wallet.id)).stdout, `${wallet.id}\tWallet\tcash\t0.00\tclosed`);
 
@@ -365,21 +365,28 @@ test("CLI tx and ready commands record income with dollars, tab-separated text a
 
     const paycheck = await json("tx", "add", ...a, "--amount", "2,000", "--income", "--payee", "Acme Payroll", "--memo", "November", "--date", "2026-11-14");
     assert.deepEqual([paycheck.amount, paycheck.category, paycheck.date, paycheck.payee, paycheck.memo], [200_000, { kind: "income" }, "2026-11-14", "Acme Payroll", "November"]);
-    // Text: id, date, payee, category, amount, running balance. The date defaults to today in the server's zone.
-    const added = await cli("tx", "add", ...a, "--amount", "50", "--income", "--payee", "Refund");
+    // Text: id, date, payee, category, amount, running balance, cleared state. The date defaults to today in the server's zone.
+    const added = await cli("tx", "add", ...a, "--amount", "50", "--income", "--payee", "Refund", "--cleared");
+    core.finishReconcile(checking.id, { bankBalance: 105_000, date: "2026-11-20" });
+    const [account] = await json("account", "list", "--budget", budget.id);
+    assert.deepEqual([account.clearedBalance, account.unclearedCount, account.lastReconciledDate], [105_000, 1, "2026-11-20"]);
+    assert.equal((await cli("account", "list", "--budget", budget.id)).stdout.split("\n")[0],
+      `${checking.id}\tChecking\tchecking\t3,050.00\t1,050.00\t1\t2026-11-20`);
     const bonusId = added.stdout.split("\t")[0]!;
-    assert.deepEqual(added, { code: 0, stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t50.00\t3,050.00`, stderr: "" });
+    assert.deepEqual(added, { code: 0, stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t50.00\t3,050.00\tcleared`, stderr: "" });
     assert.deepEqual(await cli("tx", "list", ...a), {
       code: 0, stderr: "",
-      stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t50.00\t3,050.00\n${paycheck.id}\t2026-11-14\tAcme Payroll\tIncome\t2,000.00\t3,000.00`,
+      stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t50.00\t3,050.00\tcleared\n${paycheck.id}\t2026-11-14\tAcme Payroll\tIncome\t2,000.00\t3,000.00\tuncleared`,
     });
     const listed = await json("tx", "list", ...a);
+    assert.deepEqual(listed.transactions.map((row: { cleared: boolean }) => row.cleared), [true, false]);
     assert.deepEqual(listed.transactions.map((row: { amount: number; runningBalance: number }) => [row.amount, row.runningBalance]), [[5_000, 305_000], [200_000, 300_000]]);
     assert.deepEqual(await json("ready", "--budget", budget.id), { readyToAssign: 263_791 });
 
     const edited = await cli("tx", "edit", bonusId, "--amount", "75.5", "--memo", "Store credit");
-    assert.deepEqual(edited, { code: 0, stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t75.50\t3,075.50`, stderr: "" });
-    assert.equal((await json("tx", "edit", bonusId, "--income", "--payee", "")).payee, "");
+    assert.deepEqual(edited, { code: 0, stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t75.50\t3,075.50\tcleared`, stderr: "" });
+    assert.equal((await json("tx", "edit", bonusId, "--uncleared")).cleared, false);
+    assert.equal((await json("tx", "edit", bonusId, "--income", "--payee", "", "--cleared")).payee, "");
     assert.deepEqual(await json("tx", "delete", bonusId), { id: bonusId, deleted: true });
     assert.deepEqual(await cli("tx", "delete", paycheck.id), { code: 0, stdout: `Deleted transaction ${paycheck.id}.`, stderr: "" });
     assert.deepEqual(await json("ready", "--budget", budget.id), { readyToAssign: 58_791 });
@@ -396,6 +403,7 @@ test("CLI tx and ready commands record income with dollars, tab-separated text a
     await failure("usage", "tx", "add", ...a, "--amount", "5", "--income", "--name", "x");
     await failure("usage", "tx", "list");
     await failure("usage", "tx", "edit", paycheck.id);
+    await failure("usage", "tx", "edit", paycheck.id, "--cleared", "--uncleared");
     await failure("usage", "ready");
 
     // Buckets: either sign, the bucket's name in text output, and archived buckets refused.
@@ -404,7 +412,7 @@ test("CLI tx and ready commands record income with dollars, tab-separated text a
     const old = core.createBucket(budget.id, { name: "Old", groupId: group.id, type: "plain" });
     const dinner = await cli("tx", "add", ...a, "--amount", "-120", "--bucket", eatingOut.id, "--payee", "Noodle Bar");
     const dinnerId = dinner.stdout.split("\t")[0]!;
-    assert.deepEqual(dinner, { code: 0, stdout: `${dinnerId}\t2026-11-20\tNoodle Bar\tEating out\t−120.00\t880.00`, stderr: "" });
+    assert.deepEqual(dinner, { code: 0, stdout: `${dinnerId}\t2026-11-20\tNoodle Bar\tEating out\t−120.00\t880.00\tuncleared`, stderr: "" });
     const back = await json("tx", "add", ...a, "--amount", "30", "--bucket", eatingOut.id);
     assert.deepEqual(back.category, { kind: "bucket", bucketId: eatingOut.id });
     const eatingOutNow = core.bucketMonth(budget.id, "2026-11").buckets.find((row) => row.id === eatingOut.id)!;

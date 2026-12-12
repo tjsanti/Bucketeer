@@ -22,7 +22,7 @@ test("income fills Ready to assign and the account's balance; a card's debt stil
     const paycheck = core.addTransaction(checking.id, { date: "2026-11-14", payee: "  Acme Payroll ", memo: " November ", amount: 200_000, category: income });
     assert.deepEqual(paycheck, {
       id: paycheck.id, budgetId: budget.id, accountId: checking.id, date: "2026-11-14", payee: "Acme Payroll", memo: "November",
-      amount: 200_000, category: income, createdAt: "2026-11-20T12:00:00.000Z", updatedAt: "2026-11-20T12:00:00.000Z",
+      cleared: false, amount: 200_000, category: income, createdAt: "2026-11-20T12:00:00.000Z", updatedAt: "2026-11-20T12:00:00.000Z",
     });
     assert.equal(core.readyToAssign(budget.id), 258_791);
     assert.equal(core.openAccount(checking.id).balance, 300_000);
@@ -277,6 +277,109 @@ test("payees remember the category of their latest transaction", () => {
       { payee: "Corner Shop", category: { kind: "bucket", bucketId: groceries.id } },
     ]);
     assert.throws(() => core.payees("missing"), code("not_found"));
+  } finally {
+    core.close();
+  }
+});
+
+test("a split clears and unclears as one transaction, keeping its lines", () => {
+  const { core, visa, groceries, eatingOut } = withBuckets();
+  try {
+    const category = { kind: "split", lines: [
+      { bucketId: groceries.id, amount: -100, memo: "" }, { bucketId: eatingOut.id, amount: -200, memo: "" },
+    ] };
+    const split = core.addTransaction(visa.id, { amount: -300, category });
+    assert.equal(core.editTransaction(split.id, { cleared: true }).cleared, true);
+    assert.deepEqual(core.openTransaction(split.id).category, category);
+    core.editTransaction(split.id, { cleared: false });
+    assert.equal(core.openTransaction(split.id).cleared, false);
+    assert.throws(() => core.editTransaction(split.id, null), { code: "invalid_input", message: "A transaction object is required." });
+    assert.throws(() => core.editTransaction(split.id, { cleared: "false" }), code("invalid_input"));
+  } finally {
+    core.close();
+  }
+});
+
+test("cleared balance includes postings before the starting date and follows both halves of a transfer", () => {
+  const { core, budget, checking, visa } = household();
+  try {
+    function figures() {
+      return core.listAccounts(budget.id).map(({ clearedBalance, unclearedCount }) => [clearedBalance, unclearedCount]);
+    }
+    const payment = core.addTransaction(checking.id, {
+      date: "2026-10-31", amount: -500, category: { kind: "transfer", accountId: visa.id }, cleared: true,
+    });
+    assert.deepEqual(figures(), [[99_500, 0], [-41_209, 1]]);
+    const other = core.listTransactions(visa.id).transactions[0]!;
+    core.editTransaction(other.id, { cleared: true });
+    core.editTransaction(payment.id, { amount: -700 });
+    assert.deepEqual(figures(), [[99_300, 0], [-40_509, 0]]);
+    core.editTransaction(payment.id, { cleared: false });
+    assert.deepEqual(figures(), [[100_000, 1], [-40_509, 0]]);
+    core.deleteTransaction(payment.id);
+    assert.deepEqual(figures(), [[100_000, 0], [-41_209, 0]]);
+  } finally {
+    core.close();
+  }
+});
+
+test("reconcile lists only this account's uncleared rows through the bank date, oldest first", () => {
+  const { core, checking, visa } = household();
+  try {
+    const add = (date: string, cleared = false, account = checking) =>
+      core.addTransaction(account.id, { date, amount: 100, category: income, cleared });
+    const last = add("2026-11-15");
+    add("2026-11-16");
+    add("2026-11-10", true);
+    add("2026-11-10", false, visa);
+    const first = add("2026-10-31");
+    assert.deepEqual(core.reconcileTransactions(checking.id, "2026-11-15").transactions.map(row => row.id), [first.id, last.id]);
+  } finally {
+    core.close();
+  }
+});
+
+test("Done compares against current cleared funds and only a match replaces the last reconciled date", () => {
+  const { core, checking, budget } = household();
+  try {
+    const done = (date: string) => core.finishReconcile(checking.id, { date, bankBalance: 100_000 });
+    assert.equal(done("2026-11-01").difference, 0);
+    const deposit = core.addTransaction(checking.id, { amount: 500, category: income, cleared: true });
+    const result = done("2026-11-20");
+    assert.equal(result.difference, -500);
+    assert.equal(result.account.lastReconciledDate, "2026-11-01");
+    core.editTransaction(deposit.id, { amount: 800 });
+    core.editTransaction(deposit.id, { cleared: false });
+    assert.equal(core.openAccount(checking.id).lastReconciledDate, "2026-11-01");
+    core.editTransaction(deposit.id, { cleared: true });
+    core.deleteTransaction(deposit.id);
+    assert.equal(core.listAccounts(budget.id).find(a => a.id === checking.id)?.lastReconciledDate, "2026-11-01");
+    assert.equal(done("2026-11-20").account.lastReconciledDate, "2026-11-20");
+  } finally {
+    core.close();
+  }
+});
+
+test("Reconcile and Done reject invalid dates, and Done rejects invalid cents", () => {
+  const { core, checking } = household();
+  try {
+    for (const date of ["2026-10-31", "2026-11-21", "2026-11-31", ""]) {
+      assert.throws(() => core.reconcileTransactions(checking.id, date), { code: "invalid_input", field: "date" });
+      assert.throws(() => core.finishReconcile(checking.id, { date, bankBalance: 100_000 }), { code: "invalid_input", field: "date" });
+    }
+    assert.throws(() => core.finishReconcile(checking.id, { date: "2026-11-10", bankBalance: 0.5 }), { code: "invalid_input", field: "amount" });
+    assert.equal(core.openAccount(checking.id).lastReconciledDate, null);
+  } finally {
+    core.close();
+  }
+});
+
+test("the bank can match a balance larger than any single transaction", () => {
+  const { core, checking } = household();
+  try {
+    core.addTransaction(checking.id, { amount: 99_999_999_999, category: income, cleared: true });
+    const result = core.finishReconcile(checking.id, { date: "2026-11-20", bankBalance: 100_000_099_999 });
+    assert.equal(result.difference, 0);
   } finally {
     core.close();
   }

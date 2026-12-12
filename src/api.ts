@@ -204,6 +204,15 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
       json(response, 200, core.accountMonth(decodeId(accountMonth[1], "Account"), decodeId(accountMonth[2], "Month")));
       return;
     }
+    const reconcile = /^\/api\/accounts\/([^/]+)\/reconcile$/.exec(pathname)?.[1];
+    if (reconcile && request.method === "GET") {
+      json(response, 200, core.reconcileTransactions(decodeId(reconcile, "Account"), searchParams.get("date") ?? ""));
+      return;
+    }
+    if (reconcile && request.method === "POST") {
+      json(response, 200, core.finishReconcile(decodeId(reconcile, "Account"), await readJson(request)));
+      return;
+    }
     const registerMonth = searchParams.get("registerMonth") ?? undefined;
     const accountTransactions = /^\/api\/accounts\/([^/]+)\/transactions$/.exec(pathname)?.[1];
     if (accountTransactions && request.method === "GET") {

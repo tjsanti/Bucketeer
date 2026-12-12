@@ -13,7 +13,7 @@ import { monthName, monthRangeOf, readMonth } from "./months.js";
 import { monthlyShareOf, needOf, planRain, readRainRequest, samePlan } from "./rain.js";
 import type { Rain, RainPlan } from "./rain.js";
 import type { AccountMonth, MonthRange } from "./months.js";
-import { assertConsistent, bucketIdsOf, readNewTransaction, readTransactionEdit } from "./transactions.js";
+import { assertConsistent, bucketIdsOf, readDate, readNewTransaction, readTransactionEdit } from "./transactions.js";
 import type { BucketColour } from "./colours.js";
 import { BudgetError } from "./types.js";
 import type {
@@ -65,6 +65,9 @@ function accountFromRow(row: Record<string, SQLOutputValue>): Account {
     startingBalance,
     startingDate: String(row.starting_date),
     balance: accountBalance({ startingBalance, activity: Number(row.activity) }),
+    clearedBalance: accountBalance({ startingBalance, activity: Number(row.cleared_activity) }),
+    unclearedCount: Number(row.uncleared_count),
+    lastReconciledDate: row.last_reconciled_date === null ? null : String(row.last_reconciled_date),
     order: Number(row.sort_order),
     closed: row.closed_at !== null,
     closedAt: row.closed_at === null ? null : String(row.closed_at),
@@ -101,6 +104,7 @@ function transactionFromRow(row: Row, lines: () => Row[]): Transaction {
     date: String(row.date),
     payee: String(row.payee),
     memo: String(row.memo),
+    cleared: row.cleared === 1,
     amount: Number(row.amount),
     category: categoryFromRow(row, lines),
     createdAt: String(row.created_at),
@@ -158,12 +162,18 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
   const insert = database.prepare("INSERT INTO budgets (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)");
   const update = database.prepare("UPDATE budgets SET name = ?, updated_at = ? WHERE id = ?");
   const health = database.prepare("SELECT id FROM budgets LIMIT 1");
-  const withActivity = "SELECT accounts.*, (SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE account_id = accounts.id) AS activity FROM accounts";
+  const withActivity = `
+    SELECT accounts.*,
+      (SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE account_id = accounts.id) AS activity,
+      (SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE account_id = accounts.id AND cleared) AS cleared_activity,
+      (SELECT COUNT(*) FROM transactions WHERE account_id = accounts.id AND NOT cleared) AS uncleared_count
+    FROM accounts`;
   const findAccount = database.prepare(`${withActivity} WHERE id = ?`);
   const accountsOf = database.prepare(`${withActivity} WHERE budget_id = ? ORDER BY sort_order, created_at, id`);
   const insertAccount = database.prepare(`
     INSERT INTO accounts (id, budget_id, name, type, starting_balance, starting_date, sort_order, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM accounts WHERE budget_id = ?), ?, ?)`);
+  const recordMatch = database.prepare("UPDATE accounts SET last_reconciled_date = ?, updated_at = ? WHERE id = ?");
   const updateAccount = database.prepare("UPDATE accounts SET name = ?, starting_balance = ?, starting_date = ?, closed_at = ?, updated_at = ? WHERE id = ?");
   const findGroup = database.prepare("SELECT * FROM bucket_groups WHERE id = ?");
   const groupsOf = database.prepare("SELECT * FROM bucket_groups WHERE budget_id = ? ORDER BY sort_order, created_at, id");
@@ -202,12 +212,12 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
   // Oldest first, so running balances can be summed forward; ties keep entry order.
   const transactionsOf = database.prepare("SELECT * FROM transactions WHERE account_id = ? ORDER BY date, created_at, rowid");
   const insertTransaction = database.prepare(`
-    INSERT INTO transactions (id, budget_id, account_id, date, payee, memo, amount, kind, bucket_id, transfer_account_id, transfer_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    INSERT INTO transactions (id, budget_id, account_id, date, payee, memo, amount, kind, bucket_id, transfer_account_id, transfer_id, created_at, updated_at, cleared)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const updateTransaction = database.prepare(`
-    UPDATE transactions SET date = ?, payee = ?, memo = ?, amount = ?, kind = ?, bucket_id = ?, transfer_account_id = ?, transfer_id = ?, updated_at = ? WHERE id = ?`);
+    UPDATE transactions SET cleared = ?, date = ?, payee = ?, memo = ?, amount = ?, kind = ?, bucket_id = ?, transfer_account_id = ?, transfer_id = ?, updated_at = ? WHERE id = ?`);
   // The other side of a transfer follows this side's account, date and amount; its payee and memo are its own.
-  const updatePartner = database.prepare("UPDATE transactions SET account_id = ?, date = ?, amount = ?, updated_at = ? WHERE id = ?");
+  const updatePartner = database.prepare("UPDATE transactions SET account_id = ?, cleared = ?, date = ?, amount = ?, updated_at = ? WHERE id = ?");
   const findPartner = database.prepare("SELECT * FROM transactions WHERE transfer_id = ? AND id <> ?");
   // Every payee's transactions, latest first, so the first row per payee (ignoring case) is its latest.
   const payeeRows = database.prepare("SELECT id, payee, kind, bucket_id, transfer_account_id, transfer_id FROM transactions WHERE budget_id = ? AND payee <> '' ORDER BY date DESC, created_at DESC, rowid DESC");
@@ -469,14 +479,14 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
     return row ? fromRow(row) : null;
   }
 
-  function insertRow(id: string, account: Account, row: { date: string; payee: string; memo: string; amount: number; category: CategoryInput }, transferId: string | null, now: string): void {
-    insertTransaction.run(id, account.budgetId, account.id, row.date, row.payee, row.memo, row.amount, row.category.kind, bucketIdOf(row.category), transferAccountOf(row.category), transferId, now, now);
+  function insertRow(id: string, account: Account, row: { cleared: boolean; date: string; payee: string; memo: string; amount: number; category: CategoryInput }, transferId: string | null, now: string): void {
+    insertTransaction.run(id, account.budgetId, account.id, row.date, row.payee, row.memo, row.amount, row.category.kind, bucketIdOf(row.category), transferAccountOf(row.category), transferId, now, now, Number(row.cleared));
   }
 
   // The other side of a new transfer: the opposite amount on the same date, pointing back, with the memo copied.
-  function insertPartner(account: Account, side: { date: string; memo: string; amount: number; category: CategoryInput }, transferId: string, now: string): void {
+  function insertPartner(account: Account, side: { date: string; memo: string; amount: number; category: CategoryInput }, transferId: string, now: string, details = { cleared: false, payee: "", memo: side.memo }): void {
     const other = openAccount(transferAccountOf(side.category)!);
-    insertRow(randomUUID(), other, { date: side.date, payee: "", memo: side.memo, amount: -side.amount, category: { kind: "transfer", accountId: account.id } }, transferId, now);
+    insertRow(randomUUID(), other, { ...details, date: side.date, amount: -side.amount, category: { kind: "transfer", accountId: account.id } }, transferId, now);
   }
 
   /** The months the budget can be viewed in: creation month − 12 … current month + 12. */
@@ -492,6 +502,14 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
       balance += found.amount;
       return { ...found, runningBalance: balance };
     });
+  }
+
+  function reconcileDate(account: Account, input: unknown): string {
+    const date = readDate(input);
+    if (date < account.startingDate || date > calendar.dateOf(clock())) {
+      throw new BudgetError("invalid_input", "Choose a date from the account's starting date through today.", "date");
+    }
+    return date;
   }
 
   function accountMonthOf(account: Account, month: string): AccountMonth {
@@ -707,7 +725,7 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
       return transaction(() => {
         const account = openAccount(accountId);
         assertOpen(account);
-        const next = { date: fields.date ?? calendar.dateOf(clock()), payee: fields.payee ?? "", memo: fields.memo ?? "", amount: fields.amount, category: fields.category };
+        const next = { cleared: fields.cleared ?? false, date: fields.date ?? calendar.dateOf(clock()), payee: fields.payee ?? "", memo: fields.memo ?? "", amount: fields.amount, category: fields.category };
         assertConsistent(next);
         assertDateAllowed(openBudget(account.budgetId), next.date);
         assertCategoryAllowed(account.budgetId, next.category);
@@ -717,7 +735,7 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
         const transferId = next.category.kind === "transfer" ? randomUUID() : null;
         insertRow(id, account, next, transferId, now);
         writeLines(id, next.category);
-        if (transferId) insertPartner(account, next, transferId, now);
+        if (transferId) insertPartner(account, next, transferId, now, fields.restorePartner);
         return savedTransaction(id, account, registerMonth);
       });
     },
@@ -726,7 +744,7 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
     // A transfer edit carries the date and amount to the other side (whose account must then be open too);
     // the payee and memo stay this side's own. Refiling to or from a transfer creates or deletes the other side.
     editTransaction(id: string, input: unknown, registerMonth?: string): SavedTransaction {
-      const edit = readTransactionEdit(input);
+      const { restorePartner, ...edit } = readTransactionEdit(input);
       return transaction(() => {
         const existing = openTransaction(id);
         const account = openAccount(existing.accountId);
@@ -738,17 +756,18 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
         assertArchivedKept(existing, next);
         const otherId = transferAccountOf(next.category);
         const sameTransfer = otherId !== null && transferAccountOf(existing.category) === otherId;
+        if (sameTransfer && restorePartner) throw new BudgetError("invalid_input", "This transfer already has that other side.", "category");
         if (otherId && !sameTransfer) assertTransferTarget(account, otherId);
         const partner = partnerOf(existing);
         // Money leaves the old other account when the pair's amount changes, it moves away, or it's removed.
         if (partner && (next.amount !== existing.amount || !sameTransfer)) assertOpen(openAccount(partner.accountId));
         const now = timestamp();
         const transferId = !otherId ? null : partner && existing.category.kind === "transfer" ? existing.category.transferId : randomUUID();
-        if (partner && !otherId) deleteTransactionRow.run(partner.id);
-        updateTransaction.run(next.date, next.payee, next.memo, next.amount, next.category.kind, bucketIdOf(next.category), otherId, transferId, now, id);
+        if (partner && (!otherId || restorePartner)) deleteTransactionRow.run(partner.id);
+        updateTransaction.run(Number(next.cleared), next.date, next.payee, next.memo, next.amount, next.category.kind, bucketIdOf(next.category), otherId, transferId, now, id);
         writeLines(id, next.category);
-        if (partner && otherId) updatePartner.run(otherId, next.date, -next.amount, now, partner.id);
-        if (!partner && transferId) insertPartner(account, next, transferId, now);
+        if (transferId && (!partner || restorePartner)) insertPartner(account, next, transferId, now, restorePartner);
+        else if (partner && otherId) updatePartner.run(otherId, Number(sameTransfer && partner.cleared), next.date, -next.amount, now, partner.id);
         return savedTransaction(id, account, registerMonth);
       });
     },
@@ -776,6 +795,30 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
       }
       openBudget(budgetId);
       return recentOf.all(budgetId, limit as number).map(fromRow);
+    },
+    /** Read the balance inside the write transaction, even if the screen showed a match. */
+    finishReconcile(accountId: string, input: unknown): { difference: number; account: Account } {
+      return transaction(() => {
+        const account = openAccount(accountId);
+        if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "date" && key !== "bankBalance")) {
+          throw new BudgetError("invalid_input", "Provide a bank balance and date.");
+        }
+        const date = reconcileDate(account, "date" in input ? input.date : undefined);
+        const cents = "bankBalance" in input ? input.bankBalance : undefined;
+        if (typeof cents !== "number" || !Number.isSafeInteger(cents)) {
+          throw new BudgetError("invalid_input", "Enter a bank balance in whole cents.", "amount");
+        }
+        const difference = cents - account.clearedBalance;
+        if (!Number.isSafeInteger(difference)) throw new BudgetError("invalid_input", "That difference is too large.", "amount");
+        if (difference !== 0) return { difference, account };
+        recordMatch.run(date, clock().toISOString(), accountId);
+        return { difference, account: openAccount(accountId) };
+      });
+    },
+    reconcileTransactions(accountId: string, date: string): { transactions: RegisterTransaction[] } {
+      const account = openAccount(accountId);
+      const through = reconcileDate(account, date);
+      return { transactions: registerOf(account).filter(row => !row.cleared && row.date <= through) };
     },
     /** The account's register, newest first, each with the balance just after it. */
     listTransactions(accountId: string): { transactions: RegisterTransaction[] } {

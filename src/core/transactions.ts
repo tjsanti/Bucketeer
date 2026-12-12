@@ -1,7 +1,7 @@
 // Transaction input rules. Rules that need the database or the clock (dates, closed accounts) live in index.ts.
 import { MAX_CENTS } from "./accounts.js";
 import { BudgetError } from "./types.js";
-import type { BudgetErrorField, CategoryInput, SplitLine, TransactionEditInput } from "./types.js";
+import type { BudgetErrorField, CategoryInput, SplitLine } from "./types.js";
 
 export const MAX_PAYEE_LENGTH = 120;
 export const MAX_MEMO_LENGTH = 500;
@@ -11,6 +11,7 @@ export interface TransactionFields {
   date?: string;
   payee?: string;
   memo?: string;
+  cleared?: boolean;
   amount?: number;
   category?: CategoryInput;
 }
@@ -19,7 +20,7 @@ function invalid(message: string, field?: BudgetErrorField): never {
   throw new BudgetError("invalid_input", message, field);
 }
 
-const allowed = ["date", "payee", "memo", "amount", "category"];
+const allowed = ["date", "payee", "memo", "cleared", "amount", "category", "restorePartner"];
 
 function readObject(input: unknown): Record<string, unknown> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) invalid("A transaction object is required.");
@@ -97,27 +98,34 @@ export function bucketIdsOf(category: CategoryInput): string[] {
   return [];
 }
 
-function readFields(fields: Record<string, unknown>): TransactionFields {
+function readFields(fields: Record<string, unknown>) {
   const read: TransactionFields = {};
   if ("date" in fields) read.date = readDate(fields.date);
   if ("payee" in fields) read.payee = readText(fields.payee, MAX_PAYEE_LENGTH, "Payee");
   if ("memo" in fields) read.memo = readText(fields.memo, MAX_MEMO_LENGTH, "Memo");
+  if ("cleared" in fields) {
+    if (typeof fields.cleared !== "boolean") invalid("Cleared must be true or false.", "cleared");
+    read.cleared = fields.cleared;
+  }
   if ("amount" in fields) read.amount = readAmount(fields.amount);
   if ("category" in fields) read.category = readCategory(fields.category);
-  return read;
+  if (!("restorePartner" in fields)) return { ...read, restorePartner: undefined };
+  if (read.category?.kind !== "transfer") invalid("Only a transfer can restore its other side.", "category");
+  return { ...read, restorePartner: readPartner(fields.restorePartner) };
 }
 
-export function readNewTransaction(input: unknown): TransactionFields & { amount: number; category: CategoryInput } {
+export function readNewTransaction(input: unknown) {
   const fields = readObject(input);
   if (!("amount" in fields)) invalid("An amount is required.", "amount");
   if (!("category" in fields)) invalid("A category is required.", "category");
-  return readFields(fields) as TransactionFields & { amount: number; category: CategoryInput };
+  const parsed = readFields(fields);
+  return { ...parsed, amount: parsed.amount!, category: parsed.category! };
 }
 
-export function readTransactionEdit(input: unknown): TransactionEditInput {
-  const edit = readFields(readObject(input));
-  if (Object.keys(edit).length === 0) invalid("Provide a date, payee, memo, amount or category to change.");
-  return edit;
+export function readTransactionEdit(input: unknown) {
+  const fields = readObject(input);
+  if (Object.keys(fields).length === 0) invalid("Provide a date, payee, memo, amount, category or cleared state to change.");
+  return readFields(fields);
 }
 
 /** The rules between amount and category, checked on the transaction as it will be saved. */
@@ -131,4 +139,16 @@ export function assertConsistent(transaction: { amount: number; category: Catego
     }
     if (category.lines.reduce((sum, line) => sum + line.amount, 0) !== amount) invalid("The split lines must add up to the amount.", "category");
   }
+}
+
+function readPartner(input: unknown) {
+  const partner = asObject(input);
+  if (Object.keys(partner).sort().join() !== "cleared,memo,payee" || typeof partner.cleared !== "boolean") {
+    invalid("Provide a transfer and its other side's cleared state, payee and memo.");
+  }
+  return {
+    cleared: partner.cleared,
+    payee: readText(partner.payee, MAX_PAYEE_LENGTH, "Payee"),
+    memo: readText(partner.memo, MAX_MEMO_LENGTH, "Memo"),
+  };
 }

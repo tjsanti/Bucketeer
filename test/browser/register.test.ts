@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import type { Locator } from "playwright-core";
-import { eventually, failRefresh, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { confirmations, warning, eventually, failRefresh, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 
 const MINUS = "−";
 const over = { light: "rgb(179, 36, 59)", dark: "rgb(255, 150, 164)" }; // --over
@@ -16,6 +16,7 @@ function localDate(daysAgo = 0): Date {
 }
 const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const today = () => iso(localDate());
+const todayLabel = () => localDate().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 // Up to six days back stays inside this month, which the register shows, and sorts no later than today.
 const back = Math.min(6, new Date().getDate() - 1);
 const earlier = iso(localDate(back));
@@ -49,10 +50,10 @@ test("income entered in the register updates the register and the account balanc
   assert.equal(await page.getByRole("heading", { level: 1 }).textContent(), "Checking");
   assert.equal(await page.locator("#nav-accounts").getAttribute("aria-current"), "page");
   assert.equal(await page.title(), "Checking · Household · Bucketeer");
-  assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,000.00");
+  assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), "Balance $1,000.00");
 
   const register = page.getByRole("table", { name: "Checking register" });
-  assert.deepEqual((await register.getByRole("columnheader").allInnerTexts()).map(compact), ["Date", "Payee", "Category", "Memo", "Amount", "Balance"]);
+  assert.deepEqual((await register.getByRole("columnheader").allInnerTexts()).map(compact), ["Cleared", "Date", "Payee", "Category", "Memo", "Amount", "Balance"]);
   assert.equal(await register.locator(".rrow").count(), 0);
   assert.equal(compact(await register.locator(".reg-end").innerText()), `Balance before ${monthStart} 1,000.00`);
 
@@ -74,6 +75,7 @@ test("income entered in the register updates the register and the account balanc
   assert.equal(await entry.locator("button.sign").textContent(), "+");
   assert.equal(await amount.getAttribute("aria-label"), "Amount, money in");
 
+  await entry.getByRole("checkbox", { name: "Cleared" }).check();
   await date.fill(earlier);
   await payee.fill("Acme Payroll");
   await memo.fill("November");
@@ -82,11 +84,12 @@ test("income entered in the register updates the register and the account balanc
   const rows = register.locator(".rrow");
   await rows.first().waitFor();
   const cells = async (row: Locator) => (await row.locator("[role=cell]").allInnerTexts()).map(compact);
-  assert.deepEqual(await cells(rows.first()), [earlierLabel, "Acme Payroll", "Income", "November", "2,000.00", "3,000.00"]);
+  assert.deepEqual(await cells(rows.first()), ["", earlierLabel, "Acme Payroll", "Income", "November", "2,000.00", "3,000.00"]);
+  assert.equal(await rows.first().getByRole("checkbox", { name: "Cleared" }).isChecked(), true);
   // Enter saved and readied the next row: same date, cleared fields, focus back at the start.
   assert.deepEqual([await date.inputValue(), await payee.inputValue(), await memo.inputValue(), await amount.inputValue()], [earlier, "", "", ""]);
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Payee");
-  assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $3,000.00");
+  assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), "Balance $3,000.00");
   assert.equal(compact(await page.locator("#side-list li.row").first().innerText()), "Checking 3,000.00");
 
   // A second entry lands newest first with its running balance; typing in Payee then Enter also saves.
@@ -96,8 +99,8 @@ test("income entered in the register updates the register and the account balanc
   await payee.fill("Refund");
   await payee.press("Enter");
   await rows.nth(1).waitFor();
-  assert.deepEqual((await cells(rows.first())).slice(1), ["Refund", "Income", "", "50.00", "3,050.00"]);
-  assert.deepEqual((await cells(rows.nth(1))).slice(4), ["2,000.00", "3,000.00"]);
+  assert.deepEqual((await cells(rows.first())).slice(2), ["Refund", "Income", "", "50.00", "3,050.00"]);
+  assert.deepEqual((await cells(rows.nth(1))).slice(5), ["2,000.00", "3,000.00"]);
 
   // Problems keep the draft and use neutral ink; Escape cancels the draft.
   await payee.fill("Mystery");
@@ -184,7 +187,7 @@ test("the overview's account names open their registers, and an unknown account 
   await ready(page);
   assert.equal(new URL(page.url()).pathname, `/budgets/${budgetId}/accounts/${visa.id}`);
   // A card's debt is neutral ink, never red.
-  assert.equal(compact(await page.locator(".acct-summary").innerText()), `Balance ${MINUS}$412.09`);
+  assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), `Balance ${MINUS}$412.09`);
   await page.goBack();
   await ready(page);
   assert.equal(await page.getByRole("heading", { level: 1 }).textContent(), "Accounts");
@@ -278,7 +281,7 @@ for (const action of ["Save", "Delete"]) {
       await note.filter({ hasText: "saved, but the register could not refresh" }).waitFor();
       assert.equal(await editor.count(), 0);
       assert.deepEqual(await page.locator(".rrow .pn").allTextContents(), action === "Save" ? ["Changed"] : []);
-      assert.equal(compact(await page.locator(".acct-summary").innerText()), action === "Save" ? "Balance $1,005.00" : "Balance $1,000.00");
+      assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), action === "Save" ? "Balance $1,005.00" : "Balance $1,000.00");
       assert.deepEqual(writes, [action === "Save" ? "PATCH" : "DELETE"]);
       const stored = async () => {
         const response = await fetch(`${url}${account}/months/${today().slice(0, 7)}`);
@@ -321,7 +324,7 @@ test("a saved edit updates balances before a slow refresh and retries only the r
   try {
     await eventually(() => assert.equal(reads, 1));
     assert.equal(await page.getByRole("button", { name: "Undo" }).isVisible(), true);
-    assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,012.00");
+    assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), "Balance $1,012.00");
     assert.deepEqual(await page.locator(".rrow .bal").allTextContents(), ["1,012.00", "1,010.00"]);
     assert.equal(compact(await page.locator("#side-list li.row").first().innerText()), "Checking 1,012.00");
   } finally {
@@ -386,7 +389,7 @@ test("a delayed register read cannot put a deleted row back out of sync after Un
   await page.getByRole("button", { name: "Delete" }).click();
   try {
     await eventually(() => assert.equal(reads, 1));
-    assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,000.00");
+    assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), "Balance $1,000.00");
     const undoRead = page.waitForResponse(months);
     await page.getByRole("button", { name: "Undo" }).click();
     await undoRead;
@@ -396,7 +399,7 @@ test("a delayed register read cannot put a deleted row back out of sync after Un
   }
   await eventually(() => assert.equal(reads, 2));
   await page.waitForLoadState("networkidle");
-  assert.equal(compact(await page.locator(".acct-summary").innerText()), "Balance $1,005.00");
+  assert.equal(compact(await page.locator(".acct-summary .closing").innerText()), "Balance $1,005.00");
   assert.deepEqual(await page.locator(".rrow .pn").allTextContents(), ["Wages"]);
   assert.deepEqual(pageErrors, []);
 });
@@ -439,4 +442,302 @@ test("Undo of an addition closes the editor for the removed transaction", { time
   await page.locator("form.edit").waitFor({ state: "detached" });
   assert.equal(await page.locator(".rrow").count(), 0);
   assert.deepEqual(pageErrors, []);
+});
+
+test("ticking a register row saves both ways without opening the editor", async (t) => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 500, category: { kind: "income" } });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const tick = page.getByRole("row").getByRole("checkbox", { name: "Cleared" });
+  for (const cleared of [true, false]) {
+    assert.equal(await tick.isChecked(), !cleared);
+    await tick.press("Space");
+    await eventually(async () => {
+      assert.equal(await page.locator("form.edit").count(), 0);
+      assert.equal(await tick.isEnabled(), true);
+      assert.equal(await tick.isChecked(), cleared);
+      assert.ok(await tick.evaluate(node => node === document.activeElement));
+      assert.equal(compact(await page.locator(".acct-summary").innerText()),
+        cleared ? "Balance $1,005.00 Cleared $1,005.00 Uncleared 0 Reconcile" : "Balance $1,005.00 Cleared $1,000.00 Uncleared 1 Reconcile");
+    });
+    await page.reload();
+    await ready(page);
+    assert.equal(await tick.isChecked(), cleared);
+  }
+});
+
+async function openClearedBonus(t: TestContext, width: number) {
+  const { page, url } = await openApp(t, { width });
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, {
+    payee: "Bonus", amount: 5000, cleared: true, category: { kind: "income" },
+  });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const current = async () => (await (await fetch(`${url}/api/accounts/${checking.id}/transactions`)).json()).transactions[0];
+  return { page, current };
+}
+
+for (const width of [1280, 390]) {
+  test(`cleared deletes, amount and date changes require confirmation at ${width}px`, async (t) => {
+    const { page, current } = await openClearedBonus(t, width);
+    const row = page.locator(".rrow");
+    const editor = page.locator("form.edit, .tx-sheet");
+    const prompts = confirmations(page);
+    const confirm = async (name: string, originalAmount: number) => {
+      const button = editor.getByRole("button", { name, exact: true });
+      prompts.accept = false;
+      await button.click();
+      await eventually(() => assert.deepEqual(prompts.messages, [warning]));
+      const saved = await current();
+      assert.equal(saved.date, today());
+      assert.equal(saved.amount, originalAmount);
+      prompts.accept = true;
+      await button.click();
+      await editor.waitFor({ state: "detached" });
+      assert.deepEqual(prompts.messages.splice(0), [warning, warning]);
+    };
+    await row.click();
+    await confirm("Delete", 5000);
+    const undo = page.locator("#snack").getByRole("button", { name: "Undo" });
+    await undo.waitFor();
+    assert.equal(await row.count(), 0);
+    await undo.click();
+    assert.equal(await row.getByRole("checkbox", { name: "Cleared" }).isChecked(), true);
+    await row.click();
+    await editor.getByLabel("Amount").fill("75");
+    await confirm("Save", 5000);
+    await row.filter({ hasText: "75.00" }).click();
+    await editor.getByLabel("Date").fill(iso(localDate(1)));
+    await confirm("Save", 7500);
+    assert.equal((await current()).date, iso(localDate(1)));
+  });
+}
+
+test("cleared payee, memo and category edits and uncleared changes save without asking", async (t) => {
+  const { page } = await openClearedBonus(t, 1280);
+  const { messages } = confirmations(page);
+  const row = page.locator(".rrow");
+  await row.click();
+  const editor = page.locator("form.edit");
+  await editor.getByLabel("Payee").fill("Refund");
+  await editor.getByLabel("Memo").fill("Correction");
+  const category = editor.getByRole("combobox", { name: "Category" });
+  await category.fill("Visa");
+  await category.press("Enter");
+  const save = editor.getByRole("button", { name: "Save" });
+  await save.click();
+  await row.waitFor();
+  assert.deepEqual((await row.getByRole("cell").allInnerTexts()).slice(2, 5), ["Refund", "From Visa", "Correction"]);
+  const tick = row.getByRole("checkbox");
+  await tick.uncheck();
+  await eventually(async () => assert.equal(await tick.isEnabled(), true));
+  await row.click();
+  await editor.getByLabel("Amount").fill("80");
+  await save.click();
+  await row.filter({ hasText: "80.00" }).click();
+  await editor.getByRole("button", { name: "Delete" }).click();
+  await page.locator("#snack-msg", { hasText: "Deleted" }).waitFor();
+  assert.deepEqual(messages, []);
+});
+
+test("Undo after clearing and changing an amount together restores both without asking", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 500, category: { kind: "income" } });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const { messages } = confirmations(page);
+  const row = page.locator(".rrow");
+  await row.click();
+  const editor = page.locator("form.edit");
+  await editor.getByLabel("Cleared").check();
+  await editor.getByLabel("Amount").fill("75");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await row.filter({ hasText: "75.00" }).waitFor();
+  await page.locator("#snack").getByRole("button", { name: "Undo" }).click();
+  await eventually(async () => {
+    assert.deepEqual(messages, []);
+    assert.equal(await row.getByRole("checkbox").isChecked(), false);
+    assert.match(await row.innerText(), /\b5\.00/);
+  });
+});
+
+test("Reconcile compares across months, keeps ticks and only records a match", async (t) => {
+  const app = await openApp(t);
+  const { page } = app;
+  const { budgetId, checking } = await household(app.url);
+  const previous = iso(localDate(new Date().getDate()));
+  for (const date of [today(), previous]) {
+    await post(app.url, `/api/accounts/${checking.id}/transactions`, { date, amount: 500, category: { kind: "income" }, payee: date });
+  }
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const start = page.getByRole("button", { name: "Reconcile", exact: true });
+  const done = page.getByRole("button", { name: "Done", exact: true });
+  const bank = page.getByLabel("Bank balance", { exact: true });
+  const date = page.getByLabel("Bank balance date");
+  assert.equal(await start.isVisible(), true);
+  await page.locator(".rrow").click();
+  const memo = page.locator("form.edit").getByLabel("Memo");
+  await memo.fill("Unfinished");
+  await start.click();
+  assert.equal(await memo.isVisible(), true);
+  assert.equal(await memo.inputValue(), "Unfinished");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  const entryDate = page.locator("form.entry").getByLabel("Date");
+  await entryDate.fill(previous);
+  await start.click();
+  assert.equal(await entryDate.inputValue(), previous);
+  assert.equal(await bank.inputValue(), "");
+  assert.equal(await date.inputValue(), today());
+  await bank.fill("1010");
+  const rows = page.locator(".rrow");
+  await eventually(async () => assert.deepEqual(await rows.locator(".pn").allInnerTexts(), [previous, today()]));
+  await rows.last().click();
+  await memo.fill("Keep this draft");
+  await date.fill(previous);
+  assert.equal(await date.inputValue(), today());
+  assert.equal(await memo.inputValue(), "Keep this draft");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/reconcile**", async route => { await gate; await route.continue(); });
+  try {
+    await rows.first().getByRole("checkbox").press("Space");
+    await page.getByText("$1,005.00", { exact: true }).waitFor();
+    assert.deepEqual(await rows.locator(".pn").allInnerTexts(), [today()]);
+    assert.ok(await rows.getByRole("checkbox").evaluate(node => node === document.activeElement));
+  } finally {
+    release();
+  }
+  await page.locator("#snack").getByRole("button", { name: "Undo" }).click();
+  await eventually(async () => assert.equal(await rows.count(), 2));
+  await date.fill(iso(localDate(1)));
+  await eventually(async () => assert.deepEqual(await rows.locator(".pn").allInnerTexts(), [previous]));
+  // Clearing removes the row, so check the result instead of asking Playwright to recheck a detached input.
+  await rows.getByRole("checkbox", { name: "Cleared" }).press("Space");
+  await eventually(async () => {
+    assert.equal(await rows.count(), 0);
+    assert.ok(await done.evaluate(node => node === document.activeElement));
+    assert.equal(compact(await page.locator(".difference").innerText()), "Difference $5.00 Done");
+  });
+  await done.click();
+  await start.waitFor();
+  assert.deepEqual(await rows.locator(".pn").allInnerTexts(), [today()]);
+  await start.click();
+  assert.equal(await bank.inputValue(), "");
+  await bank.fill("1005");
+  await done.click();
+  await start.waitFor();
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts`);
+  await ready(page);
+  assert.match(await page.locator(".orow").first().innerText(), new RegExp(todayLabel()));
+});
+
+test("phone Reconcile signs card balances and keeps New transaction and editing within reach", async (t) => {
+  const app = await openApp(t, { width: 390, height: 844, touch: true });
+  const { page } = app;
+  const { budgetId, visa } = await household(app.url);
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts/${visa.id}`);
+  await ready(page);
+  await page.getByRole("button", { name: "Reconcile" }).tap();
+  const bank = page.getByLabel("Bank balance", { exact: true });
+  await bank.fill("400");
+  const done = page.getByRole("button", { name: "Done", exact: true });
+  assert.ok((await done.boundingBox())!.y > 750);
+  const gap = page.locator(".difference");
+  assert.match(compact(await gap.innerText()), /Difference \$12.09/);
+  await page.getByRole("radio", { name: "In credit" }).tap();
+  assert.match(compact(await gap.innerText()), /Difference \$812.09/);
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await page.getByRole("radio", { name: "Owed" }).isChecked(), true);
+  assert.match(compact(await gap.innerText()), /Difference \$12.09/);
+  assert.equal(await noHorizontalScroll(page), true);
+  await page.getByRole("button", { name: "New transaction" }).tap();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Amount").fill("12");
+  await sheet.getByLabel("Payee").fill("Refund");
+  await sheet.getByRole("combobox", { name: "Category" }).tap();
+  await sheet.getByRole("option", { name: /Income/ }).tap();
+  await sheet.getByRole("button", { name: "Save and close" }).tap();
+  await page.locator(".rrow", { hasText: "Refund" }).tap();
+  await sheet.getByLabel("Amount").fill("12.09");
+  await sheet.getByRole("switch", { name: "Cleared" }).check();
+  await sheet.getByRole("button", { name: "Save", exact: true }).tap();
+  await eventually(async () => assert.match(compact(await gap.innerText()), /Difference \$0.00/));
+  await done.tap();
+  await page.getByRole("button", { name: "Reconcile" }).waitFor();
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts`);
+  await ready(page);
+  assert.ok(compact(await page.locator(".orow", { hasText: "Visa" }).innerText()).includes("Last reconciled date " + todayLabel()));
+});
+
+test("Reconcile lets the owner retry failed reads and Done without losing the bank balance", async (t) => {
+  const app = await openApp(t);
+  const { page } = app;
+  const { budgetId, checking } = await household(app.url);
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const route = "**/reconcile**";
+  await page.route(route, request => request.fulfill({ status: 503, json: { error: { message: "Try again later." } } }));
+  await page.getByRole("button", { name: "Reconcile" }).click();
+  const bank = page.getByLabel("Bank balance", { exact: true });
+  await bank.fill("1000");
+  await page.getByText("Try again later.").waitFor();
+  const retry = page.getByRole("button", { name: "Retry" });
+  assert.equal(await retry.isVisible(), true);
+  await page.unroute(route);
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  const date = page.getByLabel("Bank balance date");
+  await date.fill(iso(localDate(-1)));
+  const done = page.getByRole("button", { name: "Done", exact: true });
+  await done.click();
+  await page.getByText(/starting date through today/).waitFor();
+  assert.equal(await date.getAttribute("aria-invalid"), "true");
+  await date.fill(today());
+  assert.equal(await date.getAttribute("aria-invalid"), null);
+  await bank.fill("1.999");
+  await done.click();
+  await eventually(async () => assert.equal(await bank.getAttribute("aria-invalid"), "true"));
+  await bank.fill("1000");
+  assert.equal(await bank.getAttribute("aria-invalid"), null);
+
+  // A deposit clears on another device while the page still shows a match.
+  await post(app.url, `/api/accounts/${checking.id}/transactions`, { amount: 100, category: { kind: "income" }, cleared: true });
+  await done.click();
+  await eventually(async () => assert.match(await page.locator(".difference").innerText(), /−\$1\.00/));
+  await page.getByText(/balance changed/i).waitFor();
+  assert.equal(await bank.inputValue(), "1000");
+  await done.click();
+  await page.getByRole("button", { name: "Reconcile" }).waitFor();
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts`);
+  await ready(page);
+  assert.equal(await page.locator(".orow").first().locator(".matched").innerText(), "—");
+});
+
+test("queued ticks survive a repaint while the second save is pending", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  for (const payee of ["First", "Second"]) {
+    await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 500, category: { kind: "income" }, payee });
+  }
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const ticks = page.locator(".rrow").getByRole("checkbox");
+  const saves: (() => Promise<void>)[] = [];
+  await page.route("**/api/transactions/**", route => { saves.push(() => route.continue()); });
+  await ticks.first().click();
+  await ticks.last().click();
+  await eventually(() => assert.equal(saves.length, 1));
+  await saves[0]!();
+  await eventually(() => assert.equal(saves.length, 2));
+  assert.ok(await ticks.last().isChecked());
+  assert.equal(await ticks.last().evaluate(node => getComputedStyle(node).cursor), "progress");
+  await saves[1]!();
+  await page.getByText("$1,010.00", { exact: true }).last().waitFor();
+  await eventually(async () => assert.equal(await ticks.last().isEnabled(), true));
 });

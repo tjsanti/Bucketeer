@@ -21,7 +21,7 @@ test("accounts are created with server-assigned fields, listed in order, and sur
     const first = core.createAccount(budget.id, { ...checking, name: "  Checking  " });
     assert.deepEqual(first, {
       id: first.id, budgetId: budget.id, name: "Checking", type: "checking", startingBalance: 100_000, startingDate: "2026-11-01",
-      balance: 100_000, order: 1, closed: false, closedAt: null, createdAt: "2026-11-15T09:00:00.000Z", updatedAt: "2026-11-15T09:00:00.000Z",
+      balance: 100_000, clearedBalance: 100_000, unclearedCount: 0, lastReconciledDate: null, order: 1, closed: false, closedAt: null, createdAt: "2026-11-15T09:00:00.000Z", updatedAt: "2026-11-15T09:00:00.000Z",
     });
     const second = core.createAccount(budget.id, visa);
     const third = core.createAccount(budget.id, { name: "Wallet", type: "cash", startingBalance: 0, startingDate: "2026-11-02" });

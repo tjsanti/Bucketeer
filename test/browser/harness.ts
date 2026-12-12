@@ -119,3 +119,15 @@ export async function seedBudget(url: string, name: string): Promise<string> {
   assert.equal(response.status, 201);
   return ((await response.json()) as { id: string }).id;
 }
+
+export const warning = "This is cleared. Changing it changes your Cleared balance.";
+
+export function confirmations(page: Page) {
+  const prompts = { messages: [] as string[], accept: false };
+  page.on("dialog", async dialog => {
+    prompts.messages.push(dialog.message());
+    if (prompts.accept) await dialog.accept();
+    else await dialog.dismiss();
+  });
+  return prompts;
+}
