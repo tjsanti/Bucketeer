@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Locator } from "playwright-core";
-import { noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { eventually, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 
 const MINUS = "−";
 const compact = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
@@ -96,6 +96,7 @@ test("undoing a transfer's delete restores the other side's own payee and memo a
 
   await page.locator(".rrow", { hasText: "Rainy day" }).click();
   const editor = page.locator("form.edit");
+  page.once("dialog", (dialog) => dialog.accept());
   await editor.getByRole("button", { name: "Delete" }).click();
   await editor.waitFor({ state: "detached" });
   assert.equal(await sideOf(), undefined);
@@ -136,4 +137,39 @@ test("phone: Recent activity fits 390px and the sheet's transfer shows its previ
   assert.equal(compact(await sheet.locator(".xfer-prev").innerText()), "Savings 0.00 → 60.00");
   assert.equal(await noHorizontalScroll(page), true);
   assert.deepEqual(app.pageErrors, []);
+});
+
+test("a transfer cleared only in Checking asks from either register", async (t) => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking, savings } = await household(url);
+  await api(url, "POST", `/api/accounts/${checking.id}/transactions`, {
+    amount: -5000, cleared: true, category: { kind: "transfer", accountId: savings.id },
+  });
+  const messages: string[] = [];
+  page.on("dialog", async (dialog) => {
+    messages.push(dialog.message());
+    await dialog.dismiss();
+  });
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const date = yesterday.toLocaleDateString("sv-SE");
+  for (const account of [savings, checking]) {
+    await page.goto(`${url}/budgets/${budgetId}/accounts/${account.id}`);
+    await ready(page);
+    await page.locator(".rrow").click();
+    const editor = page.locator("form.edit");
+    const amount = editor.getByLabel("Amount");
+    await amount.fill("75");
+    const save = editor.getByRole("button", { name: "Save" });
+    const warning = "This is cleared. Changing it changes your Cleared balance.";
+    await save.click();
+    await eventually(() => assert.deepEqual(messages, [warning]));
+    await amount.fill("50");
+    await editor.getByLabel("Date").fill(date);
+    await save.click();
+    await eventually(() => assert.deepEqual(messages, [warning, warning]));
+    await editor.getByRole("button", { name: "Delete" }).click();
+    await eventually(() => assert.deepEqual(messages, [warning, warning, warning]));
+    messages.length = 0;
+  }
 });

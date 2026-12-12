@@ -420,8 +420,9 @@ export function createRegisterPage(ctx: RegisterContext) {
    * Deletes a transaction (both sides of a transfer) and returns its Undo. Re-adding a transfer re-creates the
    * other side uncleared with no payee and this side's memo, so Undo gives it back its own, read before the delete.
    */
-  async function deleteWithUndo(transaction: RegisterTransaction): Promise<() => Promise<void>> {
+  async function deleteWithUndo(transaction: RegisterTransaction): Promise<(() => Promise<void>) | undefined> {
     const partner = await partnerOf(transaction);
+    if ((transaction.cleared || partner?.cleared) && !confirmClearedChange()) return;
     const snapshot = await client.deleteTransaction(transaction.id, ctx.month);
     editing = null;
     if (!ctx.refresh(snapshot)) {
@@ -437,6 +438,16 @@ export function createRegisterPage(ctx: RegisterContext) {
       highlight(back.id);
       ctx.refresh(back.snapshot);
     };
+  }
+
+  function confirmClearedChange(): boolean {
+    return window.confirm("This is cleared. Changing it changes your Cleared balance.");
+  }
+
+  async function confirmEdit(transaction: RegisterTransaction, changes: TransactionEditInput): Promise<boolean> {
+    if (changes.amount === undefined && changes.date === undefined) return true;
+    const cleared = transaction.cleared || (await partnerOf(transaction))?.cleared;
+    return !cleared || confirmClearedChange();
   }
 
   function showEdit({ snapshot, ...saved }: SavedTransaction): void {
@@ -537,6 +548,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     }
     await busy(form, async () => {
       try {
+        if (!await confirmEdit(transaction, changes)) return;
         const saved = await client.editTransaction(transaction.id, changes, ctx.month);
         editing = null;
         showEdit(saved);
@@ -553,6 +565,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     await busy(form, async () => {
       try {
         const undo = await deleteWithUndo(transaction);
+        if (!undo) return;
         entryDraft.payee.focus();
         snack(`Deleted ${describe(transaction)}.`, undo);
       } catch (error) {
@@ -667,6 +680,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       draft.clearMarks();
       const { changes, previous } = diff(existing, draft.read());
       if (Object.keys(changes).length) {
+        if (!await confirmEdit(existing, changes)) return;
         const saved = await client.editTransaction(existing.id, changes, ctx.month);
         showEdit(saved);
         snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
@@ -681,6 +695,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     secondary.addEventListener("click", () => run(async () => {
       if (!transaction) return saveNew(true);
       const undo = await deleteWithUndo(transaction);
+      if (!undo) return;
       dialog.close();
       snack(`Deleted ${describe(transaction)}.`, undo);
     }));

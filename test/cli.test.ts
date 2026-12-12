@@ -378,10 +378,10 @@ test("CLI tx and ready commands record income with dollars, tab-separated text a
     assert.deepEqual(listed.transactions.map((row: { amount: number; runningBalance: number }) => [row.amount, row.runningBalance]), [[5_000, 305_000], [200_000, 300_000]]);
     assert.deepEqual(await json("ready", "--budget", budget.id), { readyToAssign: 263_791 });
 
-    assert.equal((await json("tx", "edit", bonusId, "--uncleared")).cleared, false);
     const edited = await cli("tx", "edit", bonusId, "--amount", "75.5", "--memo", "Store credit");
-    assert.deepEqual(edited, { code: 0, stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t75.50\t3,075.50\tuncleared`, stderr: "" });
-    assert.equal((await json("tx", "edit", bonusId, "--income", "--payee", "")).payee, "");
+    assert.deepEqual(edited, { code: 0, stdout: `${bonusId}\t2026-11-20\tRefund\tIncome\t75.50\t3,075.50\tcleared`, stderr: "" });
+    assert.equal((await json("tx", "edit", bonusId, "--uncleared")).cleared, false);
+    assert.equal((await json("tx", "edit", bonusId, "--income", "--payee", "", "--cleared")).payee, "");
     assert.deepEqual(await json("tx", "delete", bonusId), { id: bonusId, deleted: true });
     assert.deepEqual(await cli("tx", "delete", paycheck.id), { code: 0, stdout: `Deleted transaction ${paycheck.id}.`, stderr: "" });
     assert.deepEqual(await json("ready", "--budget", budget.id), { readyToAssign: 58_791 });

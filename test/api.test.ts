@@ -362,7 +362,7 @@ test("HTTP exposes an account's transactions and Ready to assign, with status co
     const path = `/api/transactions/${bonus.id}?registerMonth=`;
     assert.deepEqual(await statuses(path + "bad", "DELETE"), [400, "invalid_input"]);
     assert.equal((await client.openTransaction(bonus.id)).amount, 6_000, "A bad month rolls the write back.");
-    const moved = await send(path + "2026-11", "PATCH", { date: "2026-10-20" });
+    const moved = await send(path + "2026-11", "PATCH", { date: "2026-10-20", cleared: true });
     const { snapshot } = await moved.json();
     assert.deepEqual(snapshot.register, { balance: 306_000, transactions: [{ ...paycheck, runningBalance: 306_000 }] });
     assert.deepEqual(snapshot.accounts, await client.listAccounts(budget.id));

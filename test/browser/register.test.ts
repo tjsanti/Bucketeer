@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import type { Locator } from "playwright-core";
 import { eventually, failRefresh, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 
@@ -462,4 +462,110 @@ test("ticking a register row saves both ways without opening the editor", async 
     await ready(page);
     assert.equal(await tick.isChecked(), cleared);
   }
+});
+
+async function openClearedBonus(t: TestContext, width: number) {
+  const { page, url } = await openApp(t, { width });
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, {
+    payee: "Bonus", amount: 5000, cleared: true, category: { kind: "income" },
+  });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  return page;
+}
+
+const warning = "This is cleared. Changing it changes your Cleared balance.";
+for (const width of [1280, 390]) {
+  test(`cleared amount and date changes require confirmation at ${width}px`, async (t) => {
+    const page = await openClearedBonus(t, width);
+    const row = page.locator(".rrow");
+    const editor = page.locator("form.edit, .tx-sheet");
+    const save = editor.getByRole("button", { name: "Save", exact: true });
+    const messages: string[] = [];
+    let accept = false;
+    page.on("dialog", async (dialog) => {
+      messages.push(dialog.message());
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+    });
+    for (const [field, value] of [["Amount", "75"], ["Date", iso(localDate(1))]] as const) {
+      await row.click();
+      await editor.getByLabel(field).fill(value);
+      accept = false;
+      await save.click();
+      assert.deepEqual(messages.splice(0), [warning]);
+      await page.reload();
+      await ready(page);
+      assert.match(await row.innerText(), field === "Amount" ? /50\.00/ : /75\.00/);
+      await row.click();
+      assert.equal(await editor.getByLabel("Date").inputValue(), today());
+      await editor.getByLabel(field).fill(value);
+      accept = true;
+      await save.click();
+      await editor.waitFor({ state: "detached" });
+      assert.deepEqual(messages.splice(0), [warning]);
+    }
+    if (localDate().getDate() === 1) await row.waitFor({ state: "detached" });
+    else {
+      await row.click();
+      assert.equal(await editor.getByLabel("Date").inputValue(), iso(localDate(1)));
+    }
+  });
+
+  test(`cleared delete can be cancelled, confirmed and undone at ${width}px`, async (t) => {
+    const page = await openClearedBonus(t, width);
+    const row = page.locator(".rrow");
+    const remove = page.getByRole("button", { name: "Delete" });
+    await row.click();
+    const messages: string[] = [];
+    page.on("dialog", async (dialog) => {
+      messages.push(dialog.message());
+      if (messages.length === 1) await dialog.dismiss();
+      else await dialog.accept();
+    });
+    await remove.click();
+    assert.deepEqual(messages, [warning]);
+    await page.reload();
+    await ready(page);
+    await row.click();
+    await remove.click();
+    const undo = page.locator("#snack").getByRole("button", { name: "Undo" });
+    await undo.waitFor();
+    assert.deepEqual(messages, [warning, warning]);
+    assert.equal(await row.count(), 0);
+    await undo.click();
+    assert.equal(await row.getByRole("checkbox", { name: "Cleared" }).isChecked(), true);
+  });
+}
+
+test("cleared payee, memo and category edits and uncleared changes save without asking", async (t) => {
+  const page = await openClearedBonus(t, 1280);
+  const messages: string[] = [];
+  page.on("dialog", async (dialog) => {
+    messages.push(dialog.message());
+    await dialog.accept();
+  });
+  const row = page.locator(".rrow");
+  await row.click();
+  const editor = page.locator("form.edit");
+  await editor.getByLabel("Payee").fill("Refund");
+  await editor.getByLabel("Memo").fill("Correction");
+  const category = editor.getByRole("combobox", { name: "Category" });
+  await category.fill("Visa");
+  await category.press("Enter");
+  const save = editor.getByRole("button", { name: "Save" });
+  await save.click();
+  await row.waitFor();
+  assert.deepEqual((await row.getByRole("cell").allInnerTexts()).slice(2, 5), ["Refund", "From Visa", "Correction"]);
+  const tick = row.getByRole("checkbox");
+  await tick.uncheck();
+  await eventually(async () => assert.equal(await tick.isEnabled(), true));
+  await row.click();
+  await editor.getByLabel("Amount").fill("80");
+  await save.click();
+  await row.filter({ hasText: "80.00" }).click();
+  await editor.getByRole("button", { name: "Delete" }).click();
+  await page.locator("#snack-msg", { hasText: "Deleted" }).waitFor();
+  assert.deepEqual(messages, []);
 });
