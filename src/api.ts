@@ -216,7 +216,9 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
     const registerMonth = searchParams.get("registerMonth") ?? undefined;
     const restoreTransfer = /^\/api\/accounts\/([^/]+)\/restore-transfer$/.exec(pathname)?.[1];
     if (restoreTransfer && request.method === "POST") {
-      json(response, 201, core.restoreTransfer(decodeId(restoreTransfer, "Account"), await readJson(request), registerMonth));
+      const restored = core.restoreTransfer(decodeId(restoreTransfer, "Account"), await readJson(request), registerMonth);
+      response.setHeader("location", `/api/transactions/${encodeURIComponent(restored.id)}`);
+      json(response, 201, restored);
       return;
     }
     const accountTransactions = /^\/api\/accounts\/([^/]+)\/transactions$/.exec(pathname)?.[1];

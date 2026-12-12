@@ -214,6 +214,12 @@ test("restoring a deleted transfer saves both sides together, with their own det
     assert.equal(saved.snapshot?.accounts.find(account => account.id === visa.id)?.clearedBalance, -40_709);
     const [other] = core.listTransactions(visa.id).transactions;
     assert.deepEqual([other?.cleared, other?.payee, other?.memo], [true, "Checking", "Received"]);
+    const undo = { category: transfer(visa.id), restorePartner: partner };
+    assert.throws(() => core.editTransaction(saved.id, undo), code("invalid_input"));
+    core.editTransaction(saved.id, { category: { kind: "income" }, amount: 500 });
+    assert.throws(() => core.editTransaction(saved.id, { ...undo, restorePartner: { cleared: true } }), code("invalid_input"));
+    core.editTransaction(saved.id, { ...undo, amount: -500 });
+    assert.equal(core.openAccount(visa.id).clearedBalance, -40_709);
   } finally {
     core.close();
   }

@@ -217,7 +217,7 @@ function createDraft(config: {
     else splits.close();
   });
 
-  const fields: Record<string, HTMLInputElement> = { date, payee, memo, amount, category: picker.input };
+  const fields: Record<string, HTMLInputElement> = { date, payee, memo, amount, cleared, category: picker.input };
   const draft: Draft = {
     date, payee, picker, memo, cleared, amount, splits, preview,
     sign: () => sign,
@@ -416,8 +416,14 @@ export function createRegisterPage(ctx: RegisterContext) {
     });
   }
 
+  function clearBankError(): void {
+    bank.input.removeAttribute("aria-invalid");
+    date.removeAttribute("aria-invalid");
+    if (!note.contains(retry)) setNote(note, null);
+  }
+
   start.addEventListener("click", () => {
-    setNote(note, null);
+    clearBankError();
     bank.input.value = "";
     date.value = ctx.today;
     direction.set("owed");
@@ -433,9 +439,12 @@ export function createRegisterPage(ctx: RegisterContext) {
     loadReconcile();
     bank.input.focus();
   });
-  bank.input.addEventListener("input", updateDifference);
+  bank.input.addEventListener("input", () => {
+    clearBankError();
+    updateDifference();
+  });
   date.addEventListener("input", () => {
-    setNote(note, null);
+    clearBankError();
     if (date.validity.valid && date.value) {
       if (entryDraft.date.value === bankDate) entryDraft.date.value = date.value;
       bankDate = date.value;
@@ -447,7 +456,27 @@ export function createRegisterPage(ctx: RegisterContext) {
     reportFailure(write(async () => {
       if (reconcile.hidden) return;
       if (bank.input.value.trim()) {
-        await client.finishReconcile(account.id, { date: date.value, bankBalance: signedBalance() });
+        let bankBalance;
+        try {
+          bankBalance = signedBalance();
+        } catch (error) {
+          bank.input.setAttribute("aria-invalid", "true");
+          throw error;
+        }
+        const expected = bankBalance - account.clearedBalance;
+        const result = await client.finishReconcile(account.id, { date: date.value, bankBalance }).catch(error => {
+          const field = fieldOf(error);
+          if (field === "date" || field === "amount") (field === "date" ? date : bank.input).setAttribute("aria-invalid", "true");
+          throw error;
+        });
+        // A known gap may be left for later. An unexpected gap deserves a chance to review it.
+        if (result.difference !== 0 && result.difference !== expected) {
+          account = result.account;
+          updateDifference();
+          loadReconcile();
+          setNote(note, "The cleared balance changed. Check the difference or choose Done to stop here.");
+          return;
+        }
       }
       ++listVersion;
       reconcile.hidden = true;
@@ -492,8 +521,10 @@ export function createRegisterPage(ctx: RegisterContext) {
     return result;
   }
 
-  function snack(message: string, undo: () => Promise<void>): void {
-    ctx.snack(message, () => write(undo));
+  function snack(message: string, undo: () => Promise<void | false>): void {
+    ctx.snack(message, () => write(async () => {
+      if (await undo() === false) snack(message, undo);
+    }));
   }
 
   let saving = false;
@@ -516,15 +547,14 @@ export function createRegisterPage(ctx: RegisterContext) {
     return added;
   }
 
-  const undoAdd = (id: string, onSuccess?: () => void) => async () => {
-    if (!await confirmedChange(id)) return;
+  async function undoAdd(id: string): Promise<void | false> {
+    if (!await confirmedChange(id)) return false;
     const snapshot = await client.deleteTransaction(id, ctx.month);
-    ctx.refresh(snapshot);
-    onSuccess?.();
-  };
+    showDeletion(id, snapshot);
+  }
 
   // A tick in another tab may have changed either side since the editor opened.
-  async function confirmedChange(id: string) {
+  async function confirmedChange(id: string, changes?: TransactionEditInput, confirmedAt?: string) {
     const transaction = await client.openTransaction(id);
     const { category } = transaction;
     let partner;
@@ -533,8 +563,17 @@ export function createRegisterPage(ctx: RegisterContext) {
       partner = rows.find(row => row.category.kind === "transfer" && row.category.transferId === category.transferId);
       if (!partner) throw new Error("The transfer changed. Reload and try again.");
     }
-    if ((transaction.cleared || partner?.cleared) && !confirmClearedChange()) return;
-    return { transaction, partner };
+    const changesBoth = !changes || changes.amount !== undefined || changes.date !== undefined;
+    const removesPartner = partner && changes?.category && !sameCategory(category, changes.category);
+    const affected = (changesBoth && transaction.cleared) || ((changesBoth || removesPartner) && partner?.cleared);
+    const alreadyConfirmed = confirmedAt === transaction.updatedAt && (!partner || partner.updatedAt === confirmedAt);
+    if (affected && !alreadyConfirmed && !confirmClearedChange()) return;
+    return { transaction, partner, confirmed: !!affected };
+  }
+
+  function showDeletion(id: string, snapshot: RegisterSnapshot | undefined): void {
+    transactions = transactions.filter(row => row.id !== id);
+    if (!ctx.refresh(snapshot)) paint();
   }
 
   async function deleteWithUndo(row: RegisterTransaction): Promise<(() => Promise<void>) | undefined> {
@@ -543,10 +582,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     const { transaction, partner } = current;
     const snapshot = await client.deleteTransaction(transaction.id, ctx.month);
     editing = null;
-    if (!ctx.refresh(snapshot)) {
-      transactions = transactions.filter((row) => row.id !== transaction.id);
-      paint();
-    }
+    showDeletion(transaction.id, snapshot);
     return async () => {
       const back = partner
         ? await client.restoreTransfer(transaction.accountId, fieldsOf(transaction), {
@@ -562,25 +598,28 @@ export function createRegisterPage(ctx: RegisterContext) {
     return window.confirm("This is cleared. Changing it changes your Cleared balance.");
   }
 
-  async function confirmEdit(id: string, changes: TransactionEditInput): Promise<boolean> {
-    if (changes.amount === undefined && changes.date === undefined) return true;
-    return !!await confirmedChange(id);
+  async function saveChanges(id: string, changes: TransactionEditInput, previous: TransactionEditInput) {
+    const current = await confirmedChange(id, changes);
+    if (!current) return;
+    const partner = previous.category?.kind === "transfer" ? current.partner : undefined;
+    const restorePartner = partner && { cleared: partner.cleared, payee: partner.payee, memo: partner.memo };
+    const saved = await client.editTransaction(id, changes, ctx.month);
+    const undo = async (): Promise<void | false> => {
+      if (!await confirmedChange(id, previous, current.confirmed ? saved.updatedAt : undefined)) return false;
+      showEdit(await client.editTransaction(id, restorePartner ? { ...previous, restorePartner } : previous, ctx.month));
+    };
+    return { saved, undo };
   }
 
   function showEdit({ snapshot, ...saved }: SavedTransaction): void {
     highlight(saved.id);
-    if (ctx.refresh(snapshot)) return;
-    // Even if the register itself is undrawable, the write confirmed the edited fields.
-    transactions = saved.date.startsWith(ctx.month)
-      ? transactions.map((row) => row.id === saved.id ? { ...row, ...saved } : row)
-      : transactions.filter((row) => row.id !== saved.id);
-    paint();
+    // A month snapshot cannot replace the cross-month list. Apply the confirmed edit before the next read.
+    const visible = reconcile.hidden ? saved.date.startsWith(ctx.month) : !saved.cleared && saved.date <= date.value;
+    transactions = visible
+      ? transactions.map(row => row.id === saved.id ? { ...row, ...saved } : row)
+      : transactions.filter(row => row.id !== saved.id);
+    if (!ctx.refresh(snapshot)) paint();
   }
-
-  const undoEdit = (id: string, previous: TransactionEditInput) => async () => {
-    if (!await confirmEdit(id, previous)) return;
-    showEdit(await client.editTransaction(id, previous, ctx.month));
-  };
 
   async function saveEntry(): Promise<void> {
     entryDraft.clearMarks();
@@ -598,7 +637,7 @@ export function createRegisterPage(ctx: RegisterContext) {
         const added = await add(date ? values : rest);
         entryDraft.load(null, true);
         entryDraft.payee.focus();
-        snack(`Added ${describe(added)}.`, undoAdd(added.id));
+        snack(`Added ${describe(added)}.`, () => undoAdd(added.id));
       } catch (error) {
         showError(entryDraft, error);
       }
@@ -666,12 +705,13 @@ export function createRegisterPage(ctx: RegisterContext) {
     }
     await busy(form, async () => {
       try {
-        if (!await confirmEdit(transaction.id, changes)) return;
-        const saved = await client.editTransaction(transaction.id, changes, ctx.month);
+        const result = await saveChanges(transaction.id, changes, previous);
+        if (!result) return;
+        const { saved, undo } = result;
         editing = null;
         showEdit(saved);
         body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(saved.id)}"]`)?.focus();
-        snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
+        snack(`Saved ${describe(saved)}.`, undo);
       } catch (error) {
         showError(draft, error);
       }
@@ -779,17 +819,18 @@ export function createRegisterPage(ctx: RegisterContext) {
       lastSaved = describe(added);
       if (close) {
         dialog.close();
-        snack(`Added ${lastSaved}.`, undoAdd(added.id));
+        snack(`Added ${lastSaved}.`, () => undoAdd(added.id));
         return;
       }
       // Ready for the next one: the date, account and cleared state stay.
       draft.load(null, true);
       draft.date.value = values.date;
       draft.cleared.checked = values.cleared;
-      setStatus("ok", `Added ${lastSaved}.`, undoAdd(added.id, () => {
+      setStatus("ok", `Added ${lastSaved}.`, async () => {
+        if (await undoAdd(added.id) === false) return;
         setStatus("ok", `Undid ${lastSaved}.`);
         draft.amount.focus();
-      }));
+      });
       draft.amount.focus();
     }
 
@@ -797,10 +838,11 @@ export function createRegisterPage(ctx: RegisterContext) {
       draft.clearMarks();
       const { changes, previous } = diff(existing, draft.read());
       if (Object.keys(changes).length) {
-        if (!await confirmEdit(existing.id, changes)) return;
-        const saved = await client.editTransaction(existing.id, changes, ctx.month);
+        const result = await saveChanges(existing.id, changes, previous);
+        if (!result) return;
+        const { saved, undo } = result;
         showEdit(saved);
-        snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));
+        snack(`Saved ${describe(saved)}.`, undo);
       }
       dialog.close();
     }
@@ -837,16 +879,23 @@ export function createRegisterPage(ctx: RegisterContext) {
     const name = category.kind === "transfer" ? transferLabel(category.accountId, transaction.amount, accounts) : categoryLabel(category, table);
     const sub = el("span", { class: "sub" }, el("span", { class: "st" }, `${name} · ${shortDate(transaction.date)}`));
     const tick = el("input", { type: "checkbox", class: "clear-tick", "aria-label": "Cleared", checked: transaction.cleared });
-    tick.addEventListener("click", (event) => event.stopPropagation());
+    tick.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (tick.hasAttribute("aria-disabled")) event.preventDefault();
+    });
     tick.addEventListener("change", () => {
       const cleared = tick.checked;
-      tick.disabled = true;
+      const offerUndo = !reconcile.hidden && cleared;
+      tick.setAttribute("aria-disabled", "true");
       setNote(note, null);
       reportFailure(write(async () => {
         showEdit(await client.editTransaction(transaction.id, { cleared }, ctx.month));
+        if (offerUndo) snack(`Cleared ${describe(transaction)}.`, async () => {
+          showEdit(await client.editTransaction(transaction.id, { cleared: false }, ctx.month));
+        });
       }), (message) => {
         tick.checked = transaction.cleared;
-        tick.disabled = false;
+        tick.removeAttribute("aria-disabled");
         setNote(note, message);
       });
     });
@@ -883,6 +932,20 @@ export function createRegisterPage(ctx: RegisterContext) {
   function paint(next = rows()): void {
     // The follow-up read usually confirms the write without changing any visible rows.
     if (next.length === body.childElementCount && next.every((row, index) => row.isEqualNode(body.children.item(index)))) return;
+    const focused = document.activeElement;
+    const row = focused?.closest<HTMLElement>(".rrow");
+    const tick = focused?.matches(".clear-tick");
+    const index = row && row.parentNode === body ? Array.from(body.children).indexOf(row) : -1;
+    replaceRows(next);
+    if (index < 0 || !row || focused?.isConnected) return;
+    const same = next.find(item => item.dataset.id === row.dataset.id);
+    if (tick) {
+      const target = same ?? next[Math.min(index, next.length - 1)];
+      (target?.querySelector<HTMLElement>(".clear-tick") ?? (reconcile.hidden ? start : done)).focus();
+    } else if (focused === row) same?.focus({ preventScroll: true });
+  }
+
+  function replaceRows(next: HTMLElement[]): void {
     const editor = editing?.node;
     if (!editor || editor.parentNode !== body) {
       body.replaceChildren(...next);
@@ -938,10 +1001,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       cleared.textContent = built.cleared;
       uncleared.textContent = String(account.unclearedCount);
       payeeList.replaceChildren(...built.options);
-      const focused = document.activeElement;
-      const rowId = focused instanceof HTMLElement && focused.parentNode === body ? focused.dataset.id : undefined;
       paint(built.rows);
-      if (rowId) body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(rowId)}"]`)?.focus({ preventScroll: true });
       end.replaceChildren(...built.ends);
     },
     refreshWarning(state: "retrying" | "failed" | "clear"): void {

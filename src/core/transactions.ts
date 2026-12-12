@@ -1,7 +1,7 @@
 // Transaction input rules. Rules that need the database or the clock (dates, closed accounts) live in index.ts.
 import { MAX_CENTS } from "./accounts.js";
 import { BudgetError } from "./types.js";
-import type { BudgetErrorField, CategoryInput, SplitLine, TransactionEditInput } from "./types.js";
+import type { BudgetErrorField, CategoryInput, SplitLine } from "./types.js";
 
 export const MAX_PAYEE_LENGTH = 120;
 export const MAX_MEMO_LENGTH = 500;
@@ -119,10 +119,12 @@ export function readNewTransaction(input: unknown): TransactionFields & { amount
   return readFields(fields) as TransactionFields & { amount: number; category: CategoryInput };
 }
 
-export function readTransactionEdit(input: unknown): TransactionEditInput {
-  const edit = readFields(readObject(input));
+export function readTransactionEdit(input: unknown) {
+  const { restorePartner, ...fields } = asObject(input);
+  const edit = readFields(readObject(fields));
   if (Object.keys(edit).length === 0) invalid("Provide a date, payee, memo, amount, category or cleared state to change.");
-  return edit;
+  if (restorePartner !== undefined && edit.category?.kind !== "transfer") invalid("Only a transfer can restore its other side.", "category");
+  return { edit, restorePartner: restorePartner === undefined ? undefined : readPartner(restorePartner) };
 }
 
 /** The rules between amount and category, checked on the transaction as it will be saved. */
@@ -141,14 +143,21 @@ export function assertConsistent(transaction: { amount: number; category: Catego
 export function readTransferRestore(input: unknown) {
   const fields = asObject(input);
   const transaction = readNewTransaction(fields.transaction);
-  const partner = asObject(fields.partner);
-  if (Object.keys(fields).sort().join() !== "partner,transaction" || transaction.category.kind !== "transfer"
-    || Object.keys(partner).sort().join() !== "cleared,memo,payee" || typeof partner.cleared !== "boolean") {
+
+  if (Object.keys(fields).sort().join() !== "partner,transaction" || transaction.category.kind !== "transfer") {
     invalid("Provide a transfer and its other side's cleared state, payee and memo.");
   }
-  return { transaction, partner: {
+  return { transaction, partner: readPartner(fields.partner) };
+}
+
+function readPartner(input: unknown) {
+  const partner = asObject(input);
+  if (Object.keys(partner).sort().join() !== "cleared,memo,payee" || typeof partner.cleared !== "boolean") {
+    invalid("Provide a transfer and its other side's cleared state, payee and memo.");
+  }
+  return {
     cleared: partner.cleared,
     payee: readText(partner.payee, MAX_PAYEE_LENGTH, "Payee"),
     memo: readText(partner.memo, MAX_MEMO_LENGTH, "Memo"),
-  } };
+  };
 }

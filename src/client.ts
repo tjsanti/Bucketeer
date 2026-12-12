@@ -90,7 +90,7 @@ export function createClient(baseUrl: string) {
     restoreTransfer: (accountId: string, transaction: NewTransactionInput, partner: Pick<Transaction, "cleared" | "payee" | "memo">, month?: string) =>
       request<SavedTransaction>(`${account(accountId)}/restore-transfer${registerQuery(month)}`, send("POST", { transaction, partner })),
     openTransaction: (id: string) => request<Transaction>(transaction(id)),
-    editTransaction: (id: string, input: TransactionEditInput, month?: string) =>
+    editTransaction: (id: string, input: TransactionEditInput & { restorePartner?: Pick<Transaction, "cleared" | "payee" | "memo"> }, month?: string) =>
       request<SavedTransaction>(transaction(id) + registerQuery(month), send("PATCH", input)),
     deleteTransaction: (id: string, month?: string) =>
       request<RegisterSnapshot | undefined>(transaction(id) + registerQuery(month), send("DELETE")),

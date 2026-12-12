@@ -16,6 +16,7 @@ function localDate(daysAgo = 0): Date {
 }
 const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const today = () => iso(localDate());
+const todayLabel = () => localDate().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 // Up to six days back stays inside this month, which the register shows, and sorts no later than today.
 const back = Math.min(6, new Date().getDate() - 1);
 const earlier = iso(localDate(back));
@@ -452,11 +453,12 @@ test("ticking a register row saves both ways without opening the editor", async 
   const tick = page.getByRole("row").getByRole("checkbox", { name: "Cleared" });
   for (const cleared of [true, false]) {
     assert.equal(await tick.isChecked(), !cleared);
-    await tick.click();
+    await tick.press("Space");
     await eventually(async () => {
       assert.equal(await page.locator("form.edit").count(), 0);
       assert.equal(await tick.isEnabled(), true);
       assert.equal(await tick.isChecked(), cleared);
+      assert.ok(await tick.evaluate(node => node === document.activeElement));
       assert.equal(compact(await page.locator(".acct-summary").innerText()),
         cleared ? "Balance $1,005.00 Cleared $1,005.00 Uncleared 0 Reconcile" : "Balance $1,005.00 Cleared $1,000.00 Uncleared 1 Reconcile");
     });
@@ -542,6 +544,24 @@ for (const width of [1280, 390]) {
   });
 }
 
+test("Undo of a just-confirmed cleared edit needs no second confirmation", async t => {
+  const page = await openClearedBonus(t, 1280);
+  const messages: string[] = [];
+  page.on("dialog", async dialog => {
+    messages.push(dialog.message());
+    await dialog.accept();
+  });
+  const row = page.locator(".rrow");
+  await row.click();
+  const editor = page.locator("form.edit");
+  await editor.getByLabel("Amount").fill("75");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await row.filter({ hasText: "75.00" }).waitFor();
+  await page.locator("#snack").getByRole("button", { name: "Undo" }).click();
+  await row.filter({ hasText: "50.00" }).waitFor();
+  assert.equal(messages.length, 1);
+});
+
 test("cleared payee, memo and category edits and uncleared changes save without asking", async (t) => {
   const page = await openClearedBonus(t, 1280);
   const messages: string[] = [];
@@ -612,7 +632,7 @@ test("Reconcile compares across months, keeps ticks and only records a match", a
   await start.waitFor();
   await page.goto(`${app.url}/budgets/${budgetId}/accounts`);
   await ready(page);
-  assert.match(await page.locator(".orow").first().innerText(), new RegExp(today()));
+  assert.match(await page.locator(".orow").first().innerText(), new RegExp(todayLabel()));
 });
 
 test("phone Reconcile signs card balances and keeps New transaction and editing within reach", async (t) => {
@@ -650,7 +670,7 @@ test("phone Reconcile signs card balances and keeps New transaction and editing 
   await page.getByRole("button", { name: "Reconcile" }).waitFor();
   await page.goto(`${app.url}/budgets/${budgetId}/accounts`);
   await ready(page);
-  assert.ok(compact(await page.locator(".orow", { hasText: "Visa" }).innerText()).includes("Last reconciled date " + today()));
+  assert.ok(compact(await page.locator(".orow", { hasText: "Visa" }).innerText()).includes("Last reconciled date " + todayLabel()));
 });
 
 test("Reconcile lets the owner retry failed reads and Done without losing the bank balance", async (t) => {
@@ -675,13 +695,51 @@ test("Reconcile lets the owner retry failed reads and Done without losing the ba
   const done = page.getByRole("button", { name: "Done", exact: true });
   await done.click();
   await page.getByText(/starting date through today/).waitFor();
-  assert.equal(await bank.inputValue(), "1000");
+  assert.equal(await date.getAttribute("aria-invalid"), "true");
   await date.fill(today());
+  assert.equal(await date.getAttribute("aria-invalid"), null);
+  await bank.fill("1.999");
+  await done.click();
+  await eventually(async () => assert.equal(await bank.getAttribute("aria-invalid"), "true"));
+  await bank.fill("1000");
+  assert.equal(await bank.getAttribute("aria-invalid"), null);
+
   // A deposit clears on another device while the page still shows a match.
   await post(app.url, `/api/accounts/${checking.id}/transactions`, { amount: 100, category: { kind: "income" }, cleared: true });
+  await done.click();
+  await eventually(async () => assert.match(await page.locator(".difference").innerText(), /−\$1\.00/));
+  await page.getByText(/balance changed/i).waitFor();
+  assert.equal(await bank.inputValue(), "1000");
   await done.click();
   await page.getByRole("button", { name: "Reconcile" }).waitFor();
   await page.goto(`${app.url}/budgets/${budgetId}/accounts`);
   await ready(page);
   assert.equal(await page.locator(".orow").first().locator(".matched").innerText(), "—");
+});
+
+test("Reconcile removes the ticked row before a slow read, moves focus and offers Undo", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  for (const payee of ["First", "Second"]) {
+    await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 500, category: { kind: "income" }, payee });
+  }
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  await page.getByRole("button", { name: "Reconcile" }).click();
+  const rows = page.locator(".rrow");
+  await rows.nth(1).waitFor();
+  const original = await rows.locator(".pn").allInnerTexts();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/reconcile**", async route => { await gate; await route.continue(); });
+  try {
+    await rows.first().getByRole("checkbox").press("Space");
+    await page.getByText("$1,005.00", { exact: true }).waitFor();
+    assert.deepEqual(await rows.locator(".pn").allInnerTexts(), original.slice(1));
+    assert.ok(await rows.getByRole("checkbox").evaluate(node => node === document.activeElement));
+  } finally {
+    release();
+  }
+  await page.locator("#snack").getByRole("button", { name: "Undo" }).click();
+  await eventually(async () => assert.deepEqual(await rows.locator(".pn").allInnerTexts(), original));
 });

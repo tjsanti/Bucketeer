@@ -717,6 +717,10 @@ test("account figures stay separate and readable with long balances across break
     await openAt(page, `${url}/budgets/${budgetId}/accounts`, { width, height: 844 });
     const row = page.locator(".orow", { hasText: "Everyday Checking" });
     const figures = row.locator("td.num");
+    if (width >= 761) {
+      const lines = await row.locator(".aname a").evaluate(link => link.getClientRects().length);
+      assert.ok(lines <= 2, `account name takes ${lines} lines at ${width}px`);
+    }
     assert.equal(await figures.count(), 4);
     for (const [index, figure] of (await figures.all()).entries()) await assertFullText(figure, `account figure ${index} at ${width}px`);
     assert.ok(apart(await box(figures.nth(0)), await box(figures.nth(1))), `cleared and uncleared at ${width}px`);

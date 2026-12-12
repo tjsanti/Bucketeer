@@ -37,6 +37,16 @@ test("HTTP takes transfers and lists the budget's recent activity, honouring its
     await assert.rejects(client.addTransaction(checking.id, { amount: -100, category: { kind: "transfer", accountId: checking.id } }), { code: "invalid_input" });
     await client.deleteTransaction(payment.id);
     assert.equal((await client.openAccount(visa.id)).balance, -41_209);
+    const restored = await fetch(`${url}/api/accounts/${checking.id}/restore-transfer`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        transaction: { amount: -41_209, category: { kind: "transfer", accountId: visa.id } },
+        partner: { cleared: true, payee: "Card payment", memo: "November" },
+      }),
+    });
+    assert.equal(restored.status, 201);
+    assert.equal(restored.headers.get("location"), `/api/transactions/${(await restored.json()).id}`);
+    assert.equal((await client.openAccount(visa.id)).clearedBalance, 0);
   } finally {
     server.close();
     core.close();

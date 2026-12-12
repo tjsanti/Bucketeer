@@ -574,6 +574,11 @@ main { padding: var(--s-8) var(--s-10) var(--s-16); min-width: 0; max-width: 110
 .otable .uncleared { width: 132px; }
 .otable .bal { width: 160px; padding-inline: 8px; text-align: right; background: var(--avail-col); font-weight: var(--fw-bold); }
 .otable .go { width: 56px; padding: 0 var(--s-3) 0 0; text-align: center; }
+@media (min-width: 761px) {
+  .otable :is(.cleared, .bal) { padding-inline: 6px; }
+  .otable .matched { width: min(16%, 160px); padding-inline: 4px; }
+  .otable .uncleared { width: min(12%, 132px); padding-inline: 6px; }
+}
 .otable thead th { height: 40px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-muted); letter-spacing: .02em; border-bottom: 1px solid var(--border-strong); }
 .otable thead th.bal { color: var(--text); }
 .otable .orow { height: var(--row-h); cursor: pointer; }

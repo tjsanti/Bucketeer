@@ -24,8 +24,8 @@ export interface AccountsContext {
 
 const typeOptions = [["checking", "Checking"], ["savings", "Savings"], ["credit-card", "Credit card"], ["cash", "Cash"]] as const;
 
-const closedDate = (iso: string | null) => iso
-  ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+const accountDate = (iso: string | null) => iso
+  ? new Date(iso.length === 10 ? iso + "T00:00:00" : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
   : "";
 
 export function createAccountsPage(ctx: AccountsContext) {
@@ -163,7 +163,7 @@ export function createAccountsPage(ctx: AccountsContext) {
         el("th", { scope: "row", class: "aname" }, routeLink(el("a", { href: accountPath(budget.id, account.id) }, account.name), ctx.navigate)),
         el("td", { class: "cleared num" }, el("span", {}, "Cleared "), formatMoney(figures.clearedBalance)),
         el("td", { class: "uncleared num" }, el("span", {}, "Uncleared "), String(figures.unclearedCount)),
-        el("td", { class: "matched num" }, el("span", {}, "Last reconciled date "), figures.lastReconciledDate ?? "—"),
+        el("td", { class: "matched num" }, el("span", {}, "Last reconciled date "), accountDate(figures.lastReconciledDate) || "—"),
         el("td", { class: "bal num" }, formatMoney(figures.balance)),
         el("td", { class: "go" }, edit));
       row.addEventListener("click", (event) => {
@@ -192,7 +192,7 @@ export function createAccountsPage(ctx: AccountsContext) {
       button.addEventListener("click", () => reportFailure(reopen(account, button), note));
       return el("li", {},
         el("span", { class: "cname" }, account.name),
-        el("span", { class: "cmeta num" }, `Closed ${closedDate(account.closedAt)} · ${formatMoney(account.balance)}`),
+        el("span", { class: "cmeta num" }, `Closed ${accountDate(account.closedAt)} · ${formatMoney(account.balance)}`),
         button);
     }));
     const details = el("details", { class: "closed", open: closedOpen }, el("summary", {}, `Closed accounts · ${closed.length}`, icon("down", "sm")), list);

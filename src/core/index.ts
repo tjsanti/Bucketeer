@@ -754,7 +754,7 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
     // A transfer edit carries the date and amount to the other side (whose account must then be open too);
     // the payee and memo stay this side's own. Refiling to or from a transfer creates or deletes the other side.
     editTransaction(id: string, input: unknown, registerMonth?: string): SavedTransaction {
-      const edit = readTransactionEdit(input);
+      const { edit, restorePartner } = readTransactionEdit(input);
       return transaction(() => {
         const existing = openTransaction(id);
         const account = openAccount(existing.accountId);
@@ -766,17 +766,18 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
         assertArchivedKept(existing, next);
         const otherId = transferAccountOf(next.category);
         const sameTransfer = otherId !== null && transferAccountOf(existing.category) === otherId;
+        if (sameTransfer && restorePartner) throw new BudgetError("invalid_input", "This transfer already has that other side.", "category");
         if (otherId && !sameTransfer) assertTransferTarget(account, otherId);
         const partner = partnerOf(existing);
         // Money leaves the old other account when the pair's amount changes, it moves away, or it's removed.
         if (partner && (next.amount !== existing.amount || !sameTransfer)) assertOpen(openAccount(partner.accountId));
         const now = timestamp();
         const transferId = !otherId ? null : partner && existing.category.kind === "transfer" ? existing.category.transferId : randomUUID();
-        if (partner && !otherId) deleteTransactionRow.run(partner.id);
+        if (partner && (!otherId || restorePartner)) deleteTransactionRow.run(partner.id);
         updateTransaction.run(Number(next.cleared), next.date, next.payee, next.memo, next.amount, next.category.kind, bucketIdOf(next.category), otherId, transferId, now, id);
         writeLines(id, next.category);
-        if (partner && otherId) updatePartner.run(otherId, Number(sameTransfer && partner.cleared), next.date, -next.amount, now, partner.id);
-        if (!partner && transferId) insertPartner(account, next, transferId, now);
+        if (transferId && (!partner || restorePartner)) insertPartner(account, next, transferId, now, restorePartner);
+        else if (partner && otherId) updatePartner.run(otherId, Number(sameTransfer && partner.cleared), next.date, -next.amount, now, partner.id);
         return savedTransaction(id, account, registerMonth);
       });
     },
