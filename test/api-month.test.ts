@@ -23,7 +23,13 @@ test("HTTP exposes the month range with today, account months and month-end bala
     // With the range comes the server's today, which new transactions default to (ADR-0007).
     assert.deepEqual(await client.monthRange(budget.id), { first: "2025-11", current: "2026-11", last: "2027-11", today: "2026-11-20" });
     assert.deepEqual(await client.accountMonth(checking.id, "2026-10"), { balance: 120_000, transactions: [{ ...october, runningBalance: 120_000 }] });
-    assert.deepEqual(await client.accountBalances(budget.id, "2026-10"), { [checking.id]: { balance: 120_000, clearedBalance: 105_000, unclearedCount: 1 } });
+    assert.deepEqual(await client.accountBalances(budget.id, "2026-10"), { [checking.id]: { balance: 120_000, clearedBalance: 105_000, unclearedCount: 1, lastReconciledDate: null } });
+
+    const pending = await client.reconcileTransactions(checking.id, "2026-11-20");
+    assert.deepEqual(pending.transactions.map(row => row.id), [october.id]);
+    await assert.rejects(client.finishReconcile(checking.id, { date: "2026-11-21", bankBalance: 105_000 }), { code: "invalid_input", field: "date" });
+    const match = await client.finishReconcile(checking.id, { date: "2026-11-20", bankBalance: 105_000 });
+    assert.equal(match.account.lastReconciledDate, "2026-11-20");
 
     await assert.rejects(client.monthRange("missing"), { code: "not_found" });
     await assert.rejects(client.accountMonth(checking.id, "2030-01"), { code: "invalid_input", field: "month" });

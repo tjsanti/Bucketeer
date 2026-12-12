@@ -30,6 +30,7 @@ export interface Account {
   balance: number;
   clearedBalance: number;
   unclearedCount: number;
+  lastReconciledDate: string | null;
   order: number;
   closed: boolean;
   closedAt: string | null;

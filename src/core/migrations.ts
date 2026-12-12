@@ -123,6 +123,8 @@ const migrations: readonly string[] = [
   `,
   // 4: existing transactions start uncleared.
   `ALTER TABLE transactions ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0 CHECK(cleared IN (0, 1));`,
+  // 5: only the date of the last match is kept.
+  `ALTER TABLE accounts ADD COLUMN last_reconciled_date TEXT;`,
 ];
 
 export const LATEST_VERSION = migrations.length;

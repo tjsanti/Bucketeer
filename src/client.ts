@@ -80,6 +80,10 @@ export function createClient(baseUrl: string) {
     payees: (budgetId: string) => request<PayeeHistory[]>(`${budgetPath(budgetId)}/payees`),
     readyToAssign: (budgetId: string) => request<{ readyToAssign: number }>(`${budgetPath(budgetId)}/ready-to-assign`),
     recentTransactions: (budgetId: string, limit: number) => request<Transaction[]>(`${budgetPath(budgetId)}/transactions?limit=${limit}`),
+    reconcileTransactions: (accountId: string, date: string) =>
+      request<{ transactions: RegisterTransaction[] }>(`${account(accountId)}/reconcile?date=${encodeURIComponent(date)}`),
+    finishReconcile: (accountId: string, input: { date: string; bankBalance: number }) =>
+      request<{ difference: number; account: Account }>(`${account(accountId)}/reconcile`, send("POST", input)),
     listTransactions: (accountId: string) => request<{ transactions: RegisterTransaction[] }>(`${account(accountId)}/transactions`),
     addTransaction: (accountId: string, input: NewTransactionInput, month?: string) =>
       request<SavedTransaction>(`${account(accountId)}/transactions${registerQuery(month)}`, send("POST", input)),

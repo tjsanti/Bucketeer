@@ -693,3 +693,17 @@ test("the sideways-scroll check fails on a page wider than a touch phone's windo
   assert.equal(await noHorizontalScroll(page), false);
   assert.deepEqual(app.pageErrors, []);
 });
+
+test("Reconcile keeps card controls and the full difference readable across breakpoints", async (t) => {
+  const { page, url } = await openApp(t, { touch: true });
+  const { budgetId, card } = await household(url);
+  await openAt(page, `${url}/budgets/${budgetId}/accounts/${card.id}`, { width: 390, height: 844 });
+  await page.getByRole("button", { name: "Reconcile" }).click();
+  await page.getByLabel("Bank balance", { exact: true }).fill("999999999.99");
+  for (const width of touchWidths) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.equal(await noHorizontalScroll(page), true, `at ${width}px`);
+    await assertFullText(page.locator(".difference"), `difference at ${width}px`);
+    await assertFullText(page.getByRole("radiogroup", { name: "Card balance" }), `card controls at ${width}px`);
+  }
+});

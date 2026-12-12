@@ -71,7 +71,7 @@ test("accounts can be added, edited, closed, undone and reopened", { timeout: 60
   assert.equal(compact(await sidebar.locator("li.total").innerText()), "Total $587.91");
   assert.deepEqual(await table.locator("tbody tr").evaluateAll((rows) => rows.map((row) => [row.querySelector("th")?.textContent, row.querySelector("td.bal")?.textContent])), [["Checking", "1,000.00"], ["Credit card", `${MINUS}412.09`], ["Cash", "0.00"]]);
   assert.equal(await table.locator("tfoot td.bal").textContent(), "$587.91");
-  assert.deepEqual(await table.locator("thead th").allInnerTexts(), ["Account", "Cleared", "Uncleared count", "Balance", "Edit"]);
+  assert.deepEqual(await table.locator("thead th").allInnerTexts(), ["Account", "Cleared", "Uncleared count", "Last reconciled date", "Balance", "Edit"]);
 
   // A card's negative balance is neutral ink, never the overspent red.
   const cardBalance = table.locator("tr", { hasText: "Credit card" }).locator("td.bal");
@@ -364,8 +364,7 @@ for (const width of [390, 375, 360]) {
     const cardRow = page.locator("tbody tr", { hasText: "Credit card" });
     assert.match(compact(await cardRow.innerText()), /Cleared −412.09/);
     assert.match(compact(await cardRow.innerText()), /Uncleared 1/);
-    assert.equal(await noHorizontalScroll(page), true);
-    await page.locator("details.closed summary").click();
+    assert.match(compact(await cardRow.innerText()), /Last reconciled date —/);
     assert.equal(await noHorizontalScroll(page), true);
 
     // The sidebar becomes a top bar: brand, picker, theme toggle, then a tab row; the account list is on the page.
@@ -375,6 +374,8 @@ for (const width of [390, 375, 360]) {
     const pageWidth = await page.evaluate(() => document.documentElement.clientWidth);
     const top = await box(page.locator(".side"));
     assert.ok(top.y === 0 && top.width === pageWidth, `The top bar is ${top.width}px wide on a ${pageWidth}px page.`);
+    await page.locator("details.closed summary").click();
+    assert.equal(await noHorizontalScroll(page), true);
     for (const locator of [page.locator("#budget-button"), page.locator("#theme-toggle"), page.locator("#nav-accounts"), page.getByRole("button", { name: "Add account" }), page.getByRole("button", { name: "Edit Checking" }), page.getByRole("button", { name: "Reopen Old savings" }), page.locator("details.closed summary")]) {
       const size = await box(locator);
       assert.ok(size.height >= 44 && size.width >= 44, `${await locator.textContent()} is ${size.width}x${size.height}`);

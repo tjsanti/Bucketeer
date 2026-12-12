@@ -284,6 +284,8 @@ test("phone: the bottom sheet adds (Save and add another, Save and close) and ed
   await status.filter({ hasText: "Undid Noodle Bar." }).waitFor();
   assert.equal(await rows.count(), 0);
 
+  // Start an uncleared transaction so later edits and deletion need no confirmation.
+  await cleared.uncheck();
   // In, then Save and close: the snackbar offers Undo.
   await outIn.getByRole("radio", { name: "In" }).tap();
   await amount.fill("30");

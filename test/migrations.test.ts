@@ -57,7 +57,7 @@ test("an unversioned database from main is stamped, not rebuilt", () => {
     const database = new DatabaseSync(filename);
     try {
       // Stamping runs nothing; only migrations after 1 do.
-      assert.deepEqual(migrate(database), [2, 3, 4]);
+      assert.deepEqual(migrate(database), [2, 3, 4, 5]);
       assert.equal(Number(database.prepare("PRAGMA user_version").get()?.user_version), LATEST_VERSION);
       assert.equal(Number(database.prepare("SELECT count(*) AS n FROM buckets").get()?.n), 3);
     } finally {
@@ -80,7 +80,7 @@ test("a fresh database is created at the latest version, and re-opening it runs 
   });
   const memory = new DatabaseSync(":memory:");
   try {
-    assert.deepEqual(migrate(memory), [1, 2, 3, 4]);
+    assert.deepEqual(migrate(memory), [1, 2, 3, 4, 5]);
     assert.deepEqual(migrate(memory), []);
   } finally {
     memory.close();

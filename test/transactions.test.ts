@@ -334,3 +334,64 @@ test("cleared balance includes postings before the starting date and follows bot
     core.close();
   }
 });
+
+test("reconcile lists only this account's uncleared rows through the bank date, oldest first", () => {
+  const { core, checking, visa } = household();
+  try {
+    const add = (date: string, cleared = false, account = checking) =>
+      core.addTransaction(account.id, { date, amount: 100, category: income, cleared });
+    const last = add("2026-11-15");
+    add("2026-11-16");
+    add("2026-11-10", true);
+    add("2026-11-10", false, visa);
+    const first = add("2026-10-31");
+    assert.deepEqual(core.reconcileTransactions(checking.id, "2026-11-15").transactions.map(row => row.id), [first.id, last.id]);
+  } finally {
+    core.close();
+  }
+});
+
+test("Done compares against current cleared funds and only a match replaces the last reconciled date", () => {
+  const { core, checking, budget } = household();
+  try {
+    const done = (date: string) => core.finishReconcile(checking.id, { date, bankBalance: 100_000 });
+    assert.equal(done("2026-11-01").difference, 0);
+    const deposit = core.addTransaction(checking.id, { amount: 500, category: income, cleared: true });
+    const result = done("2026-11-20");
+    assert.equal(result.difference, -500);
+    assert.equal(result.account.lastReconciledDate, "2026-11-01");
+    core.editTransaction(deposit.id, { amount: 800 });
+    core.editTransaction(deposit.id, { cleared: false });
+    assert.equal(core.openAccount(checking.id).lastReconciledDate, "2026-11-01");
+    core.editTransaction(deposit.id, { cleared: true });
+    core.deleteTransaction(deposit.id);
+    assert.equal(core.accountBalances(budget.id, "2026-11")[checking.id]?.lastReconciledDate, "2026-11-01");
+    assert.equal(done("2026-11-20").account.lastReconciledDate, "2026-11-20");
+  } finally {
+    core.close();
+  }
+});
+
+test("Done rejects impossible dates, dates outside starting date through Today, and invalid cents", () => {
+  const { core, checking } = household();
+  try {
+    for (const date of ["2026-10-31", "2026-11-21", "2026-11-31", ""]) {
+      assert.throws(() => core.finishReconcile(checking.id, { date, bankBalance: 100_000 }), { code: "invalid_input", field: "date" });
+    }
+    assert.throws(() => core.finishReconcile(checking.id, { date: "2026-11-10", bankBalance: 0.5 }), { code: "invalid_input", field: "amount" });
+    assert.equal(core.openAccount(checking.id).lastReconciledDate, null);
+  } finally {
+    core.close();
+  }
+});
+
+test("the bank can match a balance larger than any single transaction", () => {
+  const { core, checking } = household();
+  try {
+    core.addTransaction(checking.id, { amount: 99_999_999_999, category: income, cleared: true });
+    const result = core.finishReconcile(checking.id, { date: "2026-11-20", bankBalance: 100_000_099_999 });
+    assert.equal(result.difference, 0);
+  } finally {
+    core.close();
+  }
+});

@@ -365,7 +365,7 @@ function formatBudget(budget: Budget): string {
 
 function formatAccount(account: Account, includeClearing = false): string {
   const fields = [account.id, account.name, account.type, formatMoney(account.balance)];
-  if (includeClearing) fields.push(formatMoney(account.clearedBalance), String(account.unclearedCount));
+  if (includeClearing) fields.push(formatMoney(account.clearedBalance), String(account.unclearedCount), account.lastReconciledDate ?? "—");
   return (account.closed ? [...fields, "closed"] : fields).join("\t");
 }
 

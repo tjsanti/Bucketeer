@@ -458,7 +458,7 @@ test("ticking a register row saves both ways without opening the editor", async 
       assert.equal(await tick.isEnabled(), true);
       assert.equal(await tick.isChecked(), cleared);
       assert.equal(compact(await page.locator(".acct-summary").innerText()),
-        cleared ? "Balance $1,005.00 Cleared $1,005.00 Uncleared 0" : "Balance $1,005.00 Cleared $1,000.00 Uncleared 1");
+        cleared ? "Balance $1,005.00 Cleared $1,005.00 Uncleared 0 Reconcile" : "Balance $1,005.00 Cleared $1,000.00 Uncleared 1 Reconcile");
     });
     await page.reload();
     await ready(page);
@@ -570,4 +570,111 @@ test("cleared payee, memo and category edits and uncleared changes save without 
   await editor.getByRole("button", { name: "Delete" }).click();
   await page.locator("#snack-msg", { hasText: "Deleted" }).waitFor();
   assert.deepEqual(messages, []);
+});
+
+test("Reconcile compares across months, keeps ticks and only records a match", async (t) => {
+  const app = await openApp(t);
+  const { page } = app;
+  const { budgetId, checking } = await household(app.url);
+  const previous = iso(localDate(new Date().getDate()));
+  for (const date of [today(), previous]) {
+    await post(app.url, `/api/accounts/${checking.id}/transactions`, { date, amount: 500, category: { kind: "income" }, payee: date });
+  }
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const start = page.getByRole("button", { name: "Reconcile", exact: true });
+  const done = page.getByRole("button", { name: "Done", exact: true });
+  const bank = page.getByLabel("Bank balance", { exact: true });
+  const date = page.getByLabel("Bank balance date");
+  assert.equal(await start.isVisible(), true);
+  await start.click();
+  assert.equal(await bank.inputValue(), "");
+  assert.equal(await date.inputValue(), today());
+  await bank.fill("1010");
+  const rows = page.locator(".rrow");
+  await eventually(async () => assert.deepEqual(await rows.locator(".pn").allInnerTexts(), [previous, today()]));
+  await date.fill(iso(localDate(1)));
+  await eventually(async () => assert.equal(await rows.count(), 1));
+  await rows.getByRole("checkbox").check();
+  await page.getByText("$5.00", { exact: true }).waitFor();
+  await done.click();
+  await start.waitFor();
+  assert.deepEqual(await rows.locator(".pn").allInnerTexts(), [today()]);
+  await start.click();
+  assert.equal(await bank.inputValue(), "");
+  await bank.fill("1005");
+  await done.click();
+  await start.waitFor();
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts`);
+  await ready(page);
+  assert.match(await page.locator(".orow").first().innerText(), new RegExp(today()));
+});
+
+test("phone Reconcile signs card balances and keeps New transaction and editing within reach", async (t) => {
+  const app = await openApp(t, { width: 390, height: 844, touch: true });
+  const { page } = app;
+  const { budgetId, visa } = await household(app.url);
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts/${visa.id}`);
+  await ready(page);
+  await page.getByRole("button", { name: "Reconcile" }).tap();
+  const bank = page.getByLabel("Bank balance", { exact: true });
+  await bank.fill("400");
+  const done = page.getByRole("button", { name: "Done", exact: true });
+  assert.ok((await done.boundingBox())!.y > 750);
+  const gap = page.locator(".difference");
+  assert.match(compact(await gap.innerText()), /Difference \$12.09/);
+  await page.getByRole("radio", { name: "In credit" }).tap();
+  assert.match(compact(await gap.innerText()), /Difference \$812.09/);
+  await page.getByRole("radio", { name: "Owed" }).tap();
+  assert.equal(await noHorizontalScroll(page), true);
+  await page.getByRole("button", { name: "New transaction" }).tap();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Amount").fill("12");
+  await sheet.getByLabel("Payee").fill("Refund");
+  await sheet.getByRole("combobox", { name: "Category" }).tap();
+  await sheet.getByRole("option", { name: /Income/ }).tap();
+  await sheet.getByRole("button", { name: "Save and close" }).tap();
+  await page.locator(".rrow", { hasText: "Refund" }).tap();
+  await sheet.getByLabel("Amount").fill("12.09");
+  await sheet.getByRole("switch", { name: "Cleared" }).check();
+  await sheet.getByRole("button", { name: "Save", exact: true }).tap();
+  await eventually(async () => assert.match(compact(await gap.innerText()), /Difference \$0.00/));
+  await done.tap();
+  await page.getByRole("button", { name: "Reconcile" }).waitFor();
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts`);
+  await ready(page);
+  assert.ok(compact(await page.locator(".orow", { hasText: "Visa" }).innerText()).includes("Last reconciled date " + today()));
+});
+
+test("Reconcile lets the owner retry failed reads and Done without losing the bank balance", async (t) => {
+  const app = await openApp(t);
+  const { page } = app;
+  const { budgetId, checking } = await household(app.url);
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const route = "**/reconcile**";
+  await page.route(route, request => request.fulfill({ status: 503, json: { error: { message: "Try again later." } } }));
+  await page.getByRole("button", { name: "Reconcile" }).click();
+  const bank = page.getByLabel("Bank balance", { exact: true });
+  await bank.fill("1000");
+  await page.getByText("Try again later.").waitFor();
+  const retry = page.getByRole("button", { name: "Retry" });
+  assert.equal(await retry.isVisible(), true);
+  await page.unroute(route);
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  const date = page.getByLabel("Bank balance date");
+  await date.fill(iso(localDate(-1)));
+  const done = page.getByRole("button", { name: "Done", exact: true });
+  await done.click();
+  await page.getByText(/starting date through today/).waitFor();
+  assert.equal(await bank.inputValue(), "1000");
+  await date.fill(today());
+  // A deposit clears on another device while the page still shows a match.
+  await post(app.url, `/api/accounts/${checking.id}/transactions`, { amount: 100, category: { kind: "income" }, cleared: true });
+  await done.click();
+  await page.getByRole("button", { name: "Reconcile" }).waitFor();
+  await page.goto(`${app.url}/budgets/${budgetId}/accounts`);
+  await ready(page);
+  assert.equal(await page.locator(".orow").first().locator(".matched").innerText(), "—");
 });

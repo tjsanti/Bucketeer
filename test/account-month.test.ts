@@ -74,8 +74,8 @@ test("the overview's balances are each account's balance at the end of the month
     core.addTransaction(checking.id, { date: "2026-10-15", amount: 20_000, category: income });
     core.addTransaction(checking.id, { date: "2026-11-02", amount: 5_000, cleared: true, category: income });
     core.closeAccount(savings.id);
-    assert.deepEqual(core.accountBalances(budget.id, "2026-10"), { [checking.id]: { balance: 120_000, clearedBalance: 105_000, unclearedCount: 1 }, [savings.id]: { balance: 0, clearedBalance: 0, unclearedCount: 0 } });
-    assert.deepEqual(core.accountBalances(budget.id, "2026-11"), { [checking.id]: { balance: 125_000, clearedBalance: 105_000, unclearedCount: 1 }, [savings.id]: { balance: 0, clearedBalance: 0, unclearedCount: 0 } });
+    assert.deepEqual(core.accountBalances(budget.id, "2026-10"), { [checking.id]: { balance: 120_000, clearedBalance: 105_000, unclearedCount: 1, lastReconciledDate: null }, [savings.id]: { balance: 0, clearedBalance: 0, unclearedCount: 0, lastReconciledDate: null } });
+    assert.deepEqual(core.accountBalances(budget.id, "2026-11"), { [checking.id]: { balance: 125_000, clearedBalance: 105_000, unclearedCount: 1, lastReconciledDate: null }, [savings.id]: { balance: 0, clearedBalance: 0, unclearedCount: 0, lastReconciledDate: null } });
     assert.throws(() => core.accountBalances(budget.id, "2028-01"), code("invalid_input"));
     assert.throws(() => core.accountBalances("missing", "2026-11"), code("not_found"));
   } finally {

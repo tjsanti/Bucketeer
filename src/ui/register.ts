@@ -10,7 +10,7 @@ import { BudgetError } from "../core/types.js";
 import { categoryDot, categoryLabel, categoryPicker, sameCategory, transferLabel } from "./category-picker.js";
 import type { CategoryPicker } from "./category-picker.js";
 import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
-import { returnFocusOnClose, segmented, uid } from "./sheet.js";
+import { moneyInput, returnFocusOnClose, segmented, uid } from "./sheet.js";
 import { SplitError, splitLines } from "./split-lines.js";
 import type { SplitLines } from "./split-lines.js";
 
@@ -295,7 +295,8 @@ export function createRegisterPage(ctx: RegisterContext) {
   const heading = el("h1", {}, account.name);
   const balance = el("p", { class: "figure num" });
   // New entries start today, or on a past month's last day; that day's balance is the summary's.
-  const defaultDate = () => ctx.past ? lastDayOf(ctx.month) : ctx.today;
+  let bankDate: string | undefined;
+  const defaultDate = () => bankDate ?? (ctx.past ? lastDayOf(ctx.month) : ctx.today);
   const summaryLabel = ctx.past ? `Balance on ${shortDate(lastDayOf(ctx.month))}` : "Balance";
   const cleared = el("p", { class: "num" });
   const uncleared = el("p", { class: "num" });
@@ -356,6 +357,112 @@ export function createRegisterPage(ctx: RegisterContext) {
   addButton.addEventListener("click", () => openPhoneSheet(null));
   const addbar = el("div", { class: "addbar" }, addButton);
   const root = el("div", { class: "page register" }, el("div", { class: "page-row" }, heading, ctx.monthHeader), summary, note, tableNode, addbar, payeeList);
+
+  const bank = moneyInput(uid("bank"), "");
+  const date = el("input", { class: "input num", type: "date", id: uid("date"), min: account.startingDate, max: ctx.today });
+  const difference = el("strong", { class: "num", "aria-live": "polite" });
+  const posted = el("strong", { class: "num" });
+  const done = el("button", { class: "btn btn-primary", type: "button" }, "Done");
+  const card = account.type === "credit-card";
+  const direction = segmented("Card balance", [["owed", "Owed"], ["credit", "In credit"]], "owed", { onChange: updateDifference });
+  const reconcile = el("div", { class: "acct-summary card reconcile", hidden: true },
+    el("div", { class: "field" }, el("label", { for: bank.input.id }, "Bank balance"), bank.wrap),
+    el("div", { class: "field" }, el("label", { for: date.id }, "Bank balance date"), date),
+    card && direction.root,
+    el("div", {}, el("p", { class: "label" }, "Cleared balance"), posted),
+    el("div", { class: "difference" }, el("span", { class: "label" }, "Difference "), difference, done));
+  const start = el("button", { class: "btn btn-quiet", type: "button" }, "Reconcile");
+  summary.append(start);
+
+  let monthRows: RegisterTransaction[] = [];
+  let listVersion = 0;
+  const retry = el("button", { class: "btn btn-quiet", type: "button" }, "Retry");
+  retry.addEventListener("click", loadReconcile);
+
+  function signedBalance(): number {
+    const cents = parseMoney(bank.input.value);
+    if (card && cents < 0) throw new Error("Enter a positive amount and choose Owed or In credit.");
+    return card && direction.value() === "owed" ? -cents : cents;
+  }
+
+  function updateDifference(): void {
+    posted.textContent = formatMoney(account.clearedBalance, { symbol: true });
+    try {
+      difference.textContent = formatMoney(signedBalance() - account.clearedBalance, { symbol: true });
+    } catch {
+      difference.textContent = "—";
+    }
+  }
+
+  // Date changes and writes can overlap. Only the newest list belongs to the screen.
+  function loadReconcile(): void {
+    const version = ++listVersion;
+    if (note.contains(retry)) setNote(note, null);
+    if (!date.value || !date.validity.valid) {
+      transactions = [];
+      paint();
+      return;
+    }
+    reportFailure(client.reconcileTransactions(account.id, date.value).then(result => {
+      if (version !== listVersion) return;
+      transactions = result.transactions;
+      paint();
+    }), message => {
+      if (version !== listVersion) return;
+      transactions = [];
+      paint();
+      setNote(note, message);
+      note.append(retry);
+    });
+  }
+
+  start.addEventListener("click", () => {
+    setNote(note, null);
+    bank.input.value = "";
+    date.value = ctx.today;
+    direction.set("owed");
+    bankDate = date.value;
+    entryDraft.date.value = bankDate;
+    summary.replaceWith(reconcile);
+    reconcile.append(addbar);
+    end.hidden = ctx.monthHeader.hidden = true;
+    reconcile.hidden = false;
+    transactions = [];
+    paint();
+    updateDifference();
+    loadReconcile();
+    bank.input.focus();
+  });
+  bank.input.addEventListener("input", updateDifference);
+  date.addEventListener("input", () => {
+    setNote(note, null);
+    if (date.validity.valid && date.value) {
+      if (entryDraft.date.value === bankDate) entryDraft.date.value = date.value;
+      bankDate = date.value;
+    }
+    loadReconcile();
+  });
+  done.addEventListener("click", () => {
+    setNote(note, null);
+    reportFailure(write(async () => {
+      if (reconcile.hidden) return;
+      if (bank.input.value.trim()) {
+        await client.finishReconcile(account.id, { date: date.value, bankBalance: signedBalance() });
+      }
+      ++listVersion;
+      reconcile.hidden = true;
+      reconcile.replaceWith(summary);
+      tableNode.after(addbar);
+      const oldDate = bankDate;
+      bankDate = undefined;
+      if (entryDraft.date.value === oldDate) entryDraft.date.value = defaultDate();
+      end.hidden = ctx.monthHeader.hidden = false;
+      transactions = monthRows;
+      paint();
+      ctx.refresh(undefined);
+      start.focus();
+    }), note);
+  });
 
   function highlight(id: string): void {
     highlightId = id;
@@ -798,9 +905,9 @@ export function createRegisterPage(ctx: RegisterContext) {
         table = data.table;
         accounts = data.accounts;
         payees = data.payees;
-        transactions = data.register.transactions;
+        if (reconcile.hidden) transactions = data.register.transactions;
         // The register ends with the balance the month began with.
-        const oldest = transactions.at(-1);
+        const oldest = data.register.transactions.at(-1);
         const opening = oldest ? oldest.runningBalance - oldest.amount : data.register.balance;
         built = {
           rows: rows(),
@@ -812,6 +919,11 @@ export function createRegisterPage(ctx: RegisterContext) {
       } catch (error) {
         ({ account, table, accounts, payees, transactions, editing } = shown);
         throw error;
+      }
+      monthRows = data.register.transactions;
+      if (!reconcile.hidden) {
+        updateDifference();
+        loadReconcile();
       }
       heading.textContent = account.name;
       // A closed account takes no new transactions.

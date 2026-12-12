@@ -13,7 +13,7 @@ import { monthName, monthRangeOf, readMonth } from "./months.js";
 import { monthlyShareOf, needOf, planRain, readRainRequest, samePlan } from "./rain.js";
 import type { Rain, RainPlan } from "./rain.js";
 import type { AccountMonth, MonthRange } from "./months.js";
-import { assertConsistent, bucketIdsOf, readNewTransaction, readTransactionEdit } from "./transactions.js";
+import { assertConsistent, bucketIdsOf, readDate, readNewTransaction, readTransactionEdit } from "./transactions.js";
 import type { BucketColour } from "./colours.js";
 import { BudgetError } from "./types.js";
 import type {
@@ -32,7 +32,7 @@ export type {
 } from "./types.js";
 
 /** Month-end balance and current clearing figures, by account ID. */
-export type AccountBalances = Record<string, Pick<Account, "balance" | "clearedBalance" | "unclearedCount">>;
+export type AccountBalances = Record<string, Pick<Account, "balance" | "clearedBalance" | "unclearedCount" | "lastReconciledDate">>;
 
 /** One month's register and the current balances of all accounts, including transfer partners. */
 export interface RegisterSnapshot {
@@ -70,6 +70,7 @@ function accountFromRow(row: Record<string, SQLOutputValue>): Account {
     balance: accountBalance({ startingBalance, activity: Number(row.activity) }),
     clearedBalance: accountBalance({ startingBalance, activity: Number(row.cleared_activity) }),
     unclearedCount: Number(row.uncleared_count),
+    lastReconciledDate: row.last_reconciled_date === null ? null : String(row.last_reconciled_date),
     order: Number(row.sort_order),
     closed: row.closed_at !== null,
     closedAt: row.closed_at === null ? null : String(row.closed_at),
@@ -175,6 +176,7 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
   const insertAccount = database.prepare(`
     INSERT INTO accounts (id, budget_id, name, type, starting_balance, starting_date, sort_order, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM accounts WHERE budget_id = ?), ?, ?)`);
+  const recordMatch = database.prepare("UPDATE accounts SET last_reconciled_date = ?, updated_at = ? WHERE id = ?");
   const updateAccount = database.prepare("UPDATE accounts SET name = ?, starting_balance = ?, starting_date = ?, closed_at = ?, updated_at = ? WHERE id = ?");
   const findGroup = database.prepare("SELECT * FROM bucket_groups WHERE id = ?");
   const groupsOf = database.prepare("SELECT * FROM bucket_groups WHERE budget_id = ? ORDER BY sort_order, created_at, id");
@@ -788,6 +790,32 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
       openBudget(budgetId);
       return recentOf.all(budgetId, limit as number).map(fromRow);
     },
+    /** Read the balance inside the write transaction, even if the screen showed a match. */
+    finishReconcile(accountId: string, input: unknown): { difference: number; account: Account } {
+      return transaction(() => {
+        const account = openAccount(accountId);
+        if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "date" && key !== "bankBalance")) {
+          throw new BudgetError("invalid_input", "Provide a bank balance and date.");
+        }
+        const date = readDate("date" in input ? input.date : undefined);
+        if (date < account.startingDate || date > calendar.dateOf(clock())) {
+          throw new BudgetError("invalid_input", "Choose a date from the account's starting date through today.", "date");
+        }
+        const cents = "bankBalance" in input ? input.bankBalance : undefined;
+        if (typeof cents !== "number" || !Number.isSafeInteger(cents)) {
+          throw new BudgetError("invalid_input", "Enter a bank balance in whole cents.", "amount");
+        }
+        const difference = cents - account.clearedBalance;
+        if (!Number.isSafeInteger(difference)) throw new BudgetError("invalid_input", "That difference is too large.", "amount");
+        if (difference !== 0) return { difference, account };
+        recordMatch.run(date, clock().toISOString(), accountId);
+        return { difference, account: openAccount(accountId) };
+      });
+    },
+    reconcileTransactions(accountId: string, date: string): { transactions: RegisterTransaction[] } {
+      const through = readDate(date);
+      return { transactions: registerOf(openAccount(accountId)).filter(row => !row.cleared && row.date <= through) };
+    },
     /** The account's register, newest first, each with the balance just after it. */
     listTransactions(accountId: string): { transactions: RegisterTransaction[] } {
       return { transactions: registerOf(openAccount(accountId)).reverse() };
@@ -799,6 +827,7 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
         balance: accountMonthOf(account, chosen).balance,
         clearedBalance: account.clearedBalance,
         unclearedCount: account.unclearedCount,
+        lastReconciledDate: account.lastReconciledDate,
       }]));
     },
     /**
