@@ -3,7 +3,7 @@
 // does both. Every add, edit and delete offers Undo.
 import type { createClient } from "../client.js";
 import { ApiError } from "../client.js";
-import type { Account, AccountMonth, BucketTable, Category, CategoryInput, NewTransactionInput, PayeeHistory, RegisterSnapshot, RegisterTransaction, SavedTransaction, Transaction, TransactionEditInput } from "../core/index.js";
+import type { Account, AccountMonth, BucketTable, CategoryInput, NewTransactionInput, PayeeHistory, RegisterSnapshot, RegisterTransaction, SavedTransaction, Transaction, TransactionEditInput } from "../core/index.js";
 import { formatMoney, parseMoney } from "../core/money.js";
 import { lastDayOf } from "../core/months.js";
 import { BudgetError } from "../core/types.js";
@@ -57,7 +57,7 @@ const fieldOf = (error: unknown) => error instanceof ApiError || error instanceo
 const describe = (transaction: { payee: string; amount: number }) => transaction.payee || formatMoney(transaction.amount, { symbol: true });
 
 /** The fields that re-create a deleted transaction. */
-const fieldsOf = (transaction: RegisterTransaction): NewTransactionInput => ({
+const fieldsOf = (transaction: Transaction): NewTransactionInput => ({
   cleared: transaction.cleared, date: transaction.date, payee: transaction.payee, memo: transaction.memo, amount: transaction.amount, category: transaction.category,
 });
 
@@ -361,7 +361,7 @@ export function createRegisterPage(ctx: RegisterContext) {
   const bank = moneyInput(uid("bank"), "");
   const date = el("input", { class: "input num", type: "date", id: uid("date"), min: account.startingDate, max: ctx.today });
   const difference = el("strong", { class: "num", "aria-live": "polite" });
-  const posted = el("strong", { class: "num" });
+  const clearedBalance = el("strong", { class: "num" });
   const done = el("button", { class: "btn btn-primary", type: "button" }, "Done");
   const card = account.type === "credit-card";
   const direction = segmented("Card balance", [["owed", "Owed"], ["credit", "In credit"]], "owed", { onChange: updateDifference });
@@ -369,7 +369,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     el("div", { class: "field" }, el("label", { for: bank.input.id }, "Bank balance"), bank.wrap),
     el("div", { class: "field" }, el("label", { for: date.id }, "Bank balance date"), date),
     card && direction.root,
-    el("div", {}, el("p", { class: "label" }, "Cleared balance"), posted),
+    el("div", {}, el("p", { class: "label" }, "Cleared balance"), clearedBalance),
     el("div", { class: "difference" }, el("span", { class: "label" }, "Difference "), difference, done));
   const start = el("button", { class: "btn btn-quiet", type: "button" }, "Reconcile");
   summary.append(start);
@@ -386,7 +386,7 @@ export function createRegisterPage(ctx: RegisterContext) {
   }
 
   function updateDifference(): void {
-    posted.textContent = formatMoney(account.clearedBalance, { symbol: true });
+    clearedBalance.textContent = formatMoney(account.clearedBalance, { symbol: true });
     try {
       difference.textContent = formatMoney(signedBalance() - account.clearedBalance, { symbol: true });
     } catch {
@@ -516,25 +516,31 @@ export function createRegisterPage(ctx: RegisterContext) {
     return added;
   }
 
-  const undoAdd = (id: string) => async () => {
+  const undoAdd = (id: string, onSuccess?: () => void) => async () => {
+    if (!await confirmedChange(id)) return;
     const snapshot = await client.deleteTransaction(id, ctx.month);
     ctx.refresh(snapshot);
+    onSuccess?.();
   };
-  /** A transfer's other side, from its account's register; undefined for anything else. */
-  async function partnerOf(transaction: { id: string; category: Category }): Promise<RegisterTransaction | undefined> {
-    const category = transaction.category;
-    if (category.kind !== "transfer") return undefined;
-    const { transactions: rows } = await client.listTransactions(category.accountId);
-    return rows.find((row) => row.id !== transaction.id && row.category.kind === "transfer" && row.category.transferId === category.transferId);
+
+  // A tick in another tab may have changed either side since the editor opened.
+  async function confirmedChange(id: string) {
+    const transaction = await client.openTransaction(id);
+    const { category } = transaction;
+    let partner;
+    if (category.kind === "transfer") {
+      const { transactions: rows } = await client.listTransactions(category.accountId);
+      partner = rows.find(row => row.category.kind === "transfer" && row.category.transferId === category.transferId);
+      if (!partner) throw new Error("The transfer changed. Reload and try again.");
+    }
+    if ((transaction.cleared || partner?.cleared) && !confirmClearedChange()) return;
+    return { transaction, partner };
   }
 
-  /**
-   * Deletes a transaction (both sides of a transfer) and returns its Undo. Re-adding a transfer re-creates the
-   * other side uncleared with no payee and this side's memo, so Undo gives it back its own, read before the delete.
-   */
-  async function deleteWithUndo(transaction: RegisterTransaction): Promise<(() => Promise<void>) | undefined> {
-    const partner = await partnerOf(transaction);
-    if ((transaction.cleared || partner?.cleared) && !confirmClearedChange()) return;
+  async function deleteWithUndo(row: RegisterTransaction): Promise<(() => Promise<void>) | undefined> {
+    const current = await confirmedChange(row.id);
+    if (!current) return;
+    const { transaction, partner } = current;
     const snapshot = await client.deleteTransaction(transaction.id, ctx.month);
     editing = null;
     if (!ctx.refresh(snapshot)) {
@@ -542,11 +548,11 @@ export function createRegisterPage(ctx: RegisterContext) {
       paint();
     }
     return async () => {
-      const back = await client.addTransaction(transaction.accountId, fieldsOf(transaction), ctx.month);
-      const other = partner && await partnerOf(back);
-      if (partner && other && (other.payee !== partner.payee || other.memo !== partner.memo || other.cleared !== partner.cleared)) {
-        await client.editTransaction(other.id, { payee: partner.payee, memo: partner.memo, cleared: partner.cleared });
-      }
+      const back = partner
+        ? await client.restoreTransfer(transaction.accountId, fieldsOf(transaction), {
+          cleared: partner.cleared, payee: partner.payee, memo: partner.memo,
+        }, ctx.month)
+        : await client.addTransaction(transaction.accountId, fieldsOf(transaction), ctx.month);
       highlight(back.id);
       ctx.refresh(back.snapshot);
     };
@@ -556,10 +562,9 @@ export function createRegisterPage(ctx: RegisterContext) {
     return window.confirm("This is cleared. Changing it changes your Cleared balance.");
   }
 
-  async function confirmEdit(transaction: RegisterTransaction, changes: TransactionEditInput): Promise<boolean> {
+  async function confirmEdit(id: string, changes: TransactionEditInput): Promise<boolean> {
     if (changes.amount === undefined && changes.date === undefined) return true;
-    const cleared = transaction.cleared || (await partnerOf(transaction))?.cleared;
-    return !cleared || confirmClearedChange();
+    return !!await confirmedChange(id);
   }
 
   function showEdit({ snapshot, ...saved }: SavedTransaction): void {
@@ -573,6 +578,7 @@ export function createRegisterPage(ctx: RegisterContext) {
   }
 
   const undoEdit = (id: string, previous: TransactionEditInput) => async () => {
+    if (!await confirmEdit(id, previous)) return;
     showEdit(await client.editTransaction(id, previous, ctx.month));
   };
 
@@ -660,7 +666,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     }
     await busy(form, async () => {
       try {
-        if (!await confirmEdit(transaction, changes)) return;
+        if (!await confirmEdit(transaction.id, changes)) return;
         const saved = await client.editTransaction(transaction.id, changes, ctx.month);
         editing = null;
         showEdit(saved);
@@ -713,11 +719,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     const setStatus = (kind: "ok" | "err", message: string, undo?: () => Promise<void>) => {
       status.className = `sstat ${kind}`;
       const undoButton = undo ? el("button", { class: "btn btn-quiet sm", type: "button" }, "Undo") : null;
-      undoButton?.addEventListener("click", () => run(async () => {
-        await undo!();
-        setStatus("ok", `Undid ${lastSaved}.`);
-        draft.amount.focus();
-      }));
+      if (undo) undoButton?.addEventListener("click", () => run(undo));
       status.replaceChildren(icon(kind === "ok" ? "check" : "alert", "sm"), el("span", {}, message), ...(undoButton ? [undoButton] : []));
     };
     let lastSaved = "";
@@ -737,8 +739,8 @@ export function createRegisterPage(ctx: RegisterContext) {
         labelled("Category", draft.picker.root, draft.picker.input),
         draft.preview,
         draft.splits.root,
-        el("div", { class: "two" }, labelled("Date", draft.date, draft.date), labelled("Memo", draft.memo, draft.memo)),
-        el("label", { class: "clear-field" }, "Cleared", draft.cleared)),
+        el("div", { class: "two" }, labelled("Date", draft.date, draft.date), labelled("Cleared", draft.cleared, draft.cleared)),
+        labelled("Memo", draft.memo, draft.memo)),
       el("div", { class: "sheet-footer" }, primary, el("div", { class: "frow2" }, secondary)));
     const dialog = el("dialog", { class: "sheet tx-sheet", "aria-labelledby": titleId }, form);
     draft.load(transaction);
@@ -784,7 +786,10 @@ export function createRegisterPage(ctx: RegisterContext) {
       draft.load(null, true);
       draft.date.value = values.date;
       draft.cleared.checked = values.cleared;
-      setStatus("ok", `Added ${lastSaved}.`, undoAdd(added.id));
+      setStatus("ok", `Added ${lastSaved}.`, undoAdd(added.id, () => {
+        setStatus("ok", `Undid ${lastSaved}.`);
+        draft.amount.focus();
+      }));
       draft.amount.focus();
     }
 
@@ -792,7 +797,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       draft.clearMarks();
       const { changes, previous } = diff(existing, draft.read());
       if (Object.keys(changes).length) {
-        if (!await confirmEdit(existing, changes)) return;
+        if (!await confirmEdit(existing.id, changes)) return;
         const saved = await client.editTransaction(existing.id, changes, ctx.month);
         showEdit(saved);
         snack(`Saved ${describe(saved)}.`, undoEdit(saved.id, previous));

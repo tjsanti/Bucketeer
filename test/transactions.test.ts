@@ -372,10 +372,11 @@ test("Done compares against current cleared funds and only a match replaces the 
   }
 });
 
-test("Done rejects impossible dates, dates outside starting date through Today, and invalid cents", () => {
+test("Reconcile and Done reject invalid dates, and Done rejects invalid cents", () => {
   const { core, checking } = household();
   try {
     for (const date of ["2026-10-31", "2026-11-21", "2026-11-31", ""]) {
+      assert.throws(() => core.reconcileTransactions(checking.id, date), { code: "invalid_input", field: "date" });
       assert.throws(() => core.finishReconcile(checking.id, { date, bankBalance: 100_000 }), { code: "invalid_input", field: "date" });
     }
     assert.throws(() => core.finishReconcile(checking.id, { date: "2026-11-10", bankBalance: 0.5 }), { code: "invalid_input", field: "amount" });

@@ -496,7 +496,8 @@ for (const width of [1280, 390]) {
       await editor.getByLabel(field).fill(value);
       accept = false;
       await save.click();
-      assert.deepEqual(messages.splice(0), [warning]);
+      await eventually(() => assert.deepEqual(messages, [warning]));
+      messages.length = 0;
       await page.reload();
       await ready(page);
       assert.match(await row.innerText(), field === "Amount" ? /50\.00/ : /75\.00/);
@@ -527,7 +528,7 @@ for (const width of [1280, 390]) {
       else await dialog.accept();
     });
     await remove.click();
-    assert.deepEqual(messages, [warning]);
+    await eventually(() => assert.deepEqual(messages, [warning]));
     await page.reload();
     await ready(page);
     await row.click();
@@ -625,7 +626,9 @@ test("phone Reconcile signs card balances and keeps New transaction and editing 
   assert.match(compact(await gap.innerText()), /Difference \$12.09/);
   await page.getByRole("radio", { name: "In credit" }).tap();
   assert.match(compact(await gap.innerText()), /Difference \$812.09/);
-  await page.getByRole("radio", { name: "Owed" }).tap();
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await page.getByRole("radio", { name: "Owed" }).isChecked(), true);
+  assert.match(compact(await gap.innerText()), /Difference \$12.09/);
   assert.equal(await noHorizontalScroll(page), true);
   await page.getByRole("button", { name: "New transaction" }).tap();
   const sheet = page.getByRole("dialog");

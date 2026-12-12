@@ -88,13 +88,14 @@ test("undoing a transfer's delete restores the other side's own payee and memo a
   const app = await openApp(t);
   const { page } = app;
   const { budgetId, checking, savings } = await household(app.url);
-  const sent = await api(app.url, "POST", `/api/accounts/${checking.id}/transactions`, { cleared: true, payee: "Rainy day", memo: "November", amount: -5_000, category: { kind: "transfer", accountId: savings.id } });
+  const sent = await api(app.url, "POST", `/api/accounts/${checking.id}/transactions`, { cleared: false, payee: "Rainy day", memo: "November", amount: -5_000, category: { kind: "transfer", accountId: savings.id } });
   const sideOf = async () => ((await api(app.url, "GET", `/api/accounts/${savings.id}/transactions`)).transactions as any[])[0];
   await api(app.url, "PATCH", `/api/transactions/${(await sideOf()).id}`, { cleared: true, payee: "From checking", memo: "Emergency fund" });
   await page.goto(`${app.url}/budgets/${budgetId}/accounts/${checking.id}`);
   await ready(page);
 
   await page.locator(".rrow", { hasText: "Rainy day" }).click();
+  await api(app.url, "PATCH", `/api/transactions/${sent.id}`, { cleared: true });
   const editor = page.locator("form.edit");
   page.once("dialog", (dialog) => dialog.accept());
   await editor.getByRole("button", { name: "Delete" }).click();
@@ -172,4 +173,82 @@ test("a transfer cleared only in Checking asks from either register", async (t) 
     await eventually(() => assert.deepEqual(messages, [warning, warning, warning]));
     messages.length = 0;
   }
+});
+
+for (const transfer of [false, true]) {
+  test(`Undo checks current cleared state for a ${transfer ? "transfer" : "regular transaction"} after add and edit`, async (t) => {
+    const { page, url } = await openApp(t);
+    const { budgetId, checking, savings } = await household(url);
+    await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+    await ready(page);
+    const entry = page.locator("form.entry");
+    const category = entry.getByLabel("Category");
+    await category.fill(transfer ? "Sav" : "Inc");
+    await category.press("Enter");
+    await entry.getByLabel("Amount").fill("10");
+    await entry.getByLabel("Amount").press("Enter");
+    const undo = page.locator("#snack").getByRole("button", { name: "Undo" });
+    await undo.waitFor();
+    const side = transfer ? savings : checking;
+    const current = async () => (await api(url, "GET", `/api/accounts/${side.id}/transactions`)).transactions[0];
+    await api(url, "PATCH", `/api/transactions/${(await current()).id}`, { cleared: true });
+    const messages: string[] = [];
+    const warning = "This is cleared. Changing it changes your Cleared balance.";
+    let accept = false;
+    page.on("dialog", async dialog => {
+      messages.push(dialog.message());
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+    });
+    await undo.click();
+    await eventually(() => assert.deepEqual(messages, [warning]));
+    messages.length = 0;
+    assert.equal((await current()).amount, 1000);
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const date = yesterday.toLocaleDateString("sv-SE");
+    for (const [field, value] of [["Amount", "20"], ["Date", date]] as const) {
+      await page.locator(".rrow").click();
+      const editor = page.locator("form.edit");
+      await editor.getByLabel(field).fill(value);
+      accept = true;
+      await editor.getByRole("button", { name: "Save" }).click();
+      await undo.waitFor();
+      assert.deepEqual(messages.splice(0), [warning]);
+      accept = false;
+      await undo.click();
+      await eventually(() => assert.deepEqual(messages, [warning]));
+      messages.length = 0;
+      const saved = await current();
+      assert.equal(saved.amount, 2000);
+      if (field === "Date") assert.equal(saved.date, date);
+    }
+  });
+}
+
+test("changing only a transfer destination never prompts and the new side is uncleared", async (t) => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking, savings, visa } = await household(url);
+  await api(url, "POST", `/api/accounts/${checking.id}/transactions`, {
+    amount: -5000, cleared: true, category: { kind: "transfer", accountId: savings.id },
+  });
+  const other = async (id: string) => (await api(url, "GET", `/api/accounts/${id}/transactions`)).transactions[0];
+  await api(url, "PATCH", `/api/transactions/${(await other(savings.id)).id}`, { cleared: true });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const messages: string[] = [];
+  page.on("dialog", async dialog => {
+    messages.push(dialog.message());
+    await dialog.accept();
+  });
+  await page.locator(".rrow").click();
+  const editor = page.locator("form.edit");
+  const category = editor.getByLabel("Category");
+  await category.fill("Visa");
+  await category.press("Enter");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await page.locator(".rrow", { hasText: "To Visa" }).waitFor();
+  assert.deepEqual(messages, []);
+  assert.equal((await other(checking.id)).cleared, true);
+  assert.equal((await other(visa.id)).cleared, false);
 });

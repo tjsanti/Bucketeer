@@ -161,8 +161,8 @@ export function createAccountsPage(ctx: AccountsContext) {
       const figures = balances[account.id] ?? account;
       const row = el("tr", { class: "orow" },
         el("th", { scope: "row", class: "aname" }, routeLink(el("a", { href: accountPath(budget.id, account.id) }, account.name), ctx.navigate)),
-        el("td", { class: "posted num" }, el("span", {}, "Cleared "), formatMoney(figures.clearedBalance)),
-        el("td", { class: "pending num" }, el("span", {}, "Uncleared "), String(figures.unclearedCount)),
+        el("td", { class: "cleared num" }, el("span", {}, "Cleared "), formatMoney(figures.clearedBalance)),
+        el("td", { class: "uncleared num" }, el("span", {}, "Uncleared "), String(figures.unclearedCount)),
         el("td", { class: "matched num" }, el("span", {}, "Last reconciled date "), figures.lastReconciledDate ?? "—"),
         el("td", { class: "bal num" }, formatMoney(figures.balance)),
         el("td", { class: "go" }, edit));
@@ -174,8 +174,8 @@ export function createAccountsPage(ctx: AccountsContext) {
     return el("div", { class: "otable card" }, el("table", { "aria-label": "Accounts" },
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "Account"),
-        el("th", { scope: "col", class: "posted" }, "Cleared"),
-        el("th", { scope: "col", class: "pending" }, "Uncleared count"),
+        el("th", { scope: "col", class: "cleared" }, "Cleared"),
+        el("th", { scope: "col", class: "uncleared" }, "Uncleared count"),
         el("th", { scope: "col", class: "matched" }, "Last reconciled date"),
         el("th", { scope: "col", class: "bal" }, "Balance"),
         el("th", { scope: "col", class: "go" }, el("span", { class: "sr-only" }, "Edit")))),

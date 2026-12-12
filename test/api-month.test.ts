@@ -25,8 +25,9 @@ test("HTTP exposes the month range with today, account months and month-end bala
     assert.deepEqual(await client.accountMonth(checking.id, "2026-10"), { balance: 120_000, transactions: [{ ...october, runningBalance: 120_000 }] });
     assert.deepEqual(await client.accountBalances(budget.id, "2026-10"), { [checking.id]: { balance: 120_000, clearedBalance: 105_000, unclearedCount: 1, lastReconciledDate: null } });
 
-    const pending = await client.reconcileTransactions(checking.id, "2026-11-20");
-    assert.deepEqual(pending.transactions.map(row => row.id), [october.id]);
+    const uncleared = await client.reconcileTransactions(checking.id, "2026-11-20");
+    await assert.rejects(client.reconcileTransactions(checking.id, "2026-10-31"), { code: "invalid_input", field: "date" });
+    assert.deepEqual(uncleared.transactions.map(row => row.id), [october.id]);
     await assert.rejects(client.finishReconcile(checking.id, { date: "2026-11-21", bankBalance: 105_000 }), { code: "invalid_input", field: "date" });
     const match = await client.finishReconcile(checking.id, { date: "2026-11-20", bankBalance: 105_000 });
     assert.equal(match.account.lastReconciledDate, "2026-11-20");

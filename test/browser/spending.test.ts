@@ -266,6 +266,7 @@ test("phone: the bottom sheet adds (Save and add another, Save and close) and ed
   }
   const date = await sheet.getByLabel("Date").inputValue();
   const cleared = sheet.getByRole("switch", { name: "Cleared" });
+  assert.deepEqual(await sheet.locator("input[name=date], input[role=switch], input[name=memo]").evaluateAll(nodes => nodes.map(node => node.getAttribute("name"))), ["date", "cleared", "memo"]);
   assert.equal(await cleared.count(), 1);
   assert.equal(await cleared.isChecked(), false);
   await cleared.tap();
@@ -280,6 +281,7 @@ test("phone: the bottom sheet adds (Save and add another, Save and close) and ed
   const rows = page.locator(".rrow");
   assert.equal(await rows.count(), 1);
   assert.equal(await rows.first().getByRole("checkbox", { name: "Cleared" }).isChecked(), true);
+  page.once("dialog", dialog => dialog.accept());
   await status.getByRole("button", { name: "Undo" }).tap();
   await status.filter({ hasText: "Undid Noodle Bar." }).waitFor();
   assert.equal(await rows.count(), 0);

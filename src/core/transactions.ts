@@ -137,3 +137,18 @@ export function assertConsistent(transaction: { amount: number; category: Catego
     if (category.lines.reduce((sum, line) => sum + line.amount, 0) !== amount) invalid("The split lines must add up to the amount.", "category");
   }
 }
+
+export function readTransferRestore(input: unknown) {
+  const fields = asObject(input);
+  const transaction = readNewTransaction(fields.transaction);
+  const partner = asObject(fields.partner);
+  if (Object.keys(fields).sort().join() !== "partner,transaction" || transaction.category.kind !== "transfer"
+    || Object.keys(partner).sort().join() !== "cleared,memo,payee" || typeof partner.cleared !== "boolean") {
+    invalid("Provide a transfer and its other side's cleared state, payee and memo.");
+  }
+  return { transaction, partner: {
+    cleared: partner.cleared,
+    payee: readText(partner.payee, MAX_PAYEE_LENGTH, "Payee"),
+    memo: readText(partner.memo, MAX_MEMO_LENGTH, "Memo"),
+  } };
+}

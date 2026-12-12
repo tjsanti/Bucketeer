@@ -155,6 +155,7 @@ test("from 800 to 1280px the register keeps its desktop entry row, under a top b
       const where = `At ${width}px`;
       await open(checking, width);
       const register = page.getByRole("table", { name: "Everyday Checking register" });
+      if (topBar) assert.equal((await box(register)).x, 24, `${where} the register has a 24px gutter`);
       const headers = register.getByRole("columnheader");
       assert.deepEqual(await headers.allInnerTexts(), ["Cleared", "Date", "Payee", "Category", "Memo", "Amount", "Balance"]);
       await assertTextFits(headers, `${where} the header`);
@@ -705,5 +706,23 @@ test("Reconcile keeps card controls and the full difference readable across brea
     assert.equal(await noHorizontalScroll(page), true, `at ${width}px`);
     await assertFullText(page.locator(".difference"), `difference at ${width}px`);
     await assertFullText(page.getByRole("radiogroup", { name: "Card balance" }), `card controls at ${width}px`);
+  }
+});
+
+test("account figures stay separate and readable with long balances across breakpoints", async (t) => {
+  const { page, url } = await openApp(t, { touch: true });
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 99_999_999_999, cleared: true, category: { kind: "income" } });
+  for (const width of touchWidths) {
+    await openAt(page, `${url}/budgets/${budgetId}/accounts`, { width, height: 844 });
+    const row = page.locator(".orow", { hasText: "Everyday Checking" });
+    const figures = row.locator("td.num");
+    assert.equal(await figures.count(), 4);
+    for (const [index, figure] of (await figures.all()).entries()) await assertFullText(figure, `account figure ${index} at ${width}px`);
+    assert.ok(apart(await box(figures.nth(0)), await box(figures.nth(1))), `cleared and uncleared at ${width}px`);
+    await openAt(page, `${url}/budgets/${budgetId}/accounts/${checking.id}`, { width, height: 844 });
+    await assertFullText(page.locator(".reg .rrow .amt, .reg .rrow .bal"), `register figures at ${width}px`);
+    if (width > 760 && width < 860) assert.equal((await box(page.locator(".reg"))).x, 24);
+    assert.equal(await noHorizontalScroll(page), true);
   }
 });

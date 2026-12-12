@@ -110,7 +110,9 @@ test("refiling to or from a transfer creates, moves or removes the other side", 
     assert.deepEqual([core.openAccount(savings.id).balance, core.openBucket(fuel.id).available], [5_000, 0]);
     assert.equal(core.listTransactions(savings.id).transactions[0]!.memo, "Oops");
 
+    core.editTransaction(core.listTransactions(savings.id).transactions[0]!.id, { cleared: true });
     core.editTransaction(spend.id, { category: transfer(visa.id) });
+    assert.equal(core.listTransactions(visa.id).transactions[0]!.cleared, false);
     assert.deepEqual([core.openAccount(savings.id).balance, core.openAccount(visa.id).balance], [0, -36_209]);
     assert.equal(core.listTransactions(savings.id).transactions.length, 0);
     assert.throws(() => core.editTransaction(spend.id, { category: transfer(checking.id) }), code("invalid_input"));
@@ -192,6 +194,26 @@ test("transfer halves clear independently through edits and refiling", () => {
     const refiled = core.editTransaction(other.id, { category: transfer(checking.id) });
     assert.equal(refiled.cleared, true);
     assert.equal(core.listTransactions(checking.id).transactions[0]?.cleared, false);
+  } finally {
+    core.close();
+  }
+});
+
+test("restoring a deleted transfer saves both sides together, with their own details", () => {
+  const { core, checking, visa } = household();
+  try {
+    const transferFields = { amount: -500, category: transfer(visa.id), memo: "Payment", cleared: false };
+    const partner = { cleared: true, payee: "Checking", memo: "Received" };
+    const restore = { transaction: transferFields, partner };
+    assert.throws(() => core.addTransaction(checking.id, { ...transferFields, partner }), code("invalid_input"));
+    assert.throws(() => core.restoreTransfer(checking.id, restore, "invalid"), code("invalid_input"));
+    assert.equal(core.listTransactions(checking.id).transactions.length, 0);
+    assert.equal(core.listTransactions(visa.id).transactions.length, 0);
+    const saved = core.restoreTransfer(checking.id, restore, "2026-11");
+    assert.equal(saved.cleared, false);
+    assert.equal(saved.snapshot?.accounts.find(account => account.id === visa.id)?.clearedBalance, -40_709);
+    const [other] = core.listTransactions(visa.id).transactions;
+    assert.deepEqual([other?.cleared, other?.payee, other?.memo], [true, "Checking", "Received"]);
   } finally {
     core.close();
   }

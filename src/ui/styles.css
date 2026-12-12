@@ -566,13 +566,13 @@ main { padding: var(--s-8) var(--s-10) var(--s-16); min-width: 0; max-width: 110
 .page > .note { align-self: stretch; }
 .empty { color: var(--text-muted); padding: var(--s-4) 0; }
 
-.otable { overflow: hidden; }
+.otable { overflow: hidden; overflow-wrap: anywhere; }
 .otable table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .otable th, .otable td { padding: 6px var(--s-4); text-align: left; font-weight: inherit; }
-.otable :is(.posted, .pending, .matched) span { display: none; }
-.otable .posted, .otable .pending, .otable .matched { width: 160px; text-align: right; }
-.otable .pending { width: 132px; }
-.otable .bal { width: 160px; text-align: right; background: var(--avail-col); font-weight: var(--fw-bold); white-space: nowrap; }
+.otable :is(.cleared, .uncleared, .matched) span { display: none; }
+.otable .cleared, .otable .uncleared, .otable .matched { width: 160px; text-align: right; }
+.otable .uncleared { width: 132px; }
+.otable .bal { width: 160px; padding-inline: 8px; text-align: right; background: var(--avail-col); font-weight: var(--fw-bold); }
 .otable .go { width: 56px; padding: 0 var(--s-3) 0 0; text-align: center; }
 .otable thead th { height: 40px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-muted); letter-spacing: .02em; border-bottom: 1px solid var(--border-strong); }
 .otable thead th.bal { color: var(--text); }
@@ -596,7 +596,7 @@ main { padding: var(--s-8) var(--s-10) var(--s-16); min-width: 0; max-width: 110
 /* Date is wide enough for every engine's date field with its year and calendar button (Firefox's is the widest).
    Category's field carries a dot and a chevron, so it gets the most of the flexible width. Balance is read-only:
    112px, with 4px on the side facing Amount, still holds −123,456.78 or 1,234,567.89. */
-.reg { overflow: hidden; --reg-clear: 56px; --reg-date: 140px; --reg-cols: var(--reg-date) minmax(94px, 1fr) minmax(125px, 1.2fr) minmax(0, 0.9fr) 128px 112px; }
+.reg { overflow: hidden; --reg-clear: 56px; --reg-date: 140px; --reg-cols: var(--reg-date) minmax(94px, 1fr) minmax(125px, 1.2fr) minmax(0, 0.9fr) var(--reg-amount, 128px) 112px; }
 .reg [role="row"], .reg .erow { display: grid; grid-template-columns: var(--reg-clear) var(--reg-cols); }
 .reg .c { display: flex; align-items: center; padding: 0 var(--s-3); min-width: 0; gap: 8px; }
 .reg .c.amt, .reg .c.bal { justify-content: flex-end; }
@@ -609,7 +609,8 @@ main { padding: var(--s-8) var(--s-10) var(--s-16); min-width: 0; max-width: 110
 .reg .rrow .date { white-space: nowrap; }
 .reg .rrow .payee { font-weight: var(--fw-semibold); }
 .reg .rrow .memo { font-size: 14px; }
-.reg .rrow .amt { font-weight: var(--fw-semibold); white-space: nowrap; }
+.reg .rrow .amt { font-weight: var(--fw-semibold); }
+.reg .rrow :is(.amt, .bal) { overflow-wrap: anywhere; text-align: right; }
 .reg .rrow .amt.in { color: var(--ok); }
 .reg .rrow .sub { display: none; }
 .reg .entry { background: var(--surface-sunken); }
@@ -735,8 +736,7 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
 .amount .sign.in { color: var(--ok); }
 .amount.big .input { height: 56px; padding-left: 48px; font-size: 24px; font-weight: var(--fw-bold); }
 .tx-sheet .input { height: var(--touch); }
-.clear-field { display: flex; align-items: center; justify-content: space-between; font-weight: var(--fw-semibold); cursor: pointer; }
-.clear-switch { appearance: none; display: grid; align-items: center; width: 46px; height: var(--touch); margin: 0; cursor: pointer; }
+.clear-switch { flex-shrink: 0; appearance: none; display: grid; align-items: center; width: 46px; height: var(--touch); margin: 0; cursor: pointer; }
 .clear-switch::before, .clear-switch::after { content: ""; grid-area: 1 / 1; border-radius: 20px; }
 .clear-switch::before { width: 46px; height: 26px; background: var(--text-muted); }
 .clear-switch:checked::before { background: var(--ok); }
@@ -1066,8 +1066,8 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 /* Beside the 252px sidebar the desktop pages run out of room below 1140px, so the sidebar gives its width back.
    The pages stay desktop down to 761px; the account list is on the Accounts page. */
 @media (760px < width < 860px) {
-  .app main:has(.register) { padding-inline: 12px; }
-  .reg { --reg-clear: 50px; }
+  .reg { --reg-clear: 50px; --reg-amount: 108px; --reg-date: 136px; }
+  .reg .rrow .payee, .reg .rrow .memo { padding-inline: 6px; }
   .reg .memo .cin, .reg .payee .cin { padding-inline: 4px; }
 }
 @media (width < 1140px) {
@@ -1156,17 +1156,17 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   /* Keep each account's current clearing figures together below its name and month-end balance. */
   .otable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .otable table, .otable tbody, .otable tfoot { display: block; }
-  .otable tr { display: grid; grid-template-columns: minmax(0, 1fr) auto 52px; align-items: center; }
+  .otable tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content) 100px 52px; align-items: center; }
   .otable th, .otable td { padding: 0 var(--s-3); }
   .otable .orow { height: auto; padding: var(--s-1) 0 var(--s-3); }
-  .otable .posted, .otable .pending, .otable .matched { grid-row: 2; width: auto; text-align: left; font-size: var(--fs-sm); }
+  .otable .cleared, .otable .uncleared, .otable .matched { grid-row: 2; width: auto; text-align: left; font-size: var(--fs-sm); }
   .otable .matched { grid-area: 3 / 1 / 4 / -1; }
-  .otable .posted { grid-column: 1 / 3; }
-  .otable .pending { grid-column: 2 / 4; text-align: right; }
-  .otable :is(.posted, .pending, .matched) span { display: inline; color: var(--text-muted); }
-  .otable .bal { grid-area: 1 / 2; width: auto; padding-right: 0; background: transparent; font-size: 17px; }
-  .otable .go { grid-area: 1 / 3; width: 52px; padding: 0 4px; }
-  .otable .ototal { height: 60px; }
+  .otable .cleared { grid-column: 1 / 3; }
+  .otable .uncleared { grid-column: 3 / -1; text-align: right; }
+  .otable :is(.cleared, .uncleared, .matched) span { display: inline; color: var(--text-muted); }
+  .otable .bal { grid-area: 1 / 2 / 2 / 4; width: auto; max-width: 164px; justify-self: end; padding-right: 0; background: transparent; font-size: 17px; }
+  .otable .go { grid-area: 1 / 4; width: 52px; padding: 0 4px; }
+  .otable .ototal { min-height: 60px; height: auto; }
   .otable .ototal .bal { font-size: var(--fs-md); }
   .row-edit { width: var(--touch); height: var(--touch); }
   .closed li { flex-wrap: wrap; padding-left: var(--s-3); }

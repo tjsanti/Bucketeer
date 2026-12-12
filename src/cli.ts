@@ -129,6 +129,7 @@ try {
     const [command, action, id] = positionals;
     const client = createClient(values.url ?? process.env.BUCKETEER_URL ?? "http://localhost:3000");
     // Reject options a command does not use, so a typo never silently does something else.
+    const transactionOptions = ["amount", "income", "bucket", "line", "transfer", "date", "payee", "memo", "cleared", "uncleared"];
     const options = (count: number, ...allowed: string[]) => {
       const extra = Object.keys(values).filter((key) => !["json", "help", "url", ...allowed].includes(key));
       if (positionals.length !== count || extra.length) throw new ApiError("usage", help.trim());
@@ -307,14 +308,14 @@ try {
         if (!jsonOutput) console.log(`${listed(month)}\nBalance at end of ${values.month}\t${formatMoney(month.balance)}`);
       }
     } else if (command === "tx" && action === "add" && values.account !== undefined && values.amount !== undefined) {
-      options(2, "account", "amount", "income", "bucket", "line", "transfer", "date", "payee", "memo", "cleared", "uncleared");
+      options(2, "account", ...transactionOptions);
       const category = categoryOption(values);
       if (!category) throw new ApiError("usage", "Choose a category with --income, --bucket <id>, --line <bucketId>:<amount> or --transfer <account-id>.");
       const added = await client.addTransaction(values.account, { amount: parseMoney(values.amount), category, ...transactionFields(values) });
       result = added;
       if (!jsonOutput) console.log(await inRegister(added));
-    } else if (command === "tx" && action === "edit" && id && ["amount", "income", "bucket", "line", "transfer", "date", "payee", "memo", "cleared", "uncleared"].some((key) => key in values)) {
-      options(3, "amount", "income", "bucket", "line", "transfer", "date", "payee", "memo", "cleared", "uncleared");
+    } else if (command === "tx" && action === "edit" && id && transactionOptions.some((key) => key in values)) {
+      options(3, ...transactionOptions);
       const category = categoryOption(values);
       const edited = await client.editTransaction(id, {
         ...(values.amount !== undefined && { amount: parseMoney(values.amount) }),
