@@ -1324,3 +1324,11 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .backup-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-4); padding-block: var(--s-3); border-top: 1px solid var(--border); }
 .backup-list li:last-child { padding-bottom: 0; }
 .backup-list time { flex: 1 0 auto; max-width: 100%; }
+.backup-settings { display: grid; gap: var(--s-3); border-block: 1px solid var(--border); padding-block: var(--s-4); }
+.backup-toggle { display: flex; align-items: center; gap: var(--s-2); font-weight: var(--fw-semibold); }
+.backup-toggle input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.backup-fields { display: flex; flex-wrap: wrap; gap: var(--s-3); }
+.backup-fields label { flex: 1 1 135px; font-size: 14px; }
+.backup-settings button { justify-self: start; }
+.backup-warning { margin-bottom: var(--s-4); }
+.backup-warning a { color: var(--accent-ink); text-decoration: underline; }

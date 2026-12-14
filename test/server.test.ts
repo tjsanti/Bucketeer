@@ -335,3 +335,25 @@ test("a copy that fails SQLite integrity checks is never published", async (t) =
   assert.match(state.lastError, /integrity|constraint/i);
   assert.deepEqual(state.backups, []);
 });
+
+test("a server catches up at startup and checks the current schedule while running", { timeout: 12000 }, async (t) => {
+  const database = tempDatabase(t, "catch-up");
+  const core = openBucketeer(database, { now: () => new Date("2025-01-01") });
+  core.takeBackup();
+  core.createBudget({ name: "Home" });
+  core.close();
+  const { port } = await startServer(t, database);
+  const url = `http://127.0.0.1:${port}`;
+  const list = async () => (await (await fetch(url + "/api/backups")).json()).backups;
+  assert.equal((await list())[0].kind, "scheduled");
+  const cli = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [
+    resolve("dist/cli.js"), "--url", url, ...args, "--json",
+  ], { encoding: "utf8" }));
+  assert.deepEqual(cli("backup", "settings", "--interval", "off", "--daily", "2"), { intervalHours: null, daily: 2, weekly: 8 });
+  assert.equal(cli("status").backups.state, "off");
+  cli("budget", "save", "--name", "Work");
+  cli("backup", "settings", "--interval", "0.0003");
+  assert.equal(cli("backup", "settings").daily, 2);
+  for (let attempt = 0; attempt < 40 && (await list())[0].budgetCount !== 2; attempt++) await delay(100);
+  assert.equal((await list())[0].budgetCount, 2);
+});

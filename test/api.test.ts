@@ -19,7 +19,7 @@ test("HTTP exposes the core and returns useful errors for invalid requests", asy
   const client = createClient(url);
   let closed = false;
   try {
-    assert.deepEqual(await client.status(), { status: "ok" });
+    assert.deepEqual(await client.status(), { status: "ok", backups: { state: "ok", lastSuccess: null, lastFailure: null, error: null, overdue: false } });
     assert.deepEqual(await client.listBudgets(), []);
     const saved = await client.createBudget({ name: "Household" });
     assert.deepEqual(await client.openBudget(saved.id), saved);

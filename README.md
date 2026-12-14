@@ -41,7 +41,11 @@ Without either, the container runs in UTC.
 
 ### Backups
 
-Choose **Settings → Backups → Back up now** to save every budget in one SQLite file. You can also run `bucketeer backup` and `bucketeer backup list` against the running server. Both commands accept `--json`.
+Bucketeer checks at startup and every few minutes for changes. By default it backs up changed data 24 hours after the latest backup, keeping 7 daily and 8 weekly scheduled copies. The first interval starts when you create a budget. Change these settings under **Settings → Backups** or run `bucketeer backup settings --interval 12 --daily 7 --weekly 8`. Use `--interval off` to stop scheduled copies or omit all options to see the current settings. The settings file stays in the backup folder across database restores.
+
+Lowering retention takes effect after the next successful backup. The newest copy of each kind is always kept during pruning. You can delete manual backups individually in Settings. Check `bucketeer status` for the latest success and failure. All backup commands and status accept `--json`.
+
+Choose **Settings → Backups → Back up now** to save every budget in one SQLite file. You can also run `bucketeer backup` and `bucketeer backup list` against the running server.
 
 Compose keeps backups in `./backups` beside `compose.yaml`. Set `BUCKETEER_BACKUP_DIR` to choose another host folder. The container sees it as `/backups`, and `docker compose down --volumes` leaves it alone. On Linux, make sure the container user (UID 1000) can write to the folder. Without Docker, the same variable overrides the default `backups` folder beside the database file.
 

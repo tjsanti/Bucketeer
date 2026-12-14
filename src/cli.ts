@@ -12,6 +12,7 @@ import { BudgetError } from "./core/types.js";
 const help = `Usage:
   bucketeer status [--json]
   bucketeer backup [list] [--json]
+  bucketeer backup settings [--interval <hours|off>] [--daily <count>] [--weekly <count>] [--json]
   bucketeer budget list [--json]
   bucketeer budget save --name <name> [--id <id>] [--json]
   bucketeer budget open <id> [--json]
@@ -98,6 +99,9 @@ try {
       json: { type: "boolean", default: false },
       help: { type: "boolean", default: false },
       url: { type: "string" },
+      interval: { type: "string" },
+      daily: { type: "string" },
+      weekly: { type: "string" },
       name: { type: "string" },
       id: { type: "string" },
       budget: { type: "string" },
@@ -144,8 +148,25 @@ try {
     let result: unknown;
     if (command === "status") {
       options(1);
-      result = await client.status();
-      if (!jsonOutput) console.log("ok");
+      const health = await client.status();
+      result = health;
+      const { state, lastSuccess, lastFailure, error } = health.backups;
+      if (!jsonOutput) console.log(`ok\nBackups: ${state}\nLast success: ${lastSuccess ?? "none"}\nLast failure: ${lastFailure ?? "none"}${error ? " — " + error : ""}`);
+    } else if (command === "backup" && action === "settings") {
+      options(2, "interval", "daily", "weekly");
+      const numeric = (value: string) => {
+        if (!value.trim() || !Number.isFinite(Number(value))) throw new ApiError("usage", "Enter a number for the backup setting.");
+        return Number(value);
+      };
+      const changes = {
+        ...(values.interval !== undefined && { intervalHours: values.interval === "off" ? null : numeric(values.interval) }),
+        ...(values.daily !== undefined && { daily: numeric(values.daily) }),
+        ...(values.weekly !== undefined && { weekly: numeric(values.weekly) }),
+      };
+      const settings = Object.keys(changes).length ? await client.updateBackupSettings(changes) : await client.backupSettings();
+      result = settings;
+      const interval = settings.intervalHours === null ? "off" : `every ${settings.intervalHours} hours`;
+      if (!jsonOutput) console.log(`Scheduled backups: ${interval}\nKeep ${settings.daily} daily and ${settings.weekly} weekly.`);
     } else if (command === "backup" && (action === undefined || action === "list")) {
       options(action ? 2 : 1);
       const format = (backup: Backup) => `${backup.id}\t${backup.kind}\t${backup.takenAt}\t${backup.size} bytes`;

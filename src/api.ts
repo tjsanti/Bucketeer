@@ -131,6 +131,19 @@ async function handle(core: CoreHolder["current"], request: IncomingMessage, res
       }
       return;
     }
+    if (request.method === "DELETE" && pathname.startsWith("/api/backups/")) {
+      core.deleteBackup(pathname.slice("/api/backups/".length));
+      response.writeHead(204, { "cache-control": "no-store" }).end();
+      return;
+    }
+    if (pathname === "/api/backups/settings" && request.method === "GET") {
+      json(response, 200, core.backupSettings());
+      return;
+    }
+    if (pathname === "/api/backups/settings" && request.method === "PATCH") {
+      json(response, 200, core.updateBackupSettings(await readJson(request)));
+      return;
+    }
     if (pathname === "/api/backups" && request.method === "GET") {
       json(response, 200, core.listBackups());
       return;

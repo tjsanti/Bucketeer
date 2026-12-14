@@ -22,8 +22,8 @@ test("CLI preserves JSON error codes and provides useful text output for every c
     });
   }
   try {
-    assert.deepEqual(await cli("status"), { code: 0, stdout: "ok", stderr: "" });
-    assert.deepEqual(JSON.parse((await cli("status", "--json")).stdout), { status: "ok" });
+    assert.deepEqual(await cli("status"), { code: 0, stdout: "ok\nBackups: ok\nLast success: none\nLast failure: none", stderr: "" });
+    assert.deepEqual(JSON.parse((await cli("status", "--json")).stdout), { status: "ok", backups: { state: "ok", lastSuccess: null, lastFailure: null, error: null, overdue: false } });
     assert.deepEqual(await cli("budget", "list"), { code: 0, stdout: "No saved budgets.", stderr: "" });
     const savedResult = await cli("budget", "save", "--name", "Household", "--json");
     assert.equal(savedResult.code, 0);
