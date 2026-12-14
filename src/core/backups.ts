@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type BackupSettings, defaults, readSettings, saveSettings, scheduleCheckMs, readBackupSettings } from "./backup-settings.js";
 import type { Calendar } from "./time.js";
-import { checkIntegrity, removeStage, replaceDatabase } from "./database.js";
+import { checkIntegrity, removeStage, replaceDatabase, replacementMarker } from "./database.js";
 import { BudgetError } from "./types.js";
 import { LATEST_VERSION, migrate, versionOf } from "./migrations.js";
 
@@ -45,6 +45,7 @@ export interface BackupList {
   backups: Backup[];
   lastError: string | null;
   listError?: string;
+  folderError?: string;
 }
 
 function list(folder: string, archives: RecoveryArchive[]): Backup[] {
@@ -97,7 +98,7 @@ function checkBackup(file: string) {
     const schemaVersion = versionOf(copy);
     const budgetCount = Number(copy.prepare("SELECT count(*) AS n FROM budgets").get()?.n);
     if (!Number.isInteger(schemaVersion) || !Number.isInteger(budgetCount)) {
-      throw new Error("The backup failed its integrity check.");
+      throw new Error("The schema version or budget count is invalid.");
     }
     return { schemaVersion, budgetCount };
   } finally {
@@ -144,13 +145,6 @@ export interface DatabaseContext {
 
 export function createBackups({ database, filename, clock, calendar }: DatabaseContext,
   validate: (file: string) => void, directory?: string) {
-  // Replacement installs a new file by rename. Its identity survives a server
-  // restart and changes atomically with the data, even when restoring the same copy.
-  function fileMarker() {
-    if (filename === ":memory:") return "initial";
-    const { ino, birthtimeNs } = statSync(filename, { bigint: true });
-    return createHash("sha256").update(`${ino}:${birthtimeNs}`).digest("hex");
-  }
   let marker: string | undefined;
   let temporary: string | undefined;
   let usingFallback = false;
@@ -175,16 +169,19 @@ export function createBackups({ database, filename, clock, calendar }: DatabaseC
     }
   }
   loadSettings();
-  if (filename !== ":memory:") {
+  function folderWarning() {
+    if (filename === ":memory:") return;
     try {
       let parent = folder();
       while (!statSync(parent, { throwIfNoEntry: false }) && dirname(parent) !== parent) parent = dirname(parent);
       accessSync(parent, constants.W_OK | constants.X_OK);
     } catch (error) {
-      lastError = `Backup folder is not writable by UID ${process.getuid?.() ?? "unknown"}. ${(error as Error).message}`;
-      console.error(lastError);
+      return `Backup folder is not writable by UID ${process.getuid?.() ?? "unknown"}. ${(error as Error).message}`;
     }
   }
+
+  const warning = folderWarning();
+  if (warning) console.error(warning);
 
   // Filenames must preserve publication order even when the clock has coarse resolution.
   let lastPublished = 0;
@@ -288,7 +285,7 @@ export function createBackups({ database, filename, clock, calendar }: DatabaseC
   }
 
   const service = {
-    restoreMarker: () => marker ??= fileMarker(),
+    restoreMarker: () => marker ??= replacementMarker(filename),
     stageRecovery(id: string, destination: string) {
       staged(id, "Restore", (file) => copyFileSync(file, destination));
     },
@@ -324,7 +321,7 @@ export function createBackups({ database, filename, clock, calendar }: DatabaseC
         } finally {
           database.exec("DETACH DATABASE incoming");
         }
-        marker = randomUUID();
+        marker = "restore-" + randomUUID();
         return undo;
       });
     },
@@ -337,16 +334,20 @@ export function createBackups({ database, filename, clock, calendar }: DatabaseC
         throw new BackupError((error as Error).message);
       }
       settingsError = undefined;
+      const previous = settings.intervalHours;
       settings = next;
+      if (next.intervalHours !== null && (previous === null || next.intervalHours < previous)) {
+        service.runScheduledBackupIfDue();
+      }
       return service.settings();
     },
     status() {
-      const { backups, listError } = service.list();
+      const { backups, listError, folderError } = service.list();
       const latest = backups[0];
       const overdue = settings.intervalHours !== null && due(latest, scheduleCheckMs(settings.intervalHours));
-      const error = lastError ?? settingsError ?? listError ?? null;
+      const error = lastError ?? folderError ?? settingsError ?? listError ?? null;
       const state = settings.intervalHours === null && !usingFallback ? "off" : error ? "failed" : overdue ? "overdue" : "ok";
-      return { state, lastSuccess: latest?.takenAt ?? null, lastFailure, error, overdue } as const;
+      return { state, ...(folderError && !lastError && { folderError }), lastSuccess: latest?.takenAt ?? null, lastFailure, error, overdue } as const;
     },
     runScheduledBackupIfDue() {
       try {
@@ -358,6 +359,8 @@ export function createBackups({ database, filename, clock, calendar }: DatabaseC
     },
     list(): BackupList {
       const path = folder();
+      const folderError = folderWarning();
+      if (settingsError && !folderError) loadSettings();
       const backups: Backup[] = [];
       const archives: RecoveryArchive[] = [];
       let listError: string | undefined;
@@ -379,7 +382,7 @@ export function createBackups({ database, filename, clock, calendar }: DatabaseC
       backups.sort((a, b) => b.takenAt.localeCompare(a.takenAt));
       archives.sort((a, b) => b.takenAt.localeCompare(a.takenAt));
       return { folder: path, backups, lastError: lastError ?? settingsError ?? null,
-        ...(listError && { listError }), ...(listErrorCode && { listErrorCode }), ...(archives.length && { archives }) };
+        ...(folderError && { folderError }), ...(listError && { listError }), ...(listErrorCode && { listErrorCode }), ...(archives.length && { archives }) };
     },
     take(kind: Backup["kind"] = "manual"): Backup {
       try {

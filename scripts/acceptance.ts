@@ -511,7 +511,7 @@ try {
   Object.assign(oldState.accounts[0], { clearedBalance: 25000, unclearedCount: 0, lastReconciledDate: null });
   assert.deepEqual(currentState(), oldState);
   assert.equal(userVersion(), 5);
-  const upgradeCopies = () => JSON.parse(cli("backup", "list", "--json"))
+  const upgradeCopies = () => JSON.parse(cli("backup", "list", "--json")).backups
     .filter((backup: { kind: string }) => backup.kind === "pre-upgrade")
     .map((backup: { schemaVersion: number }) => backup.schemaVersion);
   assert.deepEqual(upgradeCopies(), oldVersion < 5 ? [oldVersion] : []);
@@ -546,7 +546,11 @@ try {
     project = name;
     compose("down", "--volumes", "--remove-orphans", "--rmi", "local");
   }
-  setBackupOwner(process.getuid?.() ?? 1000);
+  try {
+    setBackupOwner(process.getuid?.() ?? 1000);
+  } catch (error) {
+    console.error("Could not reset ownership of the test backup folders.", error);
+  }
   for (const args of [["rm", "-f", mainContainer], ["rmi", "-f", mainImage], ["volume", "rm", "-f", `${upgradeProject}_bucketeer-data`]]) {
     try {
       execFileSync("docker", args, { stdio: "ignore" });
@@ -554,5 +558,10 @@ try {
       // Already gone.
     }
   }
-  rmSync(root, { recursive: true, force: true });
+  try {
+    rmSync(root, { recursive: true, force: true });
+  } catch (error) {
+    console.error("Could not remove the test backup folders.", error);
+    process.exitCode = 1;
+  }
 }

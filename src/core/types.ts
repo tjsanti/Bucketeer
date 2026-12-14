@@ -15,6 +15,7 @@ export interface Health {
   status: "ok";
   backups: {
     state: "ok" | "off" | "overdue" | "failed";
+    folderError?: string;
     lastSuccess: string | null;
     lastFailure: string | null;
     error: string | null;

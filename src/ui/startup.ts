@@ -14,7 +14,7 @@ export function startupScreen(client: ReturnType<typeof createClient>, main: HTM
 
   if (recovery) {
     const list = el("ul", { class: "backup-list", "aria-label": "Backups" });
-    card.append(el("p", {}, "Bucketeer preserves any damaged files before replacing your data."), list);
+    card.append(el("p", {}, "Bucketeer preserves the original files before replacing your data."), list);
     reportFailure(client.recoveryBackups().then(({ backups, listError, archives }) => {
       card.append(...archiveRows(archives));
       if (listError) setNote(note, listError);

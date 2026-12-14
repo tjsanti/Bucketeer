@@ -1,4 +1,5 @@
-import { chmodSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { chmodSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -16,6 +17,30 @@ export function openDatabase(filename: string): DatabaseSync {
 
 function configure(database: DatabaseSync) {
   database.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON");
+}
+
+export function replacementMarker(filename: string) {
+  if (filename === ":memory:") return "initial";
+  try {
+    const marker = readFileSync(filename + ".generation", "utf8");
+    if (/^(restore|empty)-[a-f0-9-]{36}$/.test(marker)) return marker;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      const { ino, birthtimeNs } = statSync(filename, { bigint: true });
+      return createHash("sha256").update(`${ino}:${birthtimeNs}`).digest("hex");
+    }
+  }
+  // Refuse writes from older tabs if the previous generation cannot be read.
+  return randomUUID();
+}
+
+// Publish the generation first. A crash between renames can force a reload,
+// but can never leave an old tab authorized to write to a new database.
+export function installDatabase(candidate: string, filename: string, action: "restore" | "empty") {
+  const marker = candidate + ".generation";
+  writeFileSync(marker, action + "-" + randomUUID(), { flag: "wx", mode: 0o600 });
+  renameSync(marker, filename + ".generation");
+  renameSync(candidate, filename);
 }
 
 // Finish the WAL and release all statements before replacing the main file.
@@ -41,7 +66,7 @@ export function replaceDatabase(database: DatabaseSync, filename: string, source
     database.close();
     try {
       linkSync(filename, original);
-      renameSync(candidate, filename);
+      installDatabase(candidate, filename, "restore");
       keepOriginal = true;
       reopen();
       keepOriginal = false;
@@ -71,6 +96,6 @@ export function removeStage(path: string) {
 // Run on a writable private copy. Read-only SQLite skips CHECK constraints.
 export function checkIntegrity(copy: DatabaseSync) {
   if (copy.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" || copy.prepare("PRAGMA foreign_key_check").get()) {
-    throw new Error("The database failed its integrity check.");
+    throw new Error("SQLite reported structural damage or a constraint violation.");
   }
 }

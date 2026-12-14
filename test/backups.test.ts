@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -123,11 +123,12 @@ test("a missed backup is overdue, a failed attempt stays visible until success, 
   core.updateBackupSettings({ intervalHours: null });
   assert.equal(core.health().backups.state, "off");
   core.updateBackupSettings({ intervalHours: 24 });
-  assert.equal(core.health().backups.state, "failed");
-  const saved = core.takeBackup();
+  const [saved] = core.listBackups().backups;
+  assert.ok(saved);
+  assert.equal(saved.kind, "scheduled");
   assert.equal(core.health().backups.state, "ok");
   assert.equal(core.health().backups.lastSuccess, saved.takenAt);
-  assert.equal(core.listBackups().backups.length, 2);
+  assert.deepEqual(core.listBackups().backups, [saved]);
 });
 
 test("copies made at the same clock tick keep the most recent safety backup", (t) => {
@@ -165,4 +166,34 @@ test("daily and Monday weekly retention follow the server calendar through sprin
   now = new Date("2026-03-09T07:30Z");
   const monday = core.takeBackup("scheduled");
   assert.deepEqual(core.listBackups().backups, [monday, sunday]);
+});
+
+test("repairing folder permissions clears a startup warning without taking a backup", (t) => {
+  if (process.getuid?.() === 0 || process.platform === "win32") return t.skip("Requires POSIX permissions for a non-root user.");
+  const app = fixture(t);
+  const { folder } = app.core.listBackups();
+  mkdirSync(folder, { mode: 0o500 });
+  app.restart();
+  assert.equal(app.core.health().backups.state, "failed");
+  assert.equal(app.core.health().backups.lastFailure, null);
+  assert.equal(app.core.listBackups().lastError, null);
+  chmodSync(folder, 0o700);
+  assert.equal(app.core.health().backups.state, "ok");
+  assert.equal(app.core.health().backups.error, null);
+  assert.deepEqual(app.core.listBackups().backups, []);
+});
+
+test("enabling or shortening the interval catches up before reporting status", (t) => {
+  const app = fixture(t);
+  app.core.takeBackup();
+  app.core.createBudget({ name: "Household" });
+  app.advance(5);
+  app.core.updateBackupSettings({ intervalHours: 1 });
+  assert.equal(app.core.health().backups.state, "ok");
+  assert.equal(app.core.listBackups().backups[0]?.budgetCount, 1);
+  app.core.updateBackupSettings({ intervalHours: null });
+  app.core.createBudget({ name: "Work" });
+  app.advance(5);
+  app.core.updateBackupSettings({ intervalHours: 1 });
+  assert.equal(app.core.listBackups().backups[0]?.budgetCount, 2);
 });

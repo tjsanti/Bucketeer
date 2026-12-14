@@ -31,7 +31,7 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     }
     const received = response.headers.get("x-bucketeer-restore");
     const changed = received && marker && received !== marker && !(restoring && response.ok);
-    if (changed) onReload?.(received !== "upgrade_waiting" && received !== "recovery" && marker !== "upgrade_waiting");
+    if (changed) onReload?.(received.startsWith("restore-") && marker !== "upgrade_waiting");
     if (!marker || (restoring && response.ok)) marker = received;
     if (response.status === 204) return undefined as T;
     let body: unknown;

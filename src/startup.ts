@@ -1,4 +1,4 @@
-import { checkIntegrity, removeStage } from "./core/database.js";
+import { checkIntegrity, installDatabase, removeStage } from "./core/database.js";
 import { readRecoveryAction, readUpgradeAction } from "./core/startup-actions.js";
 import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -146,7 +146,7 @@ function recovery(file: string, backupDir: string, reason: string) {
             renameSync(path, target);
             moved.set(path, target);
           }
-          renameSync(candidate, file);
+          installDatabase(candidate, file, choice.action);
         } catch (error) {
           for (const [path, target] of moved) renameSync(target, path);
           throw error;

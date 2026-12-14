@@ -68,8 +68,8 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
     return remove;
   }
 
-  function render({ backups, lastError, listError, archives }: BackupList) {
-    setNote(note, lastError ? `Backup failed. ${lastError}` : listError ?? null);
+  function render({ backups, lastError, listError, folderError, archives }: BackupList) {
+    setNote(note, lastError ? `Backup failed. ${lastError}` : folderError ?? listError ?? null);
     result.replaceChildren();
     const off = settings.intervalHours === null;
     if (off) result.append(el("strong", {}, "Scheduled backups are off. "));
@@ -133,7 +133,7 @@ export function backupRows(client: ReturnType<typeof createClient>, backups: Bac
           el("div", {}, el("strong", {}, "Budgets"),
             ...copy.budgets.map((name) => el("div", {}, name)), copy.budgets.length ? null : " None"),
           el("div", {}, el("strong", {}, "Last transaction"), " ", copy.lastTransaction ?? "None"),
-          el("div", {}, recovery ? "Restoring replaces every budget. Bucketeer keeps a separate copy of any damaged files first." : "Restoring replaces every budget. Bucketeer takes a pre-restore backup first so you can undo the restore."),
+          el("div", {}, recovery ? "Restoring replaces every budget. Bucketeer keeps a separate copy of the original files first." : "Restoring replaces every budget. Bucketeer takes a pre-restore backup first so you can undo the restore."),
         ],
         submitLabel: "Restore",
         submit: async () => {
@@ -167,7 +167,7 @@ export function archiveRows(archives: BackupList["archives"]) {
     el("h3", {}, "Preserved files"),
     el("p", {}, "These original database files are kept for manual recovery. Bucketeer cannot restore them automatically."),
     el("ul", { class: "backup-list" }, ...archives.map(({ path, takenAt }) =>
-      el("li", {}, el("strong", {}, "Pre-restore"), el("time", { datetime: takenAt }, new Date(takenAt).toLocaleString()),
+      el("li", {}, el("strong", {}, "Original files"), el("time", { datetime: takenAt }, new Date(takenAt).toLocaleString()),
         el("span", { class: "muted" }, path)))),
   ];
 }

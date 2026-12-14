@@ -304,14 +304,14 @@ test("backup CLI creates and lists newest first in text and JSON and fails for a
   const text = cli();
   assert.match(text, /manual.*bytes/);
   assert.ok(cli("list").startsWith(text));
-  const entries = JSON.parse(cli("list", "--json"));
+  const entries = JSON.parse(cli("list", "--json")).backups;
   assert.equal(entries.length, 2);
   assert.deepEqual(entries[1], first);
   assert.deepEqual(JSON.parse(cli("preview", first.id, "--json")).budgets, []);
   assert.throws(() => cli("delete", first.id));
-  assert.equal(JSON.parse(cli("list", "--json")).length, 2);
+  assert.equal(JSON.parse(cli("list", "--json")).backups.length, 2);
   assert.deepEqual(JSON.parse(cli("delete", first.id, "--confirm", "DELETE", "--json")), { id: first.id, deleted: true });
-  assert.equal(JSON.parse(cli("list", "--json")).length, 1);
+  assert.equal(JSON.parse(cli("list", "--json")).backups.length, 1);
   rmSync(folder, { recursive: true });
   writeFileSync(folder, "occupied");
   for (const args of [[], ["list"]]) {
@@ -448,7 +448,7 @@ test("startup: the local fallback stays visible and restorable while the backup 
   assert.equal(saved.kind, "pre-upgrade");
   assert.equal(saved.fallback, true);
   const listed = execFileSync(process.execPath, ["dist/cli.js", "--url", url, "backup", "list", "--json"], { encoding: "utf8" });
-  assert.equal(JSON.parse(listed)[0].id, saved.id);
+  assert.equal(JSON.parse(listed).backups[0].id, saved.id);
   const backup = url + "/api/backups/" + saved.id;
   assert.deepEqual((await (await fetch(backup)).json()).budgets, ["Before"]);
   assert.equal((await post(backup + "/restore")).status, 200);
@@ -517,9 +517,13 @@ for (const action of ["restore", "empty"]) {
     assert.equal((await post(url + "/startup/empty", { confirmation: "yes" })).status, 400);
     for (const suffix of suffixes) assert.equal(readFileSync(file + suffix, "utf8"), "original" + suffix);
     assert.equal((await post(url + "/startup/" + action, { id: saved.id, confirmation: "EMPTY" })).status, 200);
+    const generation = (await fetch(url + "/health")).headers.get("x-bucketeer-restore");
+    assert.ok(generation?.startsWith(action + "-"));
     const archive = readdirSync(folder).find((name) => name.startsWith("pre-restore-"));
     assert.ok(archive);
     const history = await (await fetch(url + "/api/backups")).json();
+    const listed = execFileSync(process.execPath, ["dist/cli.js", "--url", url, "backup", "list", "--json"], { encoding: "utf8" });
+    assert.deepEqual(JSON.parse(listed).archives, history.archives);
     assert.deepEqual(history.archives.map((entry: { id: string }) => entry.id), [archive]);
     assert.ok(!history.backups.some((entry: { id: string }) => entry.id === archive));
     for (const suffix of suffixes) assert.equal(readFileSync(join(folder, archive, "budget.sqlite" + suffix), "utf8"), "original" + suffix);
@@ -633,7 +637,11 @@ test("the restore marker survives ordinary restarts, including after a restore",
   const changed = restored.headers.get("x-bucketeer-restore");
   assert.notEqual(changed, second.marker);
   await second.stop();
-  assert.equal((await start()).marker, changed);
+  const third = await start();
+  assert.equal(third.marker, changed);
+  const repeated = await post(third.url + "/api/backups/" + backup.id + "/restore");
+  assert.equal(repeated.status, 200);
+  assert.notEqual(repeated.headers.get("x-bucketeer-restore"), changed);
 });
 
 test("Recovery explains when a database needs a newer Bucketeer", async (t) => {
@@ -671,4 +679,13 @@ test("the CLI can preview and restore from Recovery and retry a blocked upgrade"
   assert.throws(() => cli(upgrade.port, "upgrade", "without-backup"));
   rmSync(folder);
   assert.equal(cli(upgrade.port, "upgrade", "retry").status, "ok");
+});
+
+test("startup actions explain when the server is already running normally", async (t) => {
+  const { port } = await startServer(t);
+  const url = `http://127.0.0.1:${port}/startup`;
+  for (const response of [await fetch(url + "/backups"), await post(url + "/retry"), await post(url + "/empty", { confirmation: "EMPTY" })]) {
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error.message, /running normally/);
+  }
 });

@@ -165,7 +165,7 @@ try {
         if (!jsonOutput) console.log(health.status === "recovery" ? "Recovery" : "Upgrade waiting", health.reason);
       } else {
         const { state, lastSuccess, lastFailure, error } = health.backups;
-        if (!jsonOutput) console.log(`ok\nBackups: ${state}\nLast success: ${lastSuccess ?? "none"}\nLast failure: ${lastFailure ?? "none"}${error ? " — " + error : ""}`);
+        if (!jsonOutput) console.log(`ok\nBackups: ${state}\nLast success: ${lastSuccess ?? "none"}\nLast failure: ${lastFailure ?? "none"}${error ? "\n" + error : ""}`);
       }
     } else if (command === "backup" && action === "settings") {
       options(2, "interval", "daily", "weekly");
@@ -221,8 +221,8 @@ try {
       if (action === "list") {
         const history = await (command === "recovery" ? client.recoveryBackups() : client.listBackups());
         const { backups, listError } = history;
-        if (listError && !backups.length) throw new ApiError("backup_failed", listError);
-        result = command === "recovery" ? history : backups;
+        if (listError && !backups.length && !history.archives?.length) throw new ApiError("backup_failed", listError);
+        result = history;
         if (!jsonOutput) {
           console.log(backups.length ? backups.map(format).join("\n") : "No backups yet.");
           for (const archive of history.archives ?? []) console.log(`Preserved files (manual recovery only): ${archive.path}`);

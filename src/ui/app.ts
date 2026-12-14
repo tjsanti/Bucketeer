@@ -24,7 +24,7 @@ const client = createClient(window.location.origin, (restored) => {
   if (reloading) return;
   reloading = true;
   const notice = el("dialog", { class: "restore-notice", role: "alertdialog" },
-    el("strong", {}, restored ? "Bucketeer was restored from a backup" : "Bucketeer changed state"), el("div", {}, "Reloading…"));
+    el("strong", {}, restored ? "Bucketeer was restored from a backup" : "Bucketeer needs to reload the latest data"), el("div", {}, "Reloading…"));
   document.body.append(notice);
   notice.showModal();
   window.setTimeout(() => window.location.reload(), 2000);
@@ -192,7 +192,7 @@ async function readBackupWarning() {
     const { backups } = health;
     if (request !== healthRequest) return;
     if (backups.state === "failed" || backups.state === "overdue") {
-      const message = backups.state === "failed" ? "Backup failed." : "Backup overdue.";
+      const message = backups.folderError ? "Backup folder unavailable." : backups.state === "failed" ? "Backup failed." : "Backup overdue.";
       backupWarning.replaceChildren(icon("alert", "sm"), el("a", { href: "/settings" }, `${message} Check backup settings.`));
       main.prepend(backupWarning);
     } else {

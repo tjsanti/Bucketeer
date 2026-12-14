@@ -162,7 +162,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     if (connectedDuringRestore || restore.busy || marker !== currentMarker() || core !== cores.current ||
         (request.headers["x-bucketeer-restore"] ?? marker) !== marker) {
       response.setHeader("x-bucketeer-restore", currentMarker());
-      const reason = "Bucketeer is being restored or was restored from a backup.";
+      const reason = "The database is being replaced or has changed.";
       throw new HttpError(409, "restore_conflict", `${reason} Your change was not saved. Reload and try again.`);
     }
   }
@@ -200,6 +200,9 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
         return;
       }
       throw new HttpError(503, core.status, core.reason);
+    }
+    if (pathname.startsWith("/startup/")) {
+      throw new HttpError(409, "already_running", "Bucketeer is running normally. There is nothing to recover or upgrade.");
     }
     if (request.method !== "GET" && request.method !== "HEAD") guard();
     if (request.method === "GET" && pathname === "/health") {

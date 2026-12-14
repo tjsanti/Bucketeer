@@ -157,6 +157,9 @@ A backup the owner asks for. It is kept until the owner deletes it.
 **Pre-upgrade backup**:
 A backup taken just before a new version of Bucketeer changes how everything is stored. If it can't be taken, Bucketeer opens Upgrade waiting.
 
+**Preserved files**:
+The original database and any SQLite sidecar files copied aside during Recovery. They are kept for manual recovery and cannot be restored from the app.
+
 **Pre-restore backup**:
 A backup of everything as it stood just before a restore. Restoring it undoes the restore.
 _Avoid_: Undo backup
