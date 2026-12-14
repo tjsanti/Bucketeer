@@ -1324,3 +1324,4 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .backup-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-4); padding-block: var(--s-3); border-top: 1px solid var(--border); }
 .backup-list li:last-child { padding-bottom: 0; }
 .backup-list time { flex: 1 0 auto; max-width: 100%; }
+.restore-notice { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 16px; padding: var(--s-5); margin: auto; max-width: calc(100% - 32px); }

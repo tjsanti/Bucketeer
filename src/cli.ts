@@ -12,6 +12,7 @@ import { BudgetError } from "./core/types.js";
 const help = `Usage:
   bucketeer status [--json]
   bucketeer backup [list] [--json]
+  bucketeer backup restore <id> [--json]
   bucketeer budget list [--json]
   bucketeer budget save --name <name> [--id <id>] [--json]
   bucketeer budget open <id> [--json]
@@ -146,6 +147,11 @@ try {
       options(1);
       result = await client.status();
       if (!jsonOutput) console.log("ok");
+    } else if (command === "backup" && action === "restore" && id) {
+      options(3);
+      const undo = await client.restoreBackup(id);
+      result = undo;
+      if (!jsonOutput) console.log(`Restored ${id}. Pre-restore backup: ${undo.id}`);
     } else if (command === "backup" && (action === undefined || action === "list")) {
       options(action ? 2 : 1);
       const format = (backup: Backup) => `${backup.id}\t${backup.kind}\t${backup.takenAt}\t${backup.size} bytes`;

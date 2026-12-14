@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { noHorizontalScroll, openApp, ready, seedBudget, startServer } from "./harness.js";
 
 for (const width of [390, 1280]) for (const colorScheme of ["light", "dark"] as const) {
   test(`Settings backs up every budget at ${width}px in ${colorScheme} mode`, async (t) => {
@@ -39,4 +39,73 @@ test("a failed backup shows the reason and leaves the list unchanged", async (t)
   assert.match(await page.getByRole("alert").innerText(), /Backup failed/);
   assert.equal(await page.getByRole("listitem").count(), 0);
   assert.ok(await page.getByRole("button", { name: "Back up now" }).isEnabled());
+});
+
+for (const width of [390, 1280]) for (const colorScheme of ["light", "dark"] as const) {
+  test(`preview and restore at ${width}px in ${colorScheme} mode`, async (t) => {
+    const { url, page, pageErrors } = await openApp(t, { width, colorScheme });
+    await seedBudget(url, "Home");
+    await page.goto(url + "/settings");
+    await page.getByRole("button", { name: "Back up now" }).click();
+    const preview = page.getByRole("button", { name: "Preview" });
+    await preview.waitFor({ timeout: 3000 });
+    await seedBudget(url, "Later");
+    await preview.click();
+    const dialog = page.getByRole("dialog");
+    assert.match(await dialog.innerText(), /Home/);
+    assert.doesNotMatch(await dialog.innerText(), /Later/);
+    assert.match(await dialog.innerText(), /replaces every budget/);
+    assert.match(await dialog.innerText(), /pre-restore backup/);
+    assert.ok(await noHorizontalScroll(page));
+    await dialog.getByRole("button", { name: "Restore" }).click();
+    await page.getByText("Pre-restore", { exact: true }).waitFor();
+    assert.equal((await (await fetch(url + "/api/budgets")).json()).length, 1);
+    assert.deepEqual(pageErrors, []);
+  });
+}
+
+test("an open tab sees the restore on a refused write and reloads", async (t) => {
+  const { page, url } = await openApp(t);
+  await page.goto(url + "/settings");
+  await page.getByRole("button", { name: "Back up now" }).click();
+  await page.getByText("Manual", { exact: true }).waitFor();
+  const other = await page.context().newPage();
+  await other.goto(url + "/settings");
+  await other.getByRole("button", { name: "Preview" }).click();
+  await other.getByRole("button", { name: "Restore" }).click();
+  await other.getByText("Pre-restore", { exact: true }).waitFor();
+  const reload = page.waitForEvent("load");
+  await page.getByRole("button", { name: "Back up now" }).click();
+  await page.getByText("Bucketeer was restored from a backup", { exact: true }).waitFor({ timeout: 3000 });
+  await reload;
+  await page.getByText("Pre-restore", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Manual", { exact: true }).count(), 1);
+});
+
+test("a failed preview opens with the reason and no Restore action", async (t) => {
+  const { url, page } = await openApp(t);
+  await page.goto(url + "/settings");
+  await page.getByRole("button", { name: "Back up now" }).click();
+  await page.route("**/api/backups/*", (route) => route.fulfill({
+    status: 500, json: { error: { code: "backup_failed", message: "This backup needs a newer Bucketeer." } },
+  }));
+  await page.getByRole("button", { name: "Preview" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(/needs a newer Bucketeer/).waitFor({ timeout: 3000 });
+  assert.equal(await dialog.getByRole("button", { name: "Restore" }).count(), 0);
+});
+
+test("a server restart does not tell an open tab its budgets were restored", async (t) => {
+  const { url, page } = await openApp(t);
+  const restarted = await startServer(t);
+  await page.goto(url + "/settings");
+  await page.getByText("No backups yet.").waitFor();
+  await page.route("**/api/backups", async (route) => {
+    const response = await route.fetch({ url: restarted + "/api/backups" });
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Back up now" }).click();
+  const notice = page.getByRole("alertdialog");
+  await notice.waitFor({ timeout: 3000 });
+  assert.match(await notice.innerText(), /restarted/);
 });

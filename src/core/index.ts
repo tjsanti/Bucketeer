@@ -623,6 +623,8 @@ function createBucketeer(database: DatabaseSync, calendar: Calendar, clock: () =
       return calendar.dateOf(clock());
     },
     takeBackup: backups.take,
+    previewBackup: backups.preview,
+    restoreBackup: (id: string) => backups.restore(id),
     listBackups: backups.list,
     health(): Health {
       health.get();

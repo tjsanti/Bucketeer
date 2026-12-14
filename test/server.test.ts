@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { Agent, request } from "node:http";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
@@ -334,4 +334,57 @@ test("a copy that fails SQLite integrity checks is never published", async (t) =
   const state = await (await fetch(url)).json();
   assert.match(state.lastError, /integrity|constraint/i);
   assert.deepEqual(state.backups, []);
+});
+
+test("CLI restores without a restart and refuses writes started before the restore", async (t) => {
+  const { port } = await startServer(t, tempDatabase(t, "restore"));
+  const url = `http://127.0.0.1:${port}`;
+  const cli = (...args: string[]) => JSON.parse(execFileSync(process.execPath,
+    [resolve("dist/cli.js"), "--url", url, ...args, "--json"], { encoding: "utf8" }));
+  const saved = cli("backup");
+  const before = await fetch(url + "/api/budgets");
+  const marker = before.headers.get("x-bucketeer-restore");
+  const socket = await openConnection(t, port);
+  const finish = await startBudgetPost(t, socket, '{"name":"Too late"}');
+  cli("budget", "save", "--name", "Later");
+  const undo = cli("backup", "restore", saved.id);
+  assert.equal(undo.kind, "pre-restore");
+  const refused = once(socket, "data");
+  finish();
+  assert.match(String((await refused)[0]), /restore_conflict/);
+  assert.ok(marker);
+  const stale = await fetch(url + "/api/budgets", {
+    method: "POST", headers: { "content-type": "application/json", "x-bucketeer-restore": marker }, body: '{"name":"Stale"}',
+  });
+  assert.equal((await stale.json()).error.code, "restore_conflict");
+  assert.deepEqual(cli("budget", "list"), []);
+  cli("backup", "restore", undo.id);
+  assert.equal(cli("budget", "list")[0].name, "Later");
+});
+
+test("a write sent during restore cannot land in the restored database", async (t) => {
+  const database = tempDatabase(t, "during-restore");
+  const { port } = await startServer(t, database);
+  const url = `http://127.0.0.1:${port}/api`;
+  const post = (path: string) => fetch(url + path, {
+    method: "POST", headers: { "content-type": "application/json" }, body: '{"name":"During restore"}',
+  });
+  const backup = await (await post("/backups")).json();
+  const lock = new DatabaseSync(database);
+  t.after(() => lock.close());
+  lock.exec("BEGIN IMMEDIATE");
+  const restoring = post(`/backups/${backup.id}/restore`);
+  // Hold the write lock until the undo copy exists and the concurrent write has arrived.
+  const folder = join(dirname(database), "backups");
+  const deadline = performance.now() + 2000;
+  while (!readdirSync(folder).some((name) => name.startsWith("pre-restore-"))) {
+    assert.ok(performance.now() < deadline, "waiting for pre-restore backup");
+    await delay(5);
+  }
+  const write = post("/budgets");
+  await delay(50);
+  lock.exec("ROLLBACK");
+  assert.equal((await restoring).status, 200);
+  assert.equal((await (await write).json()).error.code, "restore_conflict");
+  assert.deepEqual(await (await fetch(url + "/budgets")).json(), []);
 });

@@ -43,6 +43,8 @@ Without either, the container runs in UTC.
 
 Choose **Settings → Backups → Back up now** to save every budget in one SQLite file. You can also run `bucketeer backup` and `bucketeer backup list` against the running server. Both commands accept `--json`.
 
+Choose **Preview** beside a backup to check its budgets and last transaction date. **Restore** replaces every budget. To undo it, restore the pre-restore backup that Bucketeer took just before the change. The CLI command `bucketeer backup restore <id> --json` restores immediately without prompting and returns the pre-restore backup details.
+
 Compose keeps backups in `./backups` beside `compose.yaml`. Set `BUCKETEER_BACKUP_DIR` to choose another host folder. The container sees it as `/backups`, and `docker compose down --volumes` leaves it alone. On Linux, make sure the container user (UID 1000) can write to the folder. Without Docker, the same variable overrides the default `backups` folder beside the database file.
 
 **Backups contain all your financial data, unencrypted.** Bucketeer keeps them on this machine. If the disk fails, they go with it. Copy the folder to an external drive or another machine yourself and keep that copy as private as the server.
