@@ -1333,3 +1333,8 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .backup-settings button { justify-self: start; }
 .backup-warning { margin-bottom: var(--s-4); }
 .backup-warning a { color: var(--accent-ink); text-decoration: underline; }
+
+.app.startup { display: block; }
+.startup .side { display: none; }
+.startup main { margin-inline: auto; max-width: 760px; padding-top: 10vh; }
+.startup .backups { width: 100%; }

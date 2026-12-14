@@ -13,6 +13,7 @@ const { version } = JSON.parse(readFileSync(findPackageJSON("./", import.meta.ur
 export class BackupError extends Error {}
 
 export interface Backup {
+  fallback?: boolean;
   id: string;
   kind: "manual" | "scheduled" | "pre-upgrade" | "pre-restore";
   takenAt: string;
@@ -109,6 +110,9 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
     ? temporary ??= mkdtempSync(join(tmpdir(), "bucketeer-backups-"))
     : resolve(dirname(filename), "backups");
 
+  const fallback = resolve(filename + ".backups");
+  const location = (backup: Backup) => join(backup.fallback ? fallback : folder(), backup.id + ".sqlite");
+
   let settings = defaults;
   let settingsError: string | undefined;
   function loadSettings() {
@@ -124,8 +128,7 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
 
   // Filenames must preserve publication order even when the clock has coarse resolution.
   let lastPublished = 0;
-  function writeBackup(kind: Backup["kind"]): Backup {
-    const path = folder();
+  function writeBackup(kind: Backup["kind"], path: string): Backup {
     mkdirSync(path, { recursive: true, mode: 0o700 });
     const nonce = randomUUID();
     const file = join(path, nonce + ".tmp");
@@ -138,7 +141,7 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
       const size = statSync(file).size;
       renameSync(file, join(path, id + ".sqlite"));
       lastPublished = now.getTime();
-      lastError = null;
+      if (path === folder()) lastError = null;
       return { id, kind, takenAt: now.toISOString(), version, schemaVersion, budgetCount, size };
     } finally {
       rmSync(file, { force: true });
@@ -157,7 +160,7 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
       database.prepare("PRAGMA data_version").get()?.data_version].join(":");
     if (key === unchanged) return false;
     try {
-      const copy = new DatabaseSync(join(folder(), latest.id + ".sqlite"), { readOnly: true });
+      const copy = new DatabaseSync(location(latest), { readOnly: true });
       try {
         if (fingerprint(copy) !== fingerprint(database)) return true;
         unchanged = key;
@@ -191,14 +194,13 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
   }
 
   function withCopy<T>(id: string, use: (file: string, backup: Backup) => T): T {
-    const path = folder();
-    const backup = list(path).find((entry) => entry.id === id);
+    const backup = service.list().backups.find((entry) => entry.id === id);
     if (!backup) throw new BackupError("Backup not found.");
     const directory = mkdtempSync(join(tmpdir(), "bucketeer-restore-"));
     try {
       const file = join(directory, "copy.sqlite");
       // Taking the undo copy can prune the selected backup.
-      copyFileSync(join(path, backup.id + ".sqlite"), file);
+      copyFileSync(location(backup), file);
       if (backup.version.localeCompare(version, "en", { numeric: true }) > 0 || backup.schemaVersion > LATEST_VERSION) {
         throw new BackupError("This backup needs a newer Bucketeer. Upgrade before restoring.");
       }
@@ -231,6 +233,9 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
   }
 
   const service = {
+    stageRecovery(id: string, destination: string) {
+      staged(id, "Restore", (file) => copyFileSync(file, destination));
+    },
     preview(id: string): BackupPreview {
       return staged(id, "Preview", (file, backup) => {
         const copy = new DatabaseSync(file, { readOnly: true });
@@ -297,23 +302,36 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
     },
     list(): BackupList {
       const path = folder();
-      let backups: Backup[] = [];
-      try {
-        backups = list(path);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          return { folder: path, backups, lastError, listError: (error as Error).message };
+      const backups: Backup[] = [];
+      let listError: string | undefined;
+      for (const dir of new Set(filename === ":memory:" ? [path] : [path, fallback])) {
+        try {
+          for (const backup of list(dir)) {
+            if (dir === path) backups.push(backup);
+            else if (backup.kind.startsWith("pre-")) backups.push({ ...backup, fallback: true });
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") listError ??= (error as Error).message;
         }
       }
-      return { folder: path, backups, lastError: lastError ?? settingsError ?? null };
+      backups.sort((a, b) => b.takenAt.localeCompare(a.takenAt));
+      return { folder: path, backups, lastError: lastError ?? settingsError ?? null, ...(listError && { listError }) };
     },
     take(kind: Backup["kind"] = "manual"): Backup {
       try {
         if (settingsError) loadSettings();
-        const backup = writeBackup(kind);
+        let backup: Backup;
+        try {
+          backup = writeBackup(kind, folder());
+        } catch (error) {
+          if (!kind.startsWith("pre-") || filename === ":memory:") throw error;
+          lastError = (error as Error).message;
+          lastFailure = clock().toISOString();
+          backup = { ...writeBackup(kind, fallback), fallback: true };
+        }
         try {
           if (!settingsError) {
-            for (const old of extras(list(folder()), settings)) rmSync(join(folder(), old.id + ".sqlite"));
+            for (const old of extras(service.list().backups, settings)) rmSync(location(old));
           }
         } catch (error) {
           console.error("Could not prune backups.", error);

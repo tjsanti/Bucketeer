@@ -2,7 +2,7 @@ import { createBackups } from "./backups.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { openDatabase } from "./database.js";
-import { migrate } from "./migrations.js";
+import { migrate, versionOf, LATEST_VERSION } from "./migrations.js";
 import { accountBalance, accountKey, readAccountEdit, readNewAccount, sumReadyToAssign } from "./accounts.js";
 import { readBudgetName } from "./budget.js";
 import { assertAssignable, lowestAvailableFrom, monthFigures, readAssignment, shownIn, totalsOf } from "./assignments.js";
@@ -43,6 +43,7 @@ export type SavedTransaction = Transaction & { snapshot?: RegisterSnapshot };
 
 export interface BucketeerOptions {
   backupDir?: string;
+  skipUpgradeBackup?: boolean;
   /** The clock for timestamps and every date rule. Defaults to the system clock. */
   now?: () => Date;
   /** The IANA zone that decides "today" and "this month" (ADR-0007). Defaults to the process's zone, which honours TZ. */
@@ -159,8 +160,11 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
   const calendar = calendarIn(options.timeZone ?? defaultTimeZone());
   const database = openDatabase(filename);
   try {
-    migrate(database);
     const backups = createBackups(database, filename, clock, options.backupDir);
+    if (!options.skipUpgradeBackup && versionOf(database) < LATEST_VERSION && database.prepare("SELECT 1 FROM sqlite_schema WHERE name='budgets'").get()) {
+      backups.take("pre-upgrade");
+    }
+    migrate(database);
     return createBucketeer(database, calendar, clock, backups);
   } catch (error) {
     database.close();

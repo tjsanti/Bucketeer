@@ -5,7 +5,8 @@
 //   /budgets/<id>/accounts/<accountId> -> that account's register
 //   /budgets/<id>/buckets      -> the Buckets page
 // The Accounts and Buckets pages take ?month=YYYY-MM (absent for the current month); in-app links keep the chosen month.
-import { createClient } from "../client.js";
+import { startupScreen } from "./startup.js";
+import { ApiError, createClient } from "../client.js";
 import type { Account, Budget, MonthRange, RegisterSnapshot } from "../core/index.js";
 import { createAccountsPage } from "./accounts.js";
 import { createBucketsPage } from "./buckets.js";
@@ -186,7 +187,9 @@ let healthRequest = 0;
 async function readBackupWarning() {
   const request = ++healthRequest;
   try {
-    const { backups } = await client.status();
+    const health = await client.status();
+    if (health.status !== "ok") return;
+    const { backups } = health;
     if (request !== healthRequest) return;
     if (backups.state === "failed" || backups.state === "overdue") {
       const message = backups.state === "failed" ? "Backup failed." : "Backup overdue.";
@@ -424,6 +427,10 @@ async function route(): Promise<void> {
   } catch (error) {
     if (stale()) return;
     showSide(null);
+    if (error instanceof ApiError && (error.code === "recovery" || error.code === "upgrade_waiting")) {
+      startupScreen(client, main, error.code, error.message);
+      return;
+    }
     showMessage("Could not load", messageOf(error));
   } finally {
     if (!stale()) {

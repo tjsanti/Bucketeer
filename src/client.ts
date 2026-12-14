@@ -58,6 +58,10 @@ export function createClient(baseUrl: string, onReload?: (reason: "restart" | "r
   const transaction = (id: string) => `/api/transactions/${encodeURIComponent(id)}`;
 
   return {
+    recoveryBackups: () => request<BackupList>("/startup/backups"),
+    recoveryPreview: (id: string) => request<BackupPreview>(`/startup/backups/${encodeURIComponent(id)}`),
+    resume: (action: "retry" | "upgrade" | "empty" | "restore", input = {}) =>
+      request(`/startup/${action}`, { ...send("POST", input), signal: AbortSignal.timeout(120_000) }, true),
     backupSettings: () => request<BackupSettings>("/api/backups/settings"),
     updateBackupSettings: (changes: Partial<BackupSettings>) => request<BackupSettings>("/api/backups/settings", send("PATCH", changes)),
     deleteBackup: (id: string) => request<void>(`/api/backups/${encodeURIComponent(id)}`, send("DELETE")),
@@ -67,7 +71,7 @@ export function createClient(baseUrl: string, onReload?: (reason: "restart" | "r
       ...send("POST", {}), signal: AbortSignal.timeout(120_000),
     }, true),
     listBackups: () => request<BackupList>("/api/backups"),
-    status: () => request<Health>("/health"),
+    status: () => request<Health | { status: "upgrade_waiting" | "recovery"; reason: string }>("/health"),
     listBudgets: () => request<Budget[]>("/api/budgets"),
     openBudget: (id: string) => request<Budget>(`/api/budgets/${encodeURIComponent(id)}`),
     createBudget: (input: BudgetNameInput) => request<Budget>("/api/budgets", {

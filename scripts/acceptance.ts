@@ -428,8 +428,20 @@ try {
   compose("up", "-d", "--wait", "--wait-timeout", "60");
   assert.equal(statSync(file).size, backup.size);
   assert.equal(checksum(), original);
-  assert.deepEqual(JSON.parse(cli("backup", "list", "--json")), [undo, backup]);
-  console.log("PASS: a manual backup survives removal of the data volume.");
+  assert.equal(JSON.parse(cli("status", "--json")).status, "recovery");
+  cliFails("recovery", "budget", "list");
+  compose("exec", "-T", "bucketeer", "node", "--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    const url = "http://127.0.0.1:${port}/startup";
+    const list = await (await fetch(url + "/backups")).json();
+    assert.deepEqual(list.backups.map(b => b.id), ["${undo.id}", "${backup.id}"]);
+    const restored = await fetch(url + "/restore", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "${backup.id}" }),
+    });
+    assert.equal(restored.status, 200);
+  `);
+  assert.deepEqual(JSON.parse(cli("budget", "list", "--json")), previous);
+  console.log("PASS: Recovery restores the host backup after removal of the data volume.");
 
   // Upgrade: a volume written by the image from main opens in place with the current build.
   console.log("Building the image from main and filling an old volume with it...");
@@ -480,6 +492,7 @@ try {
   Object.assign(oldState.accounts[0], { clearedBalance: 25000, unclearedCount: 0, lastReconciledDate: null });
   assert.deepEqual(currentState(), oldState);
   assert.equal(userVersion(), 5);
+  assert.ok(JSON.parse(cli("backup", "list", "--json")).some((backup: { kind: string }) => backup.kind === "pre-upgrade"));
   // The migrated volume takes transactions.
   const oldAccount = oldState.accounts[0].id;
   cli("tx", "add", "--account", oldAccount, "--amount", "10", "--income");
