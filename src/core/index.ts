@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { SQLOutputValue } from "node:sqlite";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { openDatabase } from "./database.js";
+import { migrate } from "./migrations.js";
 import { accountBalance, accountKey, readAccountEdit, readNewAccount, sumReadyToAssign } from "./accounts.js";
 import { readBudgetName } from "./budget.js";
 import { assertAssignable, lowestAvailableFrom, monthFigures, readAssignment, shownIn, totalsOf } from "./assignments.js";
@@ -8,7 +9,7 @@ import type { MonthActivity } from "./assignments.js";
 import { bucketAvailable, nameKey, readBucketEdit, readBucketMove, readBucketRevert, readGroupName, readMove, readNewBucket, resolveShape } from "./buckets.js";
 import type { BucketFields, GroupChoice } from "./buckets.js";
 import { leastUsedColour } from "./colours.js";
-import { calendarIn, defaultTimeZone } from "./time.js";
+import { type Calendar, calendarIn, defaultTimeZone } from "./time.js";
 import { monthName, monthRangeOf, readMonth } from "./months.js";
 import { monthlyShareOf, needOf, planRain, readRainRequest, samePlan } from "./rain.js";
 import type { Rain, RainPlan } from "./rain.js";
@@ -153,10 +154,20 @@ const clamp = (index: number, length: number) => Math.min(Math.max(index, 0), le
 // The core owns validation, identity, timestamps, and persistence. Clients only send intent.
 export function openBucketeer(filename: string, options: BucketeerOptions = {}) {
   const clock = options.now ?? (() => new Date());
-  const timestamp = () => clock().toISOString();
   const calendar = calendarIn(options.timeZone ?? defaultTimeZone());
-  const thisMonth = () => calendar.monthOf(clock());
   const database = openDatabase(filename);
+  try {
+    migrate(database);
+    return createBucketeer(database, calendar, clock);
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+}
+
+function createBucketeer(database: DatabaseSync, calendar: Calendar, clock: () => Date) {
+  const timestamp = () => clock().toISOString();
+  const thisMonth = () => calendar.monthOf(clock());
   const find = database.prepare("SELECT * FROM budgets WHERE id = ?");
   const list = database.prepare("SELECT * FROM budgets ORDER BY created_at, id");
   const insert = database.prepare("INSERT INTO budgets (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)");
