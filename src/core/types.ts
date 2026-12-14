@@ -13,6 +13,13 @@ export interface BudgetNameInput {
 
 export interface Health {
   status: "ok";
+  backups: {
+    state: "ok" | "off" | "overdue" | "failed";
+    lastSuccess: string | null;
+    lastFailure: string | null;
+    error: string | null;
+    overdue: boolean;
+  };
 }
 
 export type AccountType = "checking" | "savings" | "credit-card" | "cash";

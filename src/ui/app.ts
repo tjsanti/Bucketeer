@@ -172,6 +172,28 @@ function showFirstRun(): void {
   input.focus();
 }
 
+const backupWarning = el("div", { class: "note backup-warning", role: "alert" });
+let healthRequest = 0;
+async function readBackupWarning() {
+  const request = ++healthRequest;
+  try {
+    const { backups } = await client.status();
+    if (request !== healthRequest) return;
+    if (backups.state === "failed" || backups.state === "overdue") {
+      const message = backups.state === "failed" ? "Backup failed." : "Backup overdue.";
+      backupWarning.replaceChildren(el("a", { href: "/settings" }, `${message} Check backup settings.`));
+      main.prepend(backupWarning);
+    } else {
+      backupWarning.remove();
+    }
+  } catch {
+    // Keep the last known warning when the server is unreachable.
+  }
+}
+function refreshBackupWarning() { reportFailure(readBackupWarning(), showProblem); }
+window.setInterval(refreshBackupWarning, 60000);
+window.addEventListener("focus", refreshBackupWarning);
+
 async function route(): Promise<void> {
   const seq = ++routeSeq;
   const stale = () => seq !== routeSeq;
@@ -186,9 +208,9 @@ async function route(): Promise<void> {
       current = undefined;
       shell.setBudgets(budgets, undefined);
       showSide(null);
-      const state = await client.listBackups();
+      const [state, settings] = await Promise.all([client.listBackups(), client.backupSettings()]);
       if (stale()) return;
-      main.replaceChildren(settingsPage(client, state));
+      main.replaceChildren(settingsPage(client, state, settings, refreshBackupWarning));
       document.title = "Settings · Bucketeer";
       return;
     }
@@ -395,7 +417,10 @@ async function route(): Promise<void> {
     showSide(null);
     showMessage("Could not load", messageOf(error));
   } finally {
-    if (!stale()) main.removeAttribute("aria-busy");
+    if (!stale()) {
+      main.removeAttribute("aria-busy");
+      refreshBackupWarning();
+    }
   }
 }
 

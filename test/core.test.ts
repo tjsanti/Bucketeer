@@ -11,7 +11,7 @@ test("budgets survive reopening, preserve identity, and record exact UTC save ti
   const filename = join(directory, "nested", "budget.sqlite");
   let core = openBucketeer(filename);
   try {
-    assert.deepEqual(core.health(), { status: "ok" });
+    assert.deepEqual(core.health(), { status: "ok", backups: { state: "ok", lastSuccess: null, lastFailure: null, error: null, overdue: false } });
     assert.deepEqual(core.listBudgets(), []);
     const saved = core.createBudget({ name: "  Household  " });
     assert.equal(saved.name, "Household");

@@ -622,11 +622,15 @@ function createBucketeer(database: DatabaseSync, calendar: Calendar, clock: () =
     today(): string {
       return calendar.dateOf(clock());
     },
+    backupSettings: backups.settings,
+    updateBackupSettings: backups.updateSettings,
+    checkBackups: backups.check,
+    deleteBackup: backups.deleteManual,
     takeBackup: backups.take,
     listBackups: backups.list,
     health(): Health {
       health.get();
-      return { status: "ok" };
+      return { status: "ok", backups: backups.status() };
     },
     createBudget(input: unknown): Budget {
       const name = readBudgetName(input);
