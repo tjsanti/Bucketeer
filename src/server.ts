@@ -1,13 +1,11 @@
 import { createApi } from "./api.js";
 import { CoreHolder } from "./core-holder.js";
-import { openBucketeer } from "./core/index.js";
+import { startup } from "./startup.js";
 import { trackGracefulClose } from "./shutdown.js";
 
 const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("PORT must be an integer between 0 and 65535.");
-const cores = new CoreHolder(openBucketeer(process.env.DATABASE_PATH ?? "data/bucketeer.sqlite", {
-  backupDir: process.env.BUCKETEER_BACKUP_DIR ?? "",
-}));
+const cores = new CoreHolder(startup(process.env.DATABASE_PATH ?? "data/bucketeer.sqlite", process.env.BUCKETEER_BACKUP_DIR ?? ""));
 const server = createApi(cores);
 // Follow the active core across restores. Re-read the interval in memory so a
 // shorter schedule takes effect promptly, but normally check disk every 3 minutes.

@@ -155,7 +155,7 @@ A backup the server takes on its own once the backup interval has passed since t
 A backup the owner asks for. It is kept until the owner deletes it.
 
 **Pre-upgrade backup**:
-A backup taken just before a new version of Bucketeer changes how everything is stored. If it can't be taken, the new version doesn't start.
+A backup taken just before a new version of Bucketeer changes how everything is stored. If it can't be taken, Bucketeer opens Upgrade waiting.
 
 **Pre-restore backup**:
 A backup of everything as it stood just before a restore. Restoring it undoes the restore.

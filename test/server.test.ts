@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { Agent, request } from "node:http";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
@@ -409,4 +409,168 @@ test("a server catches up at startup and checks the current schedule while runni
   assert.equal(cli("backup", "settings").daily, 2);
   for (let attempt = 0; attempt < 40 && (await list())[0].budgetCount !== 2; attempt++) await delay(100);
   assert.equal((await list())[0].budgetCount, 2);
+});
+
+function olderDatabase(t: TestContext) {
+  const file = tempDatabase(t, "upgrade");
+  const core = openBucketeer(file);
+  core.createBudget({ name: "Before" });
+  core.close();
+  const database = new DatabaseSync(file);
+  database.exec("ALTER TABLE accounts DROP COLUMN last_reconciled_date; PRAGMA user_version = 4");
+  database.close();
+  return file;
+}
+
+test("startup: upgrading saves the prior schema and budgets before migrating", async (t) => {
+  const file = olderDatabase(t);
+  const { port } = await startServer(t, file);
+  const url = `http://127.0.0.1:${port}/api/backups`;
+  const [saved] = (await (await fetch(url)).json()).backups;
+  assert.equal(saved?.kind, "pre-upgrade");
+  assert.equal(saved.schemaVersion, 4);
+  assert.deepEqual((await (await fetch(url + "/" + saved.id)).json()).budgets, ["Before"]);
+});
+
+test("startup: the local fallback stays visible and restorable while the backup folder is broken", async (t) => {
+  const file = olderDatabase(t);
+  const folder = file + ".copies";
+  writeFileSync(folder, "blocked");
+  const { port } = await startServer(t, file, folder);
+  const url = `http://127.0.0.1:${port}`;
+  assert.equal((await (await fetch(url + "/health")).json()).backups.state, "failed");
+  const [saved] = (await (await fetch(url + "/api/backups")).json()).backups;
+  assert.equal(saved.kind, "pre-upgrade");
+  assert.equal(saved.fallback, true);
+  const listed = execFileSync(process.execPath, ["dist/cli.js", "--url", url, "backup", "list", "--json"], { encoding: "utf8" });
+  assert.equal(JSON.parse(listed)[0].id, saved.id);
+  const backup = url + "/api/backups/" + saved.id;
+  assert.deepEqual((await (await fetch(backup)).json()).budgets, ["Before"]);
+  assert.equal((await post(backup + "/restore")).status, 200);
+  rmSync(folder);
+  assert.equal((await (await fetch(url + "/api/backups")).json()).backups.length, 2);
+});
+
+function post(url: string, input = {}) {
+  return fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+}
+
+for (const action of ["retry", "upgrade"]) {
+  test(`startup: Upgrade waiting blocks migration until ${action} succeeds`, async (t) => {
+    const file = olderDatabase(t);
+    const folder = file + ".copies";
+    writeFileSync(folder, "blocked");
+    writeFileSync(file + ".backups", "blocked");
+    const { port } = await startServer(t, file, folder);
+    const url = `http://127.0.0.1:${port}`;
+    assert.equal((await (await fetch(url + "/health")).json()).status, "upgrade_waiting");
+    assert.match(execFileSync(process.execPath, ["dist/cli.js", "--url", url, "status"], { encoding: "utf8" }), /Upgrade waiting/);
+    assert.equal((await (await post(url + "/api/budgets")).json()).error.code, "upgrade_waiting");
+    assert.equal((await post(url + "/startup/upgrade", { confirmation: "yes" })).status, 400);
+    const db = new DatabaseSync(file, { readOnly: true });
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 4);
+    db.close();
+    if (action === "retry") rmSync(folder);
+    assert.equal((await post(url + "/startup/" + action, { confirmation: "UPGRADE" })).status, 200);
+    assert.equal((await (await fetch(url + "/api/budgets")).json())[0].name, "Before");
+    assert.equal((await (await fetch(url + "/api/backups")).json()).backups.length, action === "retry" ? 1 : 0);
+  });
+}
+
+test("startup: a missing database stays missing until a valid backup is restored", async (t) => {
+  const file = tempDatabase(t, "missing");
+  const core = openBucketeer(file);
+  core.createBudget({ name: "Saved" });
+  const saved = core.takeBackup();
+  core.close();
+  rmSync(file);
+  const { port } = await startServer(t, file);
+  const url = `http://127.0.0.1:${port}`;
+  assert.equal((await (await fetch(url + "/health")).json()).status, "recovery");
+  assert.equal((await (await fetch(url + "/api/backups")).json()).error.code, "recovery");
+  assert.equal((await (await fetch(url + "/startup/backups")).json()).backups[0].id, saved.id);
+  assert.deepEqual((await (await fetch(url + "/startup/backups/" + saved.id)).json()).budgets, ["Saved"]);
+  assert.equal((await post(url + "/startup/restore", { id: "missing" })).ok, false);
+  assert.equal(existsSync(file), false);
+  assert.equal((await post(url + "/startup/restore", { id: saved.id })).status, 200);
+  assert.equal((await (await fetch(url + "/api/budgets")).json())[0].name, "Saved");
+});
+
+for (const action of ["restore", "empty"]) {
+  test(`startup: Recovery keeps the original database and sidecars before ${action}`, async (t) => {
+    const file = tempDatabase(t, "damaged");
+    const core = openBucketeer(file);
+    core.createBudget({ name: "Saved" });
+    const saved = core.takeBackup();
+    const { folder } = core.listBackups();
+    core.close();
+    const suffixes = ["", "-wal", "-shm", "-journal"];
+    for (const suffix of suffixes) writeFileSync(file + suffix, "original" + suffix);
+    const { port } = await startServer(t, file);
+    const url = `http://127.0.0.1:${port}`;
+    assert.equal((await (await fetch(url + "/health")).json()).status, "recovery");
+    assert.equal((await post(url + "/startup/empty", { confirmation: "yes" })).status, 400);
+    for (const suffix of suffixes) assert.equal(readFileSync(file + suffix, "utf8"), "original" + suffix);
+    assert.equal((await post(url + "/startup/" + action, { id: saved.id, confirmation: "EMPTY" })).status, 200);
+    const archive = readdirSync(folder).find((name) => name.startsWith("pre-restore-"));
+    assert.ok(archive);
+    for (const suffix of suffixes) assert.equal(readFileSync(join(folder, archive, "budget.sqlite" + suffix), "utf8"), "original" + suffix);
+    const budgets = await (await fetch(url + "/api/budgets")).json();
+    assert.deepEqual(budgets.map((budget: { name: string }) => budget.name), action === "empty" ? [] : ["Saved"]);
+  });
+}
+
+test("startup: retry cannot initialize a database that disappeared while waiting", async (t) => {
+  const file = olderDatabase(t);
+  const folder = file + ".copies";
+  writeFileSync(folder, "blocked");
+  writeFileSync(file + ".backups", "blocked");
+  const { port } = await startServer(t, file, folder);
+  const url = `http://127.0.0.1:${port}`;
+  rmSync(file);
+  rmSync(folder);
+  assert.equal((await (await post(url + "/startup/retry")).json()).error?.code, "recovery");
+  assert.equal(existsSync(file), false);
+});
+
+test("startup: failed preservation refuses Start empty and leaves all originals in place", async (t) => {
+  const file = tempDatabase(t, "cannot-preserve");
+  const folder = file + ".copies";
+  for (const path of [file, file + "-wal", file + ".backups", folder]) writeFileSync(path, "original");
+  const { port } = await startServer(t, file, folder);
+  const url = `http://127.0.0.1:${port}`;
+  const result = await post(url + "/startup/empty", { confirmation: "EMPTY" });
+  assert.equal((await result.json()).error.code, "backup_failed");
+  assert.equal((await (await fetch(url + "/health")).json()).status, "recovery");
+  for (const path of [file, file + "-wal"]) assert.equal(readFileSync(path, "utf8"), "original");
+});
+
+test("startup: Recovery finds a fallback even when it is the only surviving backup", async (t) => {
+  const file = olderDatabase(t);
+  const folder = file + ".copies";
+  writeFileSync(folder, "blocked");
+  const first = await startServer(t, file, folder);
+  first.child.kill("SIGTERM");
+  await first.exited;
+  rmSync(file);
+  const { port } = await startServer(t, file, folder);
+  const url = `http://127.0.0.1:${port}`;
+  const [backup] = (await (await fetch(url + "/startup/backups")).json()).backups;
+  assert.equal(backup.fallback, true);
+  assert.equal((await post(url + "/startup/restore", { id: backup.id })).status, 200);
+  assert.equal((await (await fetch(url + "/api/budgets")).json())[0].name, "Before");
+});
+
+test("startup: schema damage leaves SQLite sidecars untouched for Recovery", async (t) => {
+  const file = tempDatabase(t, "schema-damage");
+  openBucketeer(file).close();
+  const db = new DatabaseSync(file);
+  db.exec("DROP TABLE assignments");
+  db.close();
+  writeFileSync(file + "-wal", "damaged WAL");
+  writeFileSync(file + "-shm", "damaged SHM");
+  const { port } = await startServer(t, file);
+  assert.equal((await (await fetch(`http://127.0.0.1:${port}/health`)).json()).status, "recovery");
+  assert.equal(readFileSync(file + "-wal", "utf8"), "damaged WAL");
+  assert.equal(readFileSync(file + "-shm", "utf8"), "damaged SHM");
 });

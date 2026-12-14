@@ -51,6 +51,10 @@ Choose **Preview** beside a backup to check its budgets and last transaction dat
 
 Compose keeps backups in `./backups` beside `compose.yaml`. Set `BUCKETEER_BACKUP_DIR` to choose another host folder. The container sees it as `/backups`, and `docker compose down --volumes` leaves it alone. On Linux, make sure the container user (UID 1000) can write to the folder. Without Docker, the same variable overrides the default `backups` folder beside the database file.
 
+Before changing the database schema, Bucketeer takes a pre-upgrade backup. If the backup folder fails, look for a copy marked **beside database** in Settings. These copies live in `<database filename>.backups` in the data volume and are lost if you remove that volume. If neither folder works, **Upgrade waiting** lets you retry after fixing the folder or freeing space. Typing `UPGRADE` lets you proceed without a backup.
+
+If Bucketeer cannot open its database or finds backups after the database goes missing, open **Recovery** in the browser. Preview and restore a backup, or type `EMPTY` to start empty. Bucketeer first saves any damaged database and SQLite sidecars together in a `pre-restore-…` directory in the backup folder or beside the database. These raw files are kept indefinitely for manual recovery. They do not appear as restorable backups.
+
 **Backups contain all your financial data, unencrypted.** Bucketeer keeps them on this machine. If the disk fails, they go with it. Copy the folder to an external drive or another machine yourself and keep that copy as private as the server.
 
 ## Browser support

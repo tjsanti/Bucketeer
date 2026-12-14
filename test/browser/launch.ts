@@ -22,9 +22,9 @@ export type Engine = (typeof engines)[number];
  * Starts the built server on a free port with an in-memory database; stops it when `t` ends or this process
  * exits. `timeZone` sets its TZ; it shares the test machine's otherwise.
  */
-export async function startServer(t: Teardown, timeZone?: string): Promise<string> {
+export async function startServer(t: Teardown, timeZone?: string, database = ":memory:"): Promise<string> {
   const server = spawn(process.execPath, [resolve("dist/server.js")], {
-    env: { ...process.env, HOST: "127.0.0.1", PORT: "0", BUCKETEER_BACKUP_DIR: "", DATABASE_PATH: ":memory:", ...(timeZone ? { TZ: timeZone } : {}) },
+    env: { ...process.env, HOST: "127.0.0.1", PORT: "0", BUCKETEER_BACKUP_DIR: "", DATABASE_PATH: database, ...(timeZone ? { TZ: timeZone } : {}) },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const exited = once(server, "exit");

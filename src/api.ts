@@ -137,9 +137,43 @@ async function handle(cores: CoreHolder, restore: { marker: string; busy: boolea
     return value;
   }
   try {
-    if (request.method !== "GET" && request.method !== "HEAD") guard();
-    if ("reason" in core) throw new HttpError(503, "unavailable", core.reason);
     const { pathname, searchParams } = new URL(request.url ?? "/", "http://localhost");
+    const asset = findAsset(pathname);
+    if (asset && (request.method === "GET" || request.method === "HEAD")) {
+      const content = await readAsset(asset.file);
+      response.writeHead(200, { "content-type": asset.type, "cache-control": asset.cache });
+      response.end(request.method === "HEAD" ? undefined : content);
+      return;
+    }
+    if ("reason" in core) {
+      if (!("status" in core)) throw new HttpError(503, "unavailable", core.reason);
+      if (pathname === "/health" && request.method === "GET") {
+        json(response, 200, { status: core.status, reason: core.reason });
+        return;
+      }
+      if (core.backups && request.method === "GET") {
+        if (pathname === "/startup/backups") {
+          json(response, 200, core.backups.list());
+          return;
+        }
+        if (pathname.startsWith("/startup/backups/")) {
+          json(response, 200, core.backups.preview(decodeId(pathname.slice("/startup/backups/".length), "Backup")));
+          return;
+        }
+      }
+      if (pathname.startsWith("/startup/") && request.method === "POST") {
+        const next = core.resume(pathname.slice("/startup/".length), guard(await readJson(request)));
+        cores.replace(next);
+        if ("reason" in next && next.status === core.status) throw new HttpError(503, next.status, next.reason);
+        restore.marker = (pathname === "/startup/restore" ? "" : "startup-") + randomUUID();
+        response.setHeader("x-bucketeer-restore", restore.marker);
+        if ("reason" in next) throw new HttpError(503, next.status, next.reason);
+        json(response, 200, { status: "ok" });
+        return;
+      }
+      throw new HttpError(503, core.status, core.reason);
+    }
+    if (request.method !== "GET" && request.method !== "HEAD") guard();
     if (request.method === "GET" && pathname === "/health") {
       try {
         json(response, 200, core.health());
@@ -400,13 +434,6 @@ async function handle(cores: CoreHolder, restore: { marker: string; busy: boolea
         json(response, 200, core.renameBudget(id, guard(await readJson(request))));
         return;
       }
-    }
-    const asset = findAsset(pathname);
-    if (asset && (request.method === "GET" || request.method === "HEAD")) {
-      const content = await readAsset(asset.file);
-      response.writeHead(200, { "content-type": asset.type, "cache-control": asset.cache });
-      response.end(request.method === "HEAD" ? undefined : content);
-      return;
     }
     throw new HttpError(404, "not_found", "Route not found.");
   } catch (error) {

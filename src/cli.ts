@@ -151,8 +151,12 @@ try {
       options(1);
       const health = await client.status();
       result = health;
-      const { state, lastSuccess, lastFailure, error } = health.backups;
-      if (!jsonOutput) console.log(`ok\nBackups: ${state}\nLast success: ${lastSuccess ?? "none"}\nLast failure: ${lastFailure ?? "none"}${error ? " — " + error : ""}`);
+      if (health.status !== "ok") {
+        if (!jsonOutput) console.log(health.status === "recovery" ? "Recovery" : "Upgrade waiting", health.reason);
+      } else {
+        const { state, lastSuccess, lastFailure, error } = health.backups;
+        if (!jsonOutput) console.log(`ok\nBackups: ${state}\nLast success: ${lastSuccess ?? "none"}\nLast failure: ${lastFailure ?? "none"}${error ? " — " + error : ""}`);
+      }
     } else if (command === "backup" && action === "settings") {
       options(2, "interval", "daily", "weekly");
       const numeric = (value: string) => {
@@ -175,10 +179,10 @@ try {
       if (!jsonOutput) console.log(`Restored ${id}. Pre-restore backup: ${undo.id}`);
     } else if (command === "backup" && (action === undefined || action === "list")) {
       options(action ? 2 : 1);
-      const format = (backup: Backup) => `${backup.id}\t${backup.kind}\t${backup.takenAt}\t${backup.size} bytes`;
+      const format = (backup: Backup) => `${backup.id}\t${backup.kind}\t${backup.takenAt}\t${backup.size} bytes${backup.fallback ? "\tbeside database" : ""}`;
       if (action === "list") {
         const { backups, listError } = await client.listBackups();
-        if (listError) throw new ApiError("backup_failed", listError);
+        if (listError && !backups.length) throw new ApiError("backup_failed", listError);
         result = backups;
         if (!jsonOutput) console.log(backups.length ? backups.map(format).join("\n") : "No backups yet.");
       } else {
