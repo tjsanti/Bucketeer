@@ -371,7 +371,7 @@ test("a write sent during restore cannot land in the restored database", async (
   });
   const backup = await (await post("/backups")).json();
   const lock = new DatabaseSync(database);
-  t.after(() => lock.close());
+  t.after(() => { if (lock.isOpen) lock.close(); });
   lock.exec("BEGIN IMMEDIATE");
   const restoring = post(`/backups/${backup.id}/restore`);
   // Hold the write lock until the undo copy exists and the concurrent write has arrived.
@@ -383,7 +383,7 @@ test("a write sent during restore cannot land in the restored database", async (
   }
   const write = post("/budgets");
   await delay(50);
-  lock.exec("ROLLBACK");
+  lock.close();
   assert.equal((await restoring).status, 200);
   assert.equal((await (await write).json()).error.code, "restore_conflict");
   assert.deepEqual(await (await fetch(url + "/budgets")).json(), []);
@@ -573,4 +573,35 @@ test("startup: schema damage leaves SQLite sidecars untouched for Recovery", asy
   assert.equal((await (await fetch(`http://127.0.0.1:${port}/health`)).json()).status, "recovery");
   assert.equal(readFileSync(file + "-wal", "utf8"), "damaged WAL");
   assert.equal(readFileSync(file + "-shm", "utf8"), "damaged SHM");
+});
+
+test("startup: a CHECK violation after clean shutdown opens Recovery without changing the database", async (t) => {
+  const file = tempDatabase(t, "check-damage");
+  const core = openBucketeer(file);
+  core.createBudget({ name: "Original" });
+  core.close();
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA ignore_check_constraints = ON; UPDATE budgets SET name = ''");
+  db.close();
+  assert.deepEqual(readdirSync(dirname(file)), ["budget.sqlite"]);
+  const original = readFileSync(file);
+  const { port } = await startServer(t, file);
+  assert.equal((await (await fetch(`http://127.0.0.1:${port}/health`)).json()).status, "recovery");
+  assert.deepEqual(readFileSync(file), original);
+});
+
+test("restore replaces live triggers along with the data and reopens for writes", async (t) => {
+  const file = tempDatabase(t, "replace");
+  const { port } = await startServer(t, file);
+  const url = `http://127.0.0.1:${port}/api`;
+  await post(url + "/budgets", { name: "Saved" });
+  const saved = await (await post(url + "/backups")).json();
+  const db = new DatabaseSync(file);
+  db.exec("CREATE TABLE live_only (id INTEGER); CREATE TRIGGER corrupt AFTER INSERT ON budgets BEGIN UPDATE budgets SET name = 'Wrong'; END");
+  db.close();
+  await post(url + "/budgets", { name: "Later" });
+  assert.equal((await post(url + "/backups/" + saved.id + "/restore")).status, 200);
+  assert.ok((await post(url + "/budgets", { name: "New" })).ok);
+  const budgets = await (await fetch(url + "/budgets")).json();
+  assert.deepEqual(budgets.map((budget: { name: string }) => budget.name), ["Saved", "New"]);
 });

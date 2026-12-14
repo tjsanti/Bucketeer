@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type BackupSettings, defaults, readSettings, saveSettings, settingsWith } from "./backup-settings.js";
+import type { Calendar } from "./time.js";
+import { replaceDatabase } from "./database.js";
 import { BudgetError } from "./types.js";
 import { LATEST_VERSION, migrate, versionOf } from "./migrations.js";
 
@@ -51,21 +53,21 @@ function list(folder: string): Backup[] {
 }
 
 // Newest first. Fill daily slots first, then sample older history once per
-// Monday-based UTC week. Multiple backups on a retained day use one slot.
-function extras(backups: Backup[], settings: BackupSettings) {
+// Monday-based server week. Multiple backups on a retained day use one slot.
+function extras(backups: Backup[], settings: BackupSettings, calendar: Calendar) {
   const days = new Set<string>();
   const weeks = new Set<number>();
   const counts = { "pre-upgrade": 0, "pre-restore": 0 };
   return backups.filter(({ kind, takenAt }) => {
     if (kind === "manual") return false;
     if (kind !== "scheduled") return ++counts[kind] > 3;
-    const day = takenAt.slice(0, 10);
+    const day = calendar.dateOf(new Date(takenAt));
     if (days.has(day)) return true;
     if (days.size < settings.daily) {
       days.add(day);
       return false;
     }
-    const week = Math.floor((Date.parse(takenAt) / 86400000 + 3) / 7);
+    const week = Math.floor((Date.parse(day) / 86400000 + 3) / 7);
     if (weeks.has(week) || weeks.size >= Math.max(settings.weekly, days.size ? 0 : 1)) return true;
     weeks.add(week);
     return false;
@@ -102,8 +104,26 @@ function fingerprint(db: DatabaseSync) {
   return hash.digest("hex");
 }
 
-export function createBackups(database: DatabaseSync, filename: string, clock: () => Date, directory?: string) {
+// Validate against the app schema, independent of extra objects in the live database.
+// Older databases may have added the same columns in a different order.
+function tables() {
+  const schema = new DatabaseSync(":memory:");
+  try {
+    migrate(schema);
+    const rows = schema.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'").all();
+    return rows.map(({ name }) => {
+      const columns = schema.prepare("SELECT name FROM pragma_table_info(?)").all(name!).map((row) => row.name).join(", ");
+      return { name: String(name), columns };
+    });
+  } finally {
+    schema.close();
+  }
+}
+
+export function createBackups(database: DatabaseSync, filename: string, clock: () => Date, calendar: Calendar,
+  validate: (file: string) => void, directory?: string) {
   let temporary: string | undefined;
+  let usingFallback = false;
   let lastFailure: string | null = null;
   let lastError: string | null = null;
   const folder = () => directory ? resolve(directory) : filename === ":memory:"
@@ -134,14 +154,18 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
     const file = join(path, nonce + ".tmp");
     writeFileSync(file, "", { flag: "wx", mode: 0o600 });
     try {
-      const now = new Date(Math.max(clock().getTime(), lastPublished + 1));
+      const previous = kind.startsWith("pre-") && service.list().backups.find((entry) => entry.kind === kind);
+      const now = new Date(Math.max(clock().getTime(), lastPublished + 1, previous ? Date.parse(previous.takenAt) + 1 : 0));
       database.prepare("VACUUM INTO ?").run(file);
       const { schemaVersion, budgetCount } = check(file);
       const id = `${kind}-${now.getTime()}-v${version}-s${schemaVersion}-b${budgetCount}-${nonce}`;
       const size = statSync(file).size;
       renameSync(file, join(path, id + ".sqlite"));
       lastPublished = now.getTime();
-      if (path === folder()) lastError = null;
+      if (path === folder()) {
+        lastError = null;
+        usingFallback = false;
+      }
       return { id, kind, takenAt: now.toISOString(), version, schemaVersion, budgetCount, size };
     } finally {
       rmSync(file, { force: true });
@@ -174,16 +198,6 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
     }
   }
 
-  // Read columns by name. Older, unversioned files may have added columns in a different order.
-  function tables() {
-    const quote = (name: unknown) => '"' + String(name).replaceAll('"', '""') + '"';
-    const rows = database.prepare("SELECT name FROM main.sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'").all();
-    return rows.map(({ name }) => {
-      const columns = database.prepare("SELECT name FROM pragma_table_info(?)").all(name!).map((row) => quote(row.name)).join(", ");
-      return { name: quote(name), columns };
-    });
-  }
-
   function staged<T>(id: string, action: string, use: (file: string, backup: Backup) => T): T {
     try {
       return withCopy(id, use);
@@ -213,10 +227,15 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
         const copy = new DatabaseSync(file);
         try {
           migrate(copy);
-          for (const { name, columns } of tables()) copy.prepare(`SELECT ${columns} FROM ${name} LIMIT 0`);
+          const table = copy.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?");
+          for (const { name, columns } of tables()) {
+            if (!table.get(name)) throw new Error(`Missing table: ${name}.`);
+            copy.prepare(`SELECT ${columns} FROM ${name} LIMIT 0`);
+          }
         } finally {
           copy.close();
         }
+        validate(file);
       } catch (error) {
         if (error instanceof BackupError) throw error;
         throw new BackupError(`This backup failed its integrity check. ${(error as Error).message}`);
@@ -248,24 +267,22 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
         }
       });
     },
-    restore(id: string) {
+    restore(id: string, transaction: (work: () => void) => void, refresh: () => void) {
       return staged(id, "Restore", (file) => {
         const undo = service.take("pre-restore");
-        // The live connection stays open, including for the in-memory demo. SQLite rolls
-        // back every table together if an insert or a deferred foreign key check fails.
+        if (filename !== ":memory:") {
+          replaceDatabase(database, filename, file, refresh);
+          unchanged = undefined;
+          return undo;
+        }
         database.prepare("ATTACH DATABASE ? AS incoming").run(file);
         try {
-          database.exec("BEGIN IMMEDIATE");
-          try {
+          transaction(() => {
             database.exec("PRAGMA defer_foreign_keys = ON");
             const schema = tables();
             for (const { name } of schema) database.exec(`DELETE FROM main.${name}`);
             for (const { name, columns } of schema) database.exec(`INSERT INTO main.${name} SELECT ${columns} FROM incoming.${name}`);
-            database.exec("COMMIT");
-          } catch (error) {
-            if (database.isTransaction) database.exec("ROLLBACK");
-            throw error;
-          }
+          });
         } finally {
           database.exec("DETACH DATABASE incoming");
         }
@@ -289,7 +306,7 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
       const latest = backups[0];
       const overdue = due(latest);
       const error = lastError ?? settingsError ?? listError ?? null;
-      const state = settings.intervalHours === null ? "off" : error ? "failed" : overdue ? "overdue" : "ok";
+      const state = settings.intervalHours === null && !usingFallback ? "off" : error ? "failed" : overdue ? "overdue" : "ok";
       return { state, lastSuccess: latest?.takenAt ?? null, lastFailure, error, overdue } as const;
     },
     check() {
@@ -328,10 +345,11 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
           lastError = (error as Error).message;
           lastFailure = clock().toISOString();
           backup = { ...writeBackup(kind, fallback), fallback: true };
+          usingFallback = true;
         }
         try {
           if (!settingsError) {
-            for (const old of extras(service.list().backups, settings)) rmSync(location(old));
+            for (const old of extras(service.list().backups, settings, calendar)) rmSync(location(old));
           }
         } catch (error) {
           console.error("Could not prune backups.", error);

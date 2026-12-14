@@ -160,19 +160,23 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
   const calendar = calendarIn(options.timeZone ?? defaultTimeZone());
   const database = openDatabase(filename);
   try {
-    const backups = createBackups(database, filename, clock, options.backupDir);
+    const backups = createBackups(database, filename, clock, calendar, (file) => openBucketeer(file).close(), options.backupDir);
     if (!options.skipUpgradeBackup && versionOf(database) < LATEST_VERSION && database.prepare("SELECT 1 FROM sqlite_schema WHERE name='budgets'").get()) {
       backups.take("pre-upgrade");
     }
     migrate(database);
-    return createBucketeer(database, calendar, clock, backups);
+    function refresh() {
+      Object.assign(core, createBucketeer(database, calendar, clock, backups, refresh));
+    }
+    const core = createBucketeer(database, calendar, clock, backups, refresh);
+    return core;
   } catch (error) {
     database.close();
     throw error;
   }
 }
 
-function createBucketeer(database: DatabaseSync, calendar: Calendar, clock: () => Date, backups: ReturnType<typeof createBackups>) {
+function createBucketeer(database: DatabaseSync, calendar: Calendar, clock: () => Date, backups: ReturnType<typeof createBackups>, refresh: () => void) {
   const timestamp = () => clock().toISOString();
   const thisMonth = () => calendar.monthOf(clock());
   const find = database.prepare("SELECT * FROM budgets WHERE id = ?");
@@ -632,7 +636,7 @@ function createBucketeer(database: DatabaseSync, calendar: Calendar, clock: () =
     deleteBackup: backups.deleteManual,
     takeBackup: backups.take,
     previewBackup: backups.preview,
-    restoreBackup: (id: string) => backups.restore(id),
+    restoreBackup: (id: string) => backups.restore(id, transaction, refresh),
     listBackups: backups.list,
     health(): Health {
       health.get();

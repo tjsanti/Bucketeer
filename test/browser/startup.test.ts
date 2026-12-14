@@ -23,6 +23,11 @@ for (const width of [390, 1280]) for (const colorScheme of ["light", "dark"] as 
     await page.goto(await startServer(t, undefined, file) + "/settings");
     await page.getByRole("heading", { name: "Recovery" }).waitFor();
     assert.ok(await noHorizontalScroll(page));
+    await page.getByRole("button", { name: "Start empty" }).click();
+    const empty = page.getByRole("dialog");
+    await empty.getByRole("button", { name: "Start empty" }).click();
+    await empty.locator('input[aria-invalid="true"]:focus').waitFor();
+    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Preview" }).click();
     await page.getByText("Saved", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Restore" }).click();
@@ -39,6 +44,8 @@ for (const width of [390, 1280]) for (const colorScheme of ["light", "dark"] as 
     assert.ok(await noHorizontalScroll(page));
     await page.getByRole("button", { name: "Upgrade without a backup" }).click();
     const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Upgrade without a backup" }).click();
+    await dialog.locator('input[aria-invalid="true"]:focus').waitFor();
     await dialog.getByRole("textbox").fill("UPGRADE");
     await dialog.getByRole("button", { name: "Upgrade without a backup" }).click();
     await page.locator("#budget-button").filter({ hasText: "Household" }).waitFor();
@@ -54,6 +61,9 @@ test("a fallback backup is visible from the failure banner and can be previewed"
   const page = await (await openContext(t)).newPage();
   page.setDefaultTimeout(3000);
   const url = await startServer(t, undefined, file);
+  rmSync(join(root, "backups"));
+  const settings = await page.request.patch(url + "/api/backups/settings", { data: { intervalHours: null } });
+  assert.ok(settings.ok());
   await page.goto(url);
   await page.getByRole("link", { name: /Backup failed/ }).click();
   await page.getByText("Pre-upgrade (beside database)").waitFor();

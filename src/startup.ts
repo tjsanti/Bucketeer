@@ -2,7 +2,8 @@ import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, renameSync,
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { LATEST_VERSION, migrate, versionOf } from "./core/migrations.js";
+import { LATEST_VERSION, versionOf } from "./core/migrations.js";
+import { calendarIn, defaultTimeZone } from "./core/time.js";
 import { BackupError, createBackups } from "./core/backups.js";
 import { type Bucketeer, BudgetError, openBucketeer } from "./core/index.js";
 
@@ -66,11 +67,11 @@ function copyFiles(files: string[], directory: string) {
 // SQLite can replay a journal or discard sidecars just by opening a database.
 // Inspect crash remnants on a private copy before letting SQLite touch the originals.
 function inspect(file: string, files: string[]) {
-  const scratch = files.length > 1 ? mkdtempSync(join(tmpdir(), "bucketeer-inspect-")) : undefined;
+  const scratch = mkdtempSync(join(tmpdir(), "bucketeer-inspect-"));
   try {
-    if (scratch) copyFiles(files, scratch);
-    const path = scratch ? join(scratch, basename(file)) : file;
-    const db = new DatabaseSync(path, { readOnly: !scratch });
+    copyFiles(files, scratch);
+    const path = join(scratch, basename(file));
+    const db = new DatabaseSync(path);
     let version: number;
     try {
       version = versionOf(db);
@@ -83,9 +84,9 @@ function inspect(file: string, files: string[]) {
     }
     // Integrity checks cannot detect missing tables. Prepare the app's statements
     // on the copy too, without running any pending upgrade before its backup.
-    if (scratch && version >= LATEST_VERSION) openBucketeer(path).close();
+    if (version >= LATEST_VERSION) openBucketeer(path).close();
   } finally {
-    if (scratch) rmSync(scratch, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
   }
 }
 
@@ -104,11 +105,10 @@ function preserve(file: string, folder: string) {
   return files.filter((path) => path !== file);
 }
 
-// Use an empty schema for preview validation without opening or creating the live file.
+// Recovery must never open or create the live file to list or preview backups.
 function recovery(file: string, backupDir: string, reason: string) {
   const schema = new DatabaseSync(":memory:");
-  migrate(schema);
-  const backups = createBackups(schema, file, () => new Date(), backupDir);
+  const backups = createBackups(schema, file, () => new Date(), calendarIn(defaultTimeZone()), (path) => openBucketeer(path).close(), backupDir);
   return {
     status: "recovery" as const, reason, backups,
     close: () => schema.close(),
