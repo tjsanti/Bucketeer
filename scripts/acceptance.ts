@@ -71,8 +71,8 @@ try {
   assert.ok(mounts.some((mount: { type: string; source: string }) => mount.type === "bind" && mount.source === join(root, project)));
   console.log("Building and starting an isolated Docker deployment...");
   compose("up", "-d", "--build", "--wait", "--wait-timeout", "60");
-  assert.equal(cli("status"), "ok");
-  assert.deepEqual(JSON.parse(cli("status", "--json")), { status: "ok" });
+  assert.equal(cli("status"), "ok\nBackups: ok\nLast success: none\nLast failure: none");
+  assert.deepEqual(JSON.parse(cli("status", "--json")), { status: "ok", backups: { state: "ok", lastSuccess: null, lastFailure: null, error: null, overdue: false } });
   assert.deepEqual(JSON.parse(cli("budget", "list", "--json")), []);
   const saved = JSON.parse(cli("budget", "save", "--name", "Household", "--json"));
   assert.equal(saved.name, "Household");

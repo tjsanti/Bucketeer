@@ -1,9 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { type BackupSettings, defaults, readSettings, saveSettings, settingsWith } from "./backup-settings.js";
+import { BudgetError } from "./types.js";
 import { LATEST_VERSION, migrate, versionOf } from "./migrations.js";
 
 const { version } = JSON.parse(readFileSync(findPackageJSON("./", import.meta.url)!, "utf8")) as { version: string };
@@ -47,6 +49,28 @@ function list(folder: string): Backup[] {
   return backups.sort((a, b) => b.takenAt.localeCompare(a.takenAt));
 }
 
+// Newest first. Fill daily slots first, then sample older history once per
+// Monday-based UTC week. Multiple backups on a retained day use one slot.
+function extras(backups: Backup[], settings: BackupSettings) {
+  const days = new Set<string>();
+  const weeks = new Set<number>();
+  const counts = { "pre-upgrade": 0, "pre-restore": 0 };
+  return backups.filter(({ kind, takenAt }) => {
+    if (kind === "manual") return false;
+    if (kind !== "scheduled") return ++counts[kind] > 3;
+    const day = takenAt.slice(0, 10);
+    if (days.has(day)) return true;
+    if (days.size < settings.daily) {
+      days.add(day);
+      return false;
+    }
+    const week = Math.floor((Date.parse(takenAt) / 86400000 + 3) / 7);
+    if (weeks.has(week) || weeks.size >= Math.max(settings.weekly, days.size ? 0 : 1)) return true;
+    weeks.add(week);
+    return false;
+  });
+}
+
 function check(file: string) {
   // SQLite skips CHECK constraints during integrity_check on a read-only connection.
   const copy = new DatabaseSync(file);
@@ -63,30 +87,87 @@ function check(file: string) {
   }
 }
 
+// VACUUM changes the file layout. Compare logical contents in row order, including
+// changes with identical timestamps and data restored from an older copy.
+function fingerprint(db: DatabaseSync) {
+  const hash = createHash("sha256").update(String(versionOf(db)));
+  for (const { name } of db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()) {
+    const table = String(name);
+    hash.update(table);
+    for (const row of db.prepare(`SELECT * FROM "${table.replaceAll('"', '""')}" ORDER BY rowid`).iterate()) {
+      hash.update(JSON.stringify(row));
+    }
+  }
+  return hash.digest("hex");
+}
+
 export function createBackups(database: DatabaseSync, filename: string, clock: () => Date, directory?: string) {
   let temporary: string | undefined;
+  let lastFailure: string | null = null;
   let lastError: string | null = null;
   const folder = () => directory ? resolve(directory) : filename === ":memory:"
     ? temporary ??= mkdtempSync(join(tmpdir(), "bucketeer-backups-"))
     : resolve(dirname(filename), "backups");
 
-  function take(kind: Backup["kind"]): Backup {
+  let settings = defaults;
+  let settingsError: string | undefined;
+  function loadSettings() {
+    try {
+      settings = readSettings(folder());
+      settingsError = undefined;
+    } catch (error) {
+      settingsError = `Could not read backup settings. ${(error as Error).message}`;
+      console.error(settingsError);
+    }
+  }
+  loadSettings();
+
+  // Filenames must preserve publication order even when the clock has coarse resolution.
+  let lastPublished = 0;
+  function writeBackup(kind: Backup["kind"]): Backup {
     const path = folder();
     mkdirSync(path, { recursive: true, mode: 0o700 });
     const nonce = randomUUID();
     const file = join(path, nonce + ".tmp");
     writeFileSync(file, "", { flag: "wx", mode: 0o600 });
     try {
-      const now = clock();
+      const now = new Date(Math.max(clock().getTime(), lastPublished + 1));
       database.prepare("VACUUM INTO ?").run(file);
       const { schemaVersion, budgetCount } = check(file);
       const id = `${kind}-${now.getTime()}-v${version}-s${schemaVersion}-b${budgetCount}-${nonce}`;
       const size = statSync(file).size;
       renameSync(file, join(path, id + ".sqlite"));
+      lastPublished = now.getTime();
       lastError = null;
       return { id, kind, takenAt: now.toISOString(), version, schemaVersion, budgetCount, size };
     } finally {
       rmSync(file, { force: true });
+    }
+  }
+
+  let unchanged: string | undefined;
+  function due(latest?: Backup) {
+    if (settings.intervalHours === null) return false;
+    const since = latest?.takenAt ?? database.prepare("SELECT min(created_at) AS first FROM budgets").get()?.first;
+    if (!since || clock().getTime() - Date.parse(String(since)) < settings.intervalHours * 3600000) return false;
+    if (!latest) return true;
+
+    // Both our own writes and commits by other connections invalidate this comparison.
+    const key = [latest.id, database.prepare("SELECT total_changes() AS n").get()?.n,
+      database.prepare("PRAGMA data_version").get()?.data_version].join(":");
+    if (key === unchanged) return false;
+    try {
+      const copy = new DatabaseSync(join(folder(), latest.id + ".sqlite"), { readOnly: true });
+      try {
+        if (fingerprint(copy) !== fingerprint(database)) return true;
+        unchanged = key;
+        return false;
+      } finally {
+        copy.close();
+      }
+    } catch {
+      // An unreadable copy cannot establish that the live data is protected.
+      return true;
     }
   }
 
@@ -149,7 +230,7 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
     }
   }
 
-  return {
+  const service = {
     preview(id: string): BackupPreview {
       return staged(id, "Preview", (file, backup) => {
         const copy = new DatabaseSync(file, { readOnly: true });
@@ -164,7 +245,7 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
     },
     restore(id: string) {
       return staged(id, "Restore", (file) => {
-        const undo = this.take("pre-restore");
+        const undo = service.take("pre-restore");
         // The live connection stays open, including for the in-memory demo. SQLite rolls
         // back every table together if an insert or a deferred foreign key check fails.
         database.prepare("ATTACH DATABASE ? AS incoming").run(file);
@@ -186,6 +267,34 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
         return undo;
       });
     },
+    settings: () => ({ ...settings }),
+    updateSettings(input: unknown) {
+      const next = settingsWith(settings, input);
+      try {
+        saveSettings(folder(), next);
+      } catch (error) {
+        throw new BackupError((error as Error).message);
+      }
+      settingsError = undefined;
+      settings = next;
+      return service.settings();
+    },
+    status() {
+      const { backups, listError } = service.list();
+      const latest = backups[0];
+      const overdue = due(latest);
+      const error = lastError ?? settingsError ?? listError ?? null;
+      const state = settings.intervalHours === null ? "off" : error ? "failed" : overdue ? "overdue" : "ok";
+      return { state, lastSuccess: latest?.takenAt ?? null, lastFailure, error, overdue } as const;
+    },
+    check() {
+      try {
+        if (settingsError) loadSettings();
+        if (!settingsError && due(service.list().backups[0])) service.take("scheduled");
+      } catch (error) {
+        if (!(error instanceof BackupError)) console.error("Could not check scheduled backups.", error);
+      }
+    },
     list(): BackupList {
       const path = folder();
       let backups: Backup[] = [];
@@ -196,18 +305,39 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
           return { folder: path, backups, lastError, listError: (error as Error).message };
         }
       }
-      return { folder: path, backups, lastError };
+      return { folder: path, backups, lastError: lastError ?? settingsError ?? null };
     },
     take(kind: Backup["kind"] = "manual"): Backup {
       try {
-        return take(kind);
+        if (settingsError) loadSettings();
+        const backup = writeBackup(kind);
+        try {
+          if (!settingsError) {
+            for (const old of extras(list(folder()), settings)) rmSync(join(folder(), old.id + ".sqlite"));
+          }
+        } catch (error) {
+          console.error("Could not prune backups.", error);
+        }
+        return backup;
       } catch (error) {
         lastError = error instanceof Error ? error.message : "Could not write the backup.";
+        lastFailure = clock().toISOString();
+        console.error(`Failed ${kind} backup.`, lastError);
         throw new BackupError(lastError);
+      }
+    },
+    deleteManual(id: string) {
+      const backup = service.list().backups.find((entry) => entry.id === id);
+      if (backup?.kind !== "manual") throw new BudgetError("invalid_input", "Choose a manual backup to delete.");
+      try {
+        rmSync(join(folder(), backup.id + ".sqlite"));
+      } catch (error) {
+        throw new BackupError((error as Error).message);
       }
     },
     close() {
       if (temporary) rmSync(temporary, { recursive: true, force: true });
     },
   };
+  return service;
 }

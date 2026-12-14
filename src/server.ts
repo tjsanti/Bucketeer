@@ -9,6 +9,21 @@ const cores = new CoreHolder(openBucketeer(process.env.DATABASE_PATH ?? "data/bu
   backupDir: process.env.BUCKETEER_BACKUP_DIR ?? "",
 }));
 const server = createApi(cores);
+// Follow the active core across restores. Re-read the interval in memory so a
+// shorter schedule takes effect promptly, but normally check disk every 3 minutes.
+let checkedAt = 0;
+function checkSchedule() {
+  const core = cores.current;
+  if ("reason" in core) return;
+  const interval = core.backupSettings().intervalHours;
+  const now = Date.now();
+  if (interval === null || now - checkedAt < Math.min(180000, interval * 3600000)) return;
+  checkedAt = now;
+  core.checkBackups();
+}
+checkSchedule();
+const schedule = setInterval(checkSchedule, 1000).unref();
+server.once("close", () => clearInterval(schedule));
 const closeGracefully = trackGracefulClose(server);
 
 server.on("error", (error) => {

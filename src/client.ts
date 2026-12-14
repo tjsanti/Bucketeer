@@ -1,4 +1,5 @@
 import type { Backup, BackupList, BackupPreview } from "./core/backups.js";
+import type { BackupSettings } from "./core/backup-settings.js";
 import type {
   RegisterSnapshot, SavedTransaction, Account, AccountMonth, MonthRange, Rain, RainPlan, AccountEditInput, ArchiveResult, AssignInput, Bucket, BucketMonth, BucketMonthView, BucketEditInput, BucketGroup, BucketRevertInput, BucketMoveInput, BucketTable, Budget, BudgetNameInput,
   GroupNameInput, Health, MoveInput, NewAccountInput, NewBucketInput, NewTransactionInput, PayeeHistory, RegisterTransaction, Transaction, TransactionEditInput,
@@ -57,6 +58,9 @@ export function createClient(baseUrl: string, onReload?: (reason: "restart" | "r
   const transaction = (id: string) => `/api/transactions/${encodeURIComponent(id)}`;
 
   return {
+    backupSettings: () => request<BackupSettings>("/api/backups/settings"),
+    updateBackupSettings: (changes: Partial<BackupSettings>) => request<BackupSettings>("/api/backups/settings", send("PATCH", changes)),
+    deleteBackup: (id: string) => request<void>(`/api/backups/${encodeURIComponent(id)}`, send("DELETE")),
     takeBackup: () => request<Backup>("/api/backups", { ...send("POST", {}), signal: AbortSignal.timeout(120_000) }),
     previewBackup: (id: string) => request<BackupPreview>(`/api/backups/${encodeURIComponent(id)}`),
     restoreBackup: (id: string) => request<Backup>(`/api/backups/${encodeURIComponent(id)}/restore`, {
