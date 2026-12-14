@@ -2,6 +2,7 @@ import { BackupError } from "./core/backups.js";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { CoreHolder } from "./core-holder.js";
 import { BudgetError } from "./core/index.js";
 import type { Bucketeer } from "./core/index.js";
 
@@ -97,9 +98,10 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
   }
 }
 
-export function createApi(core: Bucketeer) {
-  return createServer((request, response) => {
-    handle(core, request, response).catch((error: unknown) => {
+export function createApi(source: Bucketeer | CoreHolder) {
+  const cores = source instanceof CoreHolder ? source : new CoreHolder(source);
+  const server = createServer((request, response) => {
+    handle(cores.current, request, response).catch((error: unknown) => {
       // Answering the error failed too: log it and end the request, cutting it off if the reply had begun.
       console.error(error);
       try {
@@ -110,12 +112,16 @@ export function createApi(core: Bucketeer) {
       }
     });
   });
+  // A supplied holder belongs to the server. Callers passing a bare core retain ownership.
+  if (source instanceof CoreHolder) server.once("close", () => source.close());
+  return server;
 }
 
-async function handle(core: Bucketeer, request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function handle(core: CoreHolder["current"], request: IncomingMessage, response: ServerResponse): Promise<void> {
   response.setHeader("x-content-type-options", "nosniff");
   response.setHeader("content-security-policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   try {
+    if ("reason" in core) throw new HttpError(503, "unavailable", core.reason);
     const { pathname, searchParams } = new URL(request.url ?? "/", "http://localhost");
     if (request.method === "GET" && pathname === "/health") {
       try {

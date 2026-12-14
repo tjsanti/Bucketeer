@@ -4,6 +4,7 @@ import { findPackageJSON } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { versionOf } from "./migrations.js";
 
 const { version } = JSON.parse(readFileSync(findPackageJSON("./", import.meta.url)!, "utf8")) as { version: string };
 
@@ -45,7 +46,7 @@ function check(file: string) {
   const copy = new DatabaseSync(file, { readOnly: true });
   try {
     const integrity = copy.prepare("PRAGMA integrity_check").get()?.integrity_check;
-    const schemaVersion = Number(copy.prepare("PRAGMA user_version").get()?.user_version);
+    const schemaVersion = versionOf(copy);
     const budgetCount = Number(copy.prepare("SELECT count(*) AS n FROM budgets").get()?.n);
     if (integrity !== "ok" || !Number.isInteger(schemaVersion) || !Number.isInteger(budgetCount)) {
       throw new Error("The backup failed its integrity check.");

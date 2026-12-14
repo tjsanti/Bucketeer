@@ -1,7 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { migrate } from "./migrations.js";
 
 export function openDatabase(filename: string): DatabaseSync {
   if (filename !== ":memory:") mkdirSync(dirname(filename), { recursive: true });
@@ -11,7 +10,6 @@ export function openDatabase(filename: string): DatabaseSync {
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
     `);
-    migrate(database);
     return database;
   } catch (error) {
     database.close();

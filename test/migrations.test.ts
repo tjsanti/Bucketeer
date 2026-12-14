@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { openDatabase } from "../src/core/database.js";
 import { openBucketeer } from "../src/core/index.js";
-import { LATEST_VERSION, migrate } from "../src/core/migrations.js";
+import { LATEST_VERSION, migrate, versionOf } from "../src/core/migrations.js";
 import { createMainDatabase, createRegisterDatabase, schemaVersion } from "./fixtures/main-database.js";
 
 function inDirectory(run: (filename: string) => void): void {
@@ -106,6 +107,20 @@ test("upgrading a register keeps its transactions and starts them uncleared", ()
       ]);
     } finally {
       upgraded.close();
+    }
+  });
+});
+
+test("opening an older register leaves its version intact until migration", () => {
+  inDirectory((filename) => {
+    createRegisterDatabase(filename);
+    const database = openDatabase(filename);
+    try {
+      assert.equal(versionOf(database), 2);
+      migrate(database);
+      assert.equal(versionOf(database), LATEST_VERSION);
+    } finally {
+      database.close();
     }
   });
 });
