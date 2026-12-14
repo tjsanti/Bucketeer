@@ -61,10 +61,10 @@ test("an older backup previews and restores with migrations without changing the
   assert.equal(schemaVersion(file), 2);
 });
 
-test("a failure while inserting restored data rolls back the entire replacement", (t) => {
+test("a blocked file replacement leaves the original writable and available after restart", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "bucketeer-rollback-"));
   const file = join(directory, "live.sqlite");
-  const core = openBucketeer(file);
+  let core = openBucketeer(file);
   t.after(() => {
     core.close();
     rmSync(directory, { recursive: true, force: true });
@@ -74,8 +74,35 @@ test("a failure while inserting restored data rolls back the entire replacement"
   core.createBudget({ name: "Later" });
   const live = core.listBudgets();
   const db = new DatabaseSync(file);
-  db.exec("CREATE TRIGGER fail BEFORE INSERT ON budgets BEGIN SELECT RAISE(ABORT, 'Cannot insert'); END");
+  db.prepare("SELECT * FROM budgets").all();
+  try {
+    assert.throws(() => core.restoreBackup(backup.id), /Restore failed/);
+    assert.deepEqual(core.listBudgets(), live);
+  } finally {
+    db.close();
+  }
+  const added = core.createBudget({ name: "Still writable" });
+  core.close();
+  core = openBucketeer(file);
+  assert.deepEqual(core.listBudgets(), [...live, added]);
+});
+
+test("an unusable backup cannot strand the server on a replacement it cannot open", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "bucketeer-reopen-"));
+  const file = join(directory, "live.sqlite");
+  const core = openBucketeer(file);
+  t.after(() => {
+    core.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const backup = core.takeBackup();
+  const db = new DatabaseSync(join(core.listBackups().folder, backup.id + ".sqlite"));
+  db.exec("CREATE TRIGGER invalid AFTER INSERT ON budgets BEGIN DELETE FROM missing; END");
   db.close();
-  assert.throws(() => core.restoreBackup(backup.id), /Restore failed.*Cannot insert/);
-  assert.deepEqual(core.listBudgets(), live);
+  const original = core.createBudget({ name: "Original" });
+  assert.throws(() => core.restoreBackup(backup.id), /missing/);
+  assert.deepEqual(core.listBackups().backups, [backup]);
+  assert.deepEqual(core.listBudgets(), [original]);
+  core.createBudget({ name: "After refusal" });
+  assert.equal(core.takeBackup().budgetCount, 2);
 });

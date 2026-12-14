@@ -1,6 +1,6 @@
-# Backup settings live with the backups and are set in the app
+# Backup settings live with the backups and are set in the app or CLI
 
-The backup interval (or off) and retention are changed only on the Settings page, with built-in defaults: every 24 hours, keeping 7 daily and 8 weekly backups. They are saved in a small file in the backup folder, not in the database, so restoring an old backup never brings back old backup settings, and the settings survive `docker compose down --volumes` along with the backups. The backup folder itself is the one thing set by environment variable (`BUCKETEER_BACKUP_DIR`), since in Docker it is a mount the app can't move.
+The backup interval (or off) and retention are changed on the Settings page or with `bucketeer backup settings`, with built-in defaults: every 24 hours, keeping 7 daily and 8 weekly backups. They are saved in a small file in the backup folder, not in the database, so restoring an old backup never brings back old backup settings, and the settings survive `docker compose down --volumes` along with the backups. The backup folder itself is the one thing set by environment variable (`BUCKETEER_BACKUP_DIR`), since in Docker it is a mount the app can't move.
 
 ## Considered options
 

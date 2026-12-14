@@ -2,7 +2,7 @@ import type { BackupSettings } from "../core/backup-settings.js";
 import type { createClient } from "../client.js";
 import type { Backup, BackupList } from "../core/backups.js";
 import { openSheet } from "./sheet.js";
-import { el, messageOf, reportFailure, setNote } from "./dom.js";
+import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
 
 const time = (backup: Backup) => el("time", { datetime: backup.takenAt }, new Date(backup.takenAt).toLocaleString());
 
@@ -76,7 +76,7 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
       result.append("Last backup ", time(backups[0]));
       if (off) result.append(` (${age(backups[0])})`);
     } else if (!listError) result.append(el("span", {}, "No backups yet."));
-    list.replaceChildren(...backupRows(client, backups, note, deleteButton));
+    list.replaceChildren(...backupRows(client, backups, note, "settings", deleteButton));
   }
 
   render(state);
@@ -106,8 +106,8 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
 }
 
 export function backupRows(client: ReturnType<typeof createClient>, backups: Backup[], note: HTMLElement,
-  deleteButton?: (backup: Backup) => HTMLButtonElement) {
-  const recovery = !deleteButton;
+  mode: "settings" | "recovery", deleteButton?: (backup: Backup) => HTMLButtonElement) {
+  const recovery = mode === "recovery";
   return backups.map((backup) => {
     const preview = el("button", { type: "button", class: "btn btn-secondary" }, "Preview");
     preview.addEventListener("click", () => reportFailure(showPreview(backup, preview), note));
@@ -148,7 +148,7 @@ export function backupRows(client: ReturnType<typeof createClient>, backups: Bac
       openSheet({
         title: "Backup preview",
         returnFocus: () => opener,
-        body: () => [time(backup), el("div", { role: "alert" }, messageOf(error))],
+        body: () => [time(backup), el("div", { class: "note", role: "alert" }, icon("alert", "sm"), el("span", {}, messageOf(error)))],
         submitLabel: "Done",
         submit: () => Promise.resolve(),
       });

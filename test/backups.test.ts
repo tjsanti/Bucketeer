@@ -134,3 +134,33 @@ test("copies made at the same clock tick keep the most recent safety backup", (t
   assert.deepEqual(core.listBackups().backups, copies.slice(-3).reverse());
   assert.throws(() => core.deleteBackup(copies.at(-1)!.id));
 });
+
+test("a restore after a restart and clock rollback still returns a usable undo", (t) => {
+  const app = fixture(t);
+  const empty = app.core.takeBackup();
+  app.advance(24);
+  for (let i = 0; i < 3; i++) app.core.restoreBackup(empty.id);
+  const live = app.core.createBudget({ name: "Live" });
+  app.advance(-12);
+  app.restart();
+  const undo = app.core.restoreBackup(empty.id);
+  app.restart();
+  app.core.restoreBackup(undo.id);
+  assert.deepEqual(app.core.listBudgets(), [live]);
+});
+
+test("daily and Monday weekly retention follow the server calendar through spring forward", (t) => {
+  let now = new Date("2026-03-08T07:30Z");
+  const core = openBucketeer(":memory:", { now: () => now, timeZone: "America/Los_Angeles" });
+  t.after(() => core.close());
+  const saturday = core.takeBackup("scheduled");
+  now = new Date("2026-03-08T08:30Z");
+  core.takeBackup("scheduled");
+  now = new Date("2026-03-09T06:30Z");
+  const sunday = core.takeBackup("scheduled");
+  assert.deepEqual(core.listBackups().backups, [sunday, saturday]);
+  core.updateBackupSettings({ daily: 0, weekly: 2 });
+  now = new Date("2026-03-09T07:30Z");
+  const monday = core.takeBackup("scheduled");
+  assert.deepEqual(core.listBackups().backups, [monday, sunday]);
+});

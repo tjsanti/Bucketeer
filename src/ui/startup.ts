@@ -1,4 +1,4 @@
-import type { createClient } from "../client.js";
+import { ApiError, type createClient } from "../client.js";
 import { el, reportFailure, setNote } from "./dom.js";
 import { backupRows } from "./settings.js";
 import { openSheet } from "./sheet.js";
@@ -17,7 +17,7 @@ export function startupScreen(client: ReturnType<typeof createClient>, main: HTM
     card.append(el("p", {}, "Preview a backup and restore the one you want. Bucketeer keeps a copy of any damaged files first."), list);
     reportFailure(client.recoveryBackups().then(({ backups, listError }) => {
       if (listError) setNote(note, listError);
-      if (backups.length) list.append(...backupRows(client, backups, note));
+      if (backups.length) list.append(...backupRows(client, backups, note, "recovery"));
       else if (!listError) list.replaceWith(el("p", { class: "muted" }, "No backups found."));
     }), note);
   } else {
@@ -40,6 +40,7 @@ export function startupScreen(client: ReturnType<typeof createClient>, main: HTM
           : "If the upgrade fails, you could lose data. Retry with a backup if you can."),
         el("label", { class: "field" }, recovery ? "Type EMPTY to start empty" : "Type UPGRADE to continue", input),
       ],
+      fieldFor: (error) => error instanceof ApiError && error.code === "invalid_input" ? input : null,
       submit: async () => {
         await client.resume(recovery ? "empty" : "upgrade", { confirmation: input.value });
         window.location.replace("/");

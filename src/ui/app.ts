@@ -10,7 +10,7 @@ import { ApiError, createClient } from "../client.js";
 import type { Account, Budget, MonthRange, RegisterSnapshot } from "../core/index.js";
 import { createAccountsPage } from "./accounts.js";
 import { createBucketsPage } from "./buckets.js";
-import { byId, el, messageOf, reportFailure, setNote } from "./dom.js";
+import { byId, el, icon, messageOf, reportFailure, setNote } from "./dom.js";
 import { createMonthHeader } from "./month-header.js";
 import { createRegisterPage } from "./register.js";
 import { RECENT_LIMIT, recentActivity } from "./recent-activity.js";
@@ -193,7 +193,7 @@ async function readBackupWarning() {
     if (request !== healthRequest) return;
     if (backups.state === "failed" || backups.state === "overdue") {
       const message = backups.state === "failed" ? "Backup failed." : "Backup overdue.";
-      backupWarning.replaceChildren(el("a", { href: "/settings" }, `${message} Check backup settings.`));
+      backupWarning.replaceChildren(icon("alert", "sm"), el("a", { href: "/settings" }, `${message} Check backup settings.`));
       main.prepend(backupWarning);
     } else {
       backupWarning.remove();
