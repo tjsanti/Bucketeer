@@ -129,7 +129,7 @@ const migrations: readonly string[] = [
 
 export const LATEST_VERSION = migrations.length;
 
-function versionOf(database: DatabaseSync): number {
+export function versionOf(database: DatabaseSync): number {
   return Number(database.prepare("PRAGMA user_version").get()?.user_version);
 }
 
