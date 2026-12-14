@@ -1,28 +1,30 @@
-import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { checkIntegrity, removeStage } from "./core/database.js";
+import { readRecoveryAction, readUpgradeAction } from "./core/startup-actions.js";
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { LATEST_VERSION, versionOf } from "./core/migrations.js";
 import { calendarIn, defaultTimeZone } from "./core/time.js";
 import { BackupError, createBackups } from "./core/backups.js";
-import { type Bucketeer, BudgetError, openBucketeer } from "./core/index.js";
+import { type Bucketeer, openBucketeer, validateDatabase } from "./core/index.js";
 
-export interface Paused {
+export interface StartupScreen {
   reason: string;
   status: "upgrade_waiting" | "recovery";
   backups?: ReturnType<typeof createBackups>;
   close?(): void;
-  resume(action: string, input: unknown): Bucketeer | Paused;
+  resume(action: string, input: unknown): Bucketeer | StartupScreen;
 }
 
-export function startup(file: string, backupDir: string, mode: "start" | "retry" | "upgrade" = "start"): Bucketeer | Paused {
+export function startup(file: string, backupDir: string, mode: "start" | "retry" | "upgrade" = "start"): Bucketeer | StartupScreen {
   try {
     if (file !== ":memory:") {
       const files = databaseFiles(file);
       if (!files.includes(file)) {
         const paused = recovery(file, backupDir, "The database is missing.");
         const list = paused.backups.list();
-        if (files.length || list.backups.length || mode !== "start" || (list.listError && !list.listError.startsWith("ENOTDIR"))) return paused;
+        if (files.length || list.backups.length || list.archives?.length || mode !== "start" || (list.listError && list.listErrorCode !== "ENOTDIR")) return paused;
         paused.close();
       } else {
         inspect(file, files);
@@ -32,21 +34,19 @@ export function startup(file: string, backupDir: string, mode: "start" | "retry"
   } catch (error) {
     if (!(error instanceof BackupError)) {
       console.error("Could not open database.", error);
-      return recovery(file, backupDir, "Bucketeer could not open the database.");
+      return recovery(file, backupDir, error instanceof NewerDatabase ? error.message : "Bucketeer could not open the database.");
     }
     return {
       status: "upgrade_waiting",
       reason: "Bucketeer could not save a pre-upgrade backup. Free some space or fix the backup folder, then retry.",
       resume(action, input) {
-        if (action === "retry") return startup(file, backupDir, "retry");
-        if (action !== "upgrade" || (input as { confirmation?: string })?.confirmation !== "UPGRADE") {
-          throw new BudgetError("invalid_input", "Type UPGRADE to upgrade without a backup.");
-        }
-        return startup(file, backupDir, "upgrade");
+        return startup(file, backupDir, readUpgradeAction(action, input));
       },
     };
   }
 }
+
+class NewerDatabase extends Error {}
 
 function databaseFiles(file: string) {
   return ["", "-wal", "-shm", "-journal"].map((suffix) => file + suffix).filter((path) => {
@@ -75,18 +75,19 @@ function inspect(file: string, files: string[]) {
     let version: number;
     try {
       version = versionOf(db);
-      db.prepare("SELECT id, name, created_at, updated_at FROM budgets LIMIT 0");
-      if (db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" || db.prepare("PRAGMA foreign_key_check").get()) {
-        throw new Error("The database failed its integrity check.");
+      if (version > LATEST_VERSION) {
+        throw new NewerDatabase(`This database uses a newer schema (version ${version}). Upgrade Bucketeer to open it.`);
       }
+      db.prepare("SELECT id, name, created_at, updated_at FROM budgets LIMIT 0");
+      checkIntegrity(db);
     } finally {
       db.close();
     }
     // Integrity checks cannot detect missing tables. Prepare the app's statements
     // on the copy too, without running any pending upgrade before its backup.
-    if (version >= LATEST_VERSION) openBucketeer(path).close();
+    if (version === LATEST_VERSION) validateDatabase(path);
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    removeStage(scratch);
   }
 }
 
@@ -95,7 +96,14 @@ function preserve(file: string, folder: string) {
   if (!files.length) return [];
   function archive(path: string) {
     mkdirSync(path, { recursive: true, mode: 0o700 });
-    copyFiles(files, mkdtempSync(join(path, "pre-restore-" + Date.now() + "-")));
+    const stage = mkdtempSync(join(path, ".preserving-"));
+    try {
+      copyFiles(files, stage);
+      renameSync(stage, join(path, "pre-restore-" + Date.now() + "-" + stage.slice(-6)));
+    } catch (error) {
+      removeStage(stage);
+      throw error;
+    }
   }
   try {
     archive(folder);
@@ -108,22 +116,20 @@ function preserve(file: string, folder: string) {
 // Recovery must never open or create the live file to list or preview backups.
 function recovery(file: string, backupDir: string, reason: string) {
   const schema = new DatabaseSync(":memory:");
-  const backups = createBackups(schema, file, () => new Date(), calendarIn(defaultTimeZone()), (path) => openBucketeer(path).close(), backupDir);
+  const backups = createBackups({
+    database: schema, filename: file, clock: () => new Date(), calendar: calendarIn(defaultTimeZone()),
+  }, validateDatabase, backupDir);
   return {
     status: "recovery" as const, reason, backups,
     close: () => schema.close(),
     resume(action: string, input: unknown) {
-      const { id, confirmation } = (input ?? {}) as { id?: unknown; confirmation?: unknown };
-      if (action === "empty" && confirmation !== "EMPTY") throw new BudgetError("invalid_input", "Type EMPTY to start empty.");
-      if (action !== "empty" && (action !== "restore" || typeof id !== "string")) {
-        throw new BudgetError("invalid_input", "Choose a backup.");
-      }
+      const choice = readRecoveryAction(action, input);
       mkdirSync(dirname(file), { recursive: true });
       const stage = mkdtempSync(file + ".recovery-");
       try {
         const candidate = join(stage, "new.sqlite");
-        if (action === "empty") openBucketeer(candidate).close();
-        else backups.stageRecovery(String(id), candidate);
+        if (choice.action === "empty") openBucketeer(candidate).close();
+        else backups.stageRecovery(choice.id, candidate);
         chmodSync(candidate, 0o600);
         let sidecars: string[];
         try {
@@ -147,11 +153,7 @@ function recovery(file: string, backupDir: string, reason: string) {
         }
         return openBucketeer(file, { backupDir });
       } finally {
-        try {
-          rmSync(stage, { recursive: true, force: true });
-        } catch (error) {
-          console.error("Could not remove recovery staging directory.", error);
-        }
+        removeStage(stage);
       }
     },
   };

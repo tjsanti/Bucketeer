@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -15,21 +15,29 @@ const mainProject = `bucketeer-acceptance-${run}`;
 const upgradeProject = `bucketeer-acceptance-upgrade-${run}`;
 const mainImage = `bucketeer-acceptance-main-${run}`;
 const mainContainer = `bucketeer-acceptance-main-${run}`;
-// The parent is private (0700). Inside it, allow the container's UID to differ from the test runner's.
+// Use ordinary host directories, like the README. Only the disposable binds may need a different owner on Linux.
 for (const name of [mainProject, upgradeProject]) {
   mkdirSync(join(root, name));
-  chmodSync(join(root, name), 0o777);
 }
+let readOnlyBackups = false;
 let project = mainProject;
 let port = 3000;
 let timeZone: string | undefined;
 function docker(args: string[], input?: string | Buffer): string {
   return execFileSync("docker", args, { encoding: "utf8", input, timeout: 300_000, maxBuffer: 10 * 1024 * 1024 }).trim();
 }
+function setBackupOwner(uid: number) {
+  if (process.platform !== "linux" || process.getuid?.() === 1000) return;
+  docker(["run", "--rm", "--mount", `type=bind,src=${root},dst=/fixtures`, "node:24-bookworm-slim",
+    "chown", String(uid), "/fixtures/" + mainProject, "/fixtures/" + upgradeProject]);
+}
 function compose(...args: string[]): string {
   return execFileSync("docker", ["compose", "-p", project, "-f", "compose.yaml", "-f", "-", ...args], {
     encoding: "utf8",
-    input: JSON.stringify({ services: { bucketeer: { environment: { PORT: String(port) } } } }),
+    input: JSON.stringify({ services: { bucketeer: {
+      environment: { PORT: String(port) },
+      ...(readOnlyBackups && { volumes: [{ type: "bind", source: join(root, project), target: "/backups", read_only: true }] }),
+    } } }),
     env: { ...process.env, BUCKETEER_BACKUP_DIR: join(root, project), BUCKETEER_PORT: "0", BUCKETEER_BIND: "127.0.0.1", ...(timeZone ? { TZ: timeZone } : {}) },
     timeout: 180_000,
     maxBuffer: 10 * 1024 * 1024,
@@ -70,6 +78,15 @@ try {
   const mounts = JSON.parse(compose("config", "--format", "json")).services.bucketeer.volumes;
   assert.ok(mounts.some((mount: { type: string; source: string }) => mount.type === "bind" && mount.source === join(root, project)));
   console.log("Building and starting an isolated Docker deployment...");
+  readOnlyBackups = true;
+  compose("up", "-d", "--build", "--wait", "--wait-timeout", "60");
+  const blocked = JSON.parse(cli("status", "--json"));
+  assert.equal(blocked.status, "ok");
+  assert.equal(blocked.backups.state, "failed");
+  assert.match(blocked.backups.error, /writable/);
+  compose("down");
+  readOnlyBackups = false;
+  setBackupOwner(1000);
   compose("up", "-d", "--build", "--wait", "--wait-timeout", "60");
   assert.equal(cli("status"), "ok\nBackups: ok\nLast success: none\nLast failure: none");
   assert.deepEqual(JSON.parse(cli("status", "--json")), { status: "ok", backups: { state: "ok", lastSuccess: null, lastFailure: null, error: null, overdue: false } });
@@ -445,7 +462,7 @@ try {
 
   // Upgrade: a volume written by the image from main opens in place with the current build.
   console.log("Building the image from main and filling an old volume with it...");
-  docker(["build", "-q", "-t", mainImage, "-"], execFileSync("git", ["archive", "--format=tar", "main"], { maxBuffer: 100 * 1024 * 1024 }));
+  docker(["build", "-q", "-t", mainImage, "-"], execFileSync("git", ["archive", "--format=tar", "origin/main"], { maxBuffer: 100 * 1024 * 1024 }));
   const volume = `${upgradeProject}_bucketeer-data`;
   docker(["volume", "create", "--label", `com.docker.compose.project=${upgradeProject}`, "--label", "com.docker.compose.volume=bucketeer-data", volume]);
   docker(["run", "-d", "--name", mainContainer, "-v", `${volume}:/data`, mainImage]);
@@ -471,6 +488,8 @@ try {
     accounts: JSON.parse(oldCli("account", "list", ...oldBudgetArgs, "--json")),
     buckets: JSON.parse(oldCli("bucket", "list", ...oldBudgetArgs, "--archived", "--json")),
   };
+  const oldVersion = Number(docker(["exec", mainContainer, "node", "-e",
+    "console.log(new (require('node:sqlite').DatabaseSync)('/data/bucketeer.sqlite').prepare('PRAGMA user_version').get().user_version)"]));
   docker(["stop", mainContainer]);
   docker(["rm", mainContainer]);
 
@@ -492,7 +511,24 @@ try {
   Object.assign(oldState.accounts[0], { clearedBalance: 25000, unclearedCount: 0, lastReconciledDate: null });
   assert.deepEqual(currentState(), oldState);
   assert.equal(userVersion(), 5);
-  assert.ok(JSON.parse(cli("backup", "list", "--json")).some((backup: { kind: string }) => backup.kind === "pre-upgrade"));
+  const upgradeCopies = () => JSON.parse(cli("backup", "list", "--json"))
+    .filter((backup: { kind: string }) => backup.kind === "pre-upgrade")
+    .map((backup: { schemaVersion: number }) => backup.schemaVersion);
+  assert.deepEqual(upgradeCopies(), oldVersion < 5 ? [oldVersion] : []);
+  // Once main is already at v5, exercise a real migration too. Undo just migration 5
+  // on the stopped, disposable fixture. No account has been reconciled.
+  if (oldVersion === 5) {
+    compose("stop");
+    compose("run", "--rm", "--no-deps", "bucketeer", "node", "-e", `
+      const db = new (require('node:sqlite').DatabaseSync)('/data/bucketeer.sqlite');
+      db.exec("BEGIN; ALTER TABLE accounts DROP COLUMN last_reconciled_date; PRAGMA user_version=4; COMMIT");
+      db.close();
+    `);
+    compose("up", "-d", "--wait", "--wait-timeout", "60");
+    assert.deepEqual(upgradeCopies(), [4]);
+    assert.equal(userVersion(), 5);
+    assert.deepEqual(currentState(), oldState);
+  }
   // The migrated volume takes transactions.
   const oldAccount = oldState.accounts[0].id;
   cli("tx", "add", "--account", oldAccount, "--amount", "10", "--income");
@@ -510,6 +546,7 @@ try {
     project = name;
     compose("down", "--volumes", "--remove-orphans", "--rmi", "local");
   }
+  setBackupOwner(process.getuid?.() ?? 1000);
   for (const args of [["rm", "-f", mainContainer], ["rmi", "-f", mainImage], ["volume", "rm", "-f", `${upgradeProject}_bucketeer-data`]]) {
     try {
       execFileSync("docker", args, { stdio: "ignore" });

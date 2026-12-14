@@ -107,6 +107,8 @@ test("a missed backup is overdue, a failed attempt stays visible until success, 
   advance(24);
   assert.equal(core.health().backups.overdue, false);
   core.createBudget({ name: "Work" });
+  assert.equal(core.health().backups.state, "ok");
+  advance(3 / 60);
   assert.ok(core.health().backups.overdue);
   const { folder, backups } = core.listBackups();
   renameSync(folder, folder + "-saved");

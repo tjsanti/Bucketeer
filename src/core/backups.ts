@@ -1,18 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type BackupSettings, defaults, readSettings, saveSettings, settingsWith } from "./backup-settings.js";
+import { type BackupSettings, defaults, readSettings, saveSettings, scheduleCheckMs, readBackupSettings } from "./backup-settings.js";
 import type { Calendar } from "./time.js";
-import { replaceDatabase } from "./database.js";
+import { checkIntegrity, removeStage, replaceDatabase } from "./database.js";
 import { BudgetError } from "./types.js";
 import { LATEST_VERSION, migrate, versionOf } from "./migrations.js";
 
 const { version } = JSON.parse(readFileSync(findPackageJSON("./", import.meta.url)!, "utf8")) as { version: string };
 
 export class BackupError extends Error {}
+
+const newerBackup = "This backup needs a newer Bucketeer. Upgrade before restoring.";
 
 export interface Backup {
   fallback?: boolean;
@@ -30,17 +32,31 @@ export interface BackupPreview extends Backup {
   lastTransaction: string | null;
 }
 
+export interface RecoveryArchive {
+  id: string;
+  path: string;
+  takenAt: string;
+}
+
 export interface BackupList {
+  archives?: RecoveryArchive[];
+  listErrorCode?: string;
   folder: string;
   backups: Backup[];
   lastError: string | null;
   listError?: string;
 }
 
-// Keep each copy self-contained. Only the final rename publishes it, including its metadata.
-function list(folder: string): Backup[] {
+function list(folder: string, archives: RecoveryArchive[]): Backup[] {
   const backups: Backup[] = [];
   for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      const archive = /^pre-restore-(\d{13})-[a-zA-Z0-9]{6}$/.exec(entry.name);
+      if (archive) archives.push({
+        id: entry.name, path: join(folder, entry.name), takenAt: new Date(Number(archive[1])).toISOString(),
+      });
+      continue;
+    }
     const match = /^(manual|scheduled|pre-upgrade|pre-restore)-(\d{13})-v([\w.+-]+)-s(\d+)-b(\d+)-[a-f0-9-]{36}\.sqlite$/.exec(entry.name);
     if (!entry.isFile() || !match) continue;
     backups.push({
@@ -54,7 +70,7 @@ function list(folder: string): Backup[] {
 
 // Newest first. Fill daily slots first, then sample older history once per
 // Monday-based server week. Multiple backups on a retained day use one slot.
-function extras(backups: Backup[], settings: BackupSettings, calendar: Calendar) {
+function backupsToPrune(backups: Backup[], settings: BackupSettings, calendar: Calendar) {
   const days = new Set<string>();
   const weeks = new Set<number>();
   const counts = { "pre-upgrade": 0, "pre-restore": 0 };
@@ -74,14 +90,13 @@ function extras(backups: Backup[], settings: BackupSettings, calendar: Calendar)
   });
 }
 
-function check(file: string) {
-  // SQLite skips CHECK constraints during integrity_check on a read-only connection.
+function checkBackup(file: string) {
   const copy = new DatabaseSync(file);
   try {
-    const integrity = copy.prepare("PRAGMA integrity_check").get()?.integrity_check;
+    checkIntegrity(copy);
     const schemaVersion = versionOf(copy);
     const budgetCount = Number(copy.prepare("SELECT count(*) AS n FROM budgets").get()?.n);
-    if (copy.prepare("PRAGMA foreign_key_check").get() || integrity !== "ok" || !Number.isInteger(schemaVersion) || !Number.isInteger(budgetCount)) {
+    if (!Number.isInteger(schemaVersion) || !Number.isInteger(budgetCount)) {
       throw new Error("The backup failed its integrity check.");
     }
     return { schemaVersion, budgetCount };
@@ -120,8 +135,23 @@ function tables() {
   }
 }
 
-export function createBackups(database: DatabaseSync, filename: string, clock: () => Date, calendar: Calendar,
+export interface DatabaseContext {
+  database: DatabaseSync;
+  filename: string;
+  clock: () => Date;
+  calendar: Calendar;
+}
+
+export function createBackups({ database, filename, clock, calendar }: DatabaseContext,
   validate: (file: string) => void, directory?: string) {
+  // Replacement installs a new file by rename. Its identity survives a server
+  // restart and changes atomically with the data, even when restoring the same copy.
+  function fileMarker() {
+    if (filename === ":memory:") return "initial";
+    const { ino, birthtimeNs } = statSync(filename, { bigint: true });
+    return createHash("sha256").update(`${ino}:${birthtimeNs}`).digest("hex");
+  }
+  let marker: string | undefined;
   let temporary: string | undefined;
   let usingFallback = false;
   let lastFailure: string | null = null;
@@ -145,9 +175,20 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
     }
   }
   loadSettings();
+  if (filename !== ":memory:") {
+    try {
+      let parent = folder();
+      while (!statSync(parent, { throwIfNoEntry: false }) && dirname(parent) !== parent) parent = dirname(parent);
+      accessSync(parent, constants.W_OK | constants.X_OK);
+    } catch (error) {
+      lastError = `Backup folder is not writable by UID ${process.getuid?.() ?? "unknown"}. ${(error as Error).message}`;
+      console.error(lastError);
+    }
+  }
 
   // Filenames must preserve publication order even when the clock has coarse resolution.
   let lastPublished = 0;
+  // Only the final rename publishes the checked copy and its metadata.
   function writeBackup(kind: Backup["kind"], path: string): Backup {
     mkdirSync(path, { recursive: true, mode: 0o700 });
     const nonce = randomUUID();
@@ -157,7 +198,7 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
       const previous = kind.startsWith("pre-") && service.list().backups.find((entry) => entry.kind === kind);
       const now = new Date(Math.max(clock().getTime(), lastPublished + 1, previous ? Date.parse(previous.takenAt) + 1 : 0));
       database.prepare("VACUUM INTO ?").run(file);
-      const { schemaVersion, budgetCount } = check(file);
+      const { schemaVersion, budgetCount } = checkBackup(file);
       const id = `${kind}-${now.getTime()}-v${version}-s${schemaVersion}-b${budgetCount}-${nonce}`;
       const size = statSync(file).size;
       renameSync(file, join(path, id + ".sqlite"));
@@ -173,10 +214,10 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
   }
 
   let unchanged: string | undefined;
-  function due(latest?: Backup) {
+  function due(latest?: Backup, graceMs = 0) {
     if (settings.intervalHours === null) return false;
     const since = latest?.takenAt ?? database.prepare("SELECT min(created_at) AS first FROM budgets").get()?.first;
-    if (!since || clock().getTime() - Date.parse(String(since)) < settings.intervalHours * 3600000) return false;
+    if (!since || clock().getTime() - Date.parse(String(since)) < settings.intervalHours * 3600000 + graceMs) return false;
     if (!latest) return true;
 
     // Both our own writes and commits by other connections invalidate this comparison.
@@ -216,11 +257,11 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
       // Taking the undo copy can prune the selected backup.
       copyFileSync(location(backup), file);
       if (backup.version.localeCompare(version, "en", { numeric: true }) > 0 || backup.schemaVersion > LATEST_VERSION) {
-        throw new BackupError("This backup needs a newer Bucketeer. Upgrade before restoring.");
+        throw new BackupError(newerBackup);
       }
       try {
-        const { schemaVersion, budgetCount } = check(file);
-        if (schemaVersion > LATEST_VERSION) throw new BackupError("This backup needs a newer Bucketeer. Upgrade before restoring.");
+        const { schemaVersion, budgetCount } = checkBackup(file);
+        if (schemaVersion > LATEST_VERSION) throw new BackupError(newerBackup);
         if (schemaVersion !== backup.schemaVersion || budgetCount !== backup.budgetCount) {
           throw new Error("The schema version or budget count has changed.");
         }
@@ -242,16 +283,12 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
       }
       return use(file, backup);
     } finally {
-      // A cleanup failure must never turn a committed restore into a reported failure.
-      try {
-        rmSync(directory, { recursive: true, force: true });
-      } catch (error) {
-        console.error("Could not remove staged backup", error);
-      }
+      removeStage(directory);
     }
   }
 
   const service = {
+    restoreMarker: () => marker ??= fileMarker(),
     stageRecovery(id: string, destination: string) {
       staged(id, "Restore", (file) => copyFileSync(file, destination));
     },
@@ -272,6 +309,7 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
         const undo = service.take("pre-restore");
         if (filename !== ":memory:") {
           replaceDatabase(database, filename, file, refresh);
+          marker = undefined;
           unchanged = undefined;
           return undo;
         }
@@ -286,12 +324,13 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
         } finally {
           database.exec("DETACH DATABASE incoming");
         }
+        marker = randomUUID();
         return undo;
       });
     },
     settings: () => ({ ...settings }),
     updateSettings(input: unknown) {
-      const next = settingsWith(settings, input);
+      const next = readBackupSettings(settings, input);
       try {
         saveSettings(folder(), next);
       } catch (error) {
@@ -304,12 +343,12 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
     status() {
       const { backups, listError } = service.list();
       const latest = backups[0];
-      const overdue = due(latest);
+      const overdue = settings.intervalHours !== null && due(latest, scheduleCheckMs(settings.intervalHours));
       const error = lastError ?? settingsError ?? listError ?? null;
       const state = settings.intervalHours === null && !usingFallback ? "off" : error ? "failed" : overdue ? "overdue" : "ok";
       return { state, lastSuccess: latest?.takenAt ?? null, lastFailure, error, overdue } as const;
     },
-    check() {
+    runScheduledBackupIfDue() {
       try {
         if (settingsError) loadSettings();
         if (!settingsError && due(service.list().backups[0])) service.take("scheduled");
@@ -320,19 +359,27 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
     list(): BackupList {
       const path = folder();
       const backups: Backup[] = [];
+      const archives: RecoveryArchive[] = [];
       let listError: string | undefined;
+      let listErrorCode: string | undefined;
       for (const dir of new Set(filename === ":memory:" ? [path] : [path, fallback])) {
         try {
-          for (const backup of list(dir)) {
+          for (const backup of list(dir, archives)) {
             if (dir === path) backups.push(backup);
             else if (backup.kind.startsWith("pre-")) backups.push({ ...backup, fallback: true });
           }
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") listError ??= (error as Error).message;
+          const { code, message } = error as NodeJS.ErrnoException;
+          if (code !== "ENOENT" && (!listError || listErrorCode === "ENOTDIR")) {
+            listError = message;
+            listErrorCode = code;
+          }
         }
       }
       backups.sort((a, b) => b.takenAt.localeCompare(a.takenAt));
-      return { folder: path, backups, lastError: lastError ?? settingsError ?? null, ...(listError && { listError }) };
+      archives.sort((a, b) => b.takenAt.localeCompare(a.takenAt));
+      return { folder: path, backups, lastError: lastError ?? settingsError ?? null,
+        ...(listError && { listError }), ...(listErrorCode && { listErrorCode }), ...(archives.length && { archives }) };
     },
     take(kind: Backup["kind"] = "manual"): Backup {
       try {
@@ -349,7 +396,7 @@ export function createBackups(database: DatabaseSync, filename: string, clock: (
         }
         try {
           if (!settingsError) {
-            for (const old of extras(service.list().backups, settings, calendar)) rmSync(location(old));
+            for (const old of backupsToPrune(service.list().backups, settings, calendar)) rmSync(location(old));
           }
         } catch (error) {
           console.error("Could not prune backups.", error);

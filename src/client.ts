@@ -1,3 +1,4 @@
+import type { StartupAction } from "./core/startup-actions.js";
 import type { Backup, BackupList, BackupPreview } from "./core/backups.js";
 import type { BackupSettings } from "./core/backup-settings.js";
 import type {
@@ -14,7 +15,7 @@ export class ApiError extends Error {
 
 type RestorePartner = { restorePartner?: Pick<Transaction, "cleared" | "payee" | "memo"> };
 
-export function createClient(baseUrl: string, onReload?: (reason: "restart" | "restore") => void) {
+export function createClient(baseUrl: string, onReload?: (restored: boolean) => void) {
   const base = new URL(baseUrl);
   if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error("Server URL must use HTTP or HTTPS.");
 
@@ -30,7 +31,7 @@ export function createClient(baseUrl: string, onReload?: (reason: "restart" | "r
     }
     const received = response.headers.get("x-bucketeer-restore");
     const changed = received && marker && received !== marker && !(restoring && response.ok);
-    if (changed) onReload?.(received.startsWith("startup-") ? "restart" : "restore");
+    if (changed) onReload?.(received !== "upgrade_waiting" && received !== "recovery" && marker !== "upgrade_waiting");
     if (!marker || (restoring && response.ok)) marker = received;
     if (response.status === 204) return undefined as T;
     let body: unknown;
@@ -41,7 +42,7 @@ export function createClient(baseUrl: string, onReload?: (reason: "restart" | "r
     }
     if (!response.ok) {
       const error = (body as { error?: { code?: string; message?: string; field?: string } } | null)?.error;
-      if (error?.code === "restore_conflict" && !changed) onReload?.("restore");
+      if (error?.code === "restore_conflict" && !changed) onReload?.(false);
       throw new ApiError(error?.code ?? "request_failed", error?.message ?? `Request failed with HTTP ${response.status}.`, error?.field);
     }
     return body as T;
@@ -60,7 +61,7 @@ export function createClient(baseUrl: string, onReload?: (reason: "restart" | "r
   return {
     recoveryBackups: () => request<BackupList>("/startup/backups"),
     recoveryPreview: (id: string) => request<BackupPreview>(`/startup/backups/${encodeURIComponent(id)}`),
-    resume: (action: "retry" | "upgrade" | "empty" | "restore", input = {}) =>
+    resume: (action: StartupAction, input = {}) =>
       request(`/startup/${action}`, { ...send("POST", input), signal: AbortSignal.timeout(120_000) }, true),
     backupSettings: () => request<BackupSettings>("/api/backups/settings"),
     updateBackupSettings: (changes: Partial<BackupSettings>) => request<BackupSettings>("/api/backups/settings", send("PATCH", changes)),

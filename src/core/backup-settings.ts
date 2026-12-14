@@ -9,9 +9,13 @@ export interface BackupSettings {
   weekly: number;
 }
 
+export function scheduleCheckMs(intervalHours: number) {
+  return Math.max(1000, Math.min(180000, intervalHours * 3600000));
+}
+
 export const defaults: BackupSettings = { intervalHours: 24, daily: 7, weekly: 8 };
 
-export function settingsWith(current: BackupSettings, input: unknown): BackupSettings {
+export function readBackupSettings(current: BackupSettings, input: unknown): BackupSettings {
   if (!input || typeof input !== "object" || Array.isArray(input) ||
     Object.keys(input).some((key) => !Object.hasOwn(defaults, key))) {
     throw new BudgetError("invalid_input", "Unknown backup setting.");
@@ -28,7 +32,7 @@ export function settingsWith(current: BackupSettings, input: unknown): BackupSet
 
 export function readSettings(folder: string) {
   try {
-    return settingsWith(defaults, JSON.parse(readFileSync(join(folder, "settings.json"), "utf8")));
+    return readBackupSettings(defaults, JSON.parse(readFileSync(join(folder, "settings.json"), "utf8")));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return defaults;
     throw error;

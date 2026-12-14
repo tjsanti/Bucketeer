@@ -99,19 +99,20 @@ test("a failed preview opens with the reason and no Restore action", async (t) =
   assert.equal(await dialog.getByRole("button", { name: "Restore" }).count(), 0);
 });
 
-test("a server restart does not tell an open tab its budgets were restored", async (t) => {
+test("a server restart leaves an unsaved schedule draft intact", async (t) => {
   const { url, page } = await openApp(t);
   const restarted = await startServer(t);
   await page.goto(url + "/settings");
   await page.getByText("No backups yet.").waitFor();
+  await page.getByLabel("Interval (hours)").fill("12");
   await page.route("**/api/backups", async (route) => {
     const response = await route.fetch({ url: restarted + "/api/backups" });
     await route.fulfill({ response });
   });
   await page.getByRole("button", { name: "Back up now" }).click();
-  const notice = page.getByRole("alertdialog");
-  await notice.waitFor({ timeout: 3000 });
-  assert.match(await notice.innerText(), /restarted/);
+  await page.getByText("Manual", { exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await page.getByRole("alertdialog").count(), 0);
+  assert.equal(await page.getByLabel("Interval (hours)").inputValue(), "12");
 });
 
 test("Settings saves the schedule and retention and confirms manual deletion", async (t) => {

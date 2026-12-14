@@ -1,6 +1,6 @@
 import { ApiError, type createClient } from "../client.js";
 import { el, reportFailure, setNote } from "./dom.js";
-import { backupRows } from "./settings.js";
+import { archiveRows, backupRows } from "./settings.js";
 import { openSheet } from "./sheet.js";
 
 export function startupScreen(client: ReturnType<typeof createClient>, main: HTMLElement, state: "recovery" | "upgrade_waiting", reason: string) {
@@ -14,8 +14,9 @@ export function startupScreen(client: ReturnType<typeof createClient>, main: HTM
 
   if (recovery) {
     const list = el("ul", { class: "backup-list", "aria-label": "Backups" });
-    card.append(el("p", {}, "Preview a backup and restore the one you want. Bucketeer keeps a copy of any damaged files first."), list);
-    reportFailure(client.recoveryBackups().then(({ backups, listError }) => {
+    card.append(el("p", {}, "Bucketeer preserves any damaged files before replacing your data."), list);
+    reportFailure(client.recoveryBackups().then(({ backups, listError, archives }) => {
+      card.append(...archiveRows(archives));
       if (listError) setNote(note, listError);
       if (backups.length) list.append(...backupRows(client, backups, note, "recovery"));
       else if (!listError) list.replaceWith(el("p", { class: "muted" }, "No backups found."));

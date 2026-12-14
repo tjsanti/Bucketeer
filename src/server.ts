@@ -1,3 +1,4 @@
+import { scheduleCheckMs } from "./core/backup-settings.js";
 import { createApi } from "./api.js";
 import { CoreHolder } from "./core-holder.js";
 import { startup } from "./startup.js";
@@ -12,10 +13,10 @@ const server = createApi(cores);
 let checkedAt = 0;
 function checkSchedule() {
   const core = cores.current;
-  if ("reason" in core) return;
+  if (core.status !== "ok") return;
   const interval = core.backupSettings().intervalHours;
   const now = Date.now();
-  if (interval === null || now - checkedAt < Math.min(180000, interval * 3600000)) return;
+  if (interval === null || now - checkedAt < scheduleCheckMs(interval)) return;
   checkedAt = now;
   core.checkBackups();
 }

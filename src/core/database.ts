@@ -55,12 +55,22 @@ export function replaceDatabase(database: DatabaseSync, filename: string, source
       throw error;
     }
   } finally {
-    if (!keepOriginal) {
-      try {
-        rmSync(stage, { recursive: true, force: true });
-      } catch (error) {
-        console.error("Could not remove restore staging directory.", error);
-      }
-    }
+    if (!keepOriginal) removeStage(stage);
+  }
+}
+
+// Cleanup errors must not turn a committed replacement into a reported failure.
+export function removeStage(path: string) {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch (error) {
+    console.error("Could not remove staging directory.", path, error);
+  }
+}
+
+// Run on a writable private copy. Read-only SQLite skips CHECK constraints.
+export function checkIntegrity(copy: DatabaseSync) {
+  if (copy.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" || copy.prepare("PRAGMA foreign_key_check").get()) {
+    throw new Error("The database failed its integrity check.");
   }
 }

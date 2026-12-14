@@ -1,7 +1,7 @@
-import type { Paused } from "./startup.js";
+import type { StartupScreen } from "./startup.js";
 import type { Bucketeer } from "./core/index.js";
 
-type CoreState = Bucketeer | Paused | { readonly reason: string };
+type CoreState = Bucketeer | StartupScreen | { readonly status?: never; readonly reason: string; close?: never };
 
 export class CoreHolder {
   constructor(private state: CoreState) {}
@@ -12,7 +12,7 @@ export class CoreHolder {
 
   replace(next: CoreState): void {
     if (next === this.state) return;
-    if ("close" in this.state) this.state.close?.();
+    this.state.close?.();
     this.state = next;
   }
 

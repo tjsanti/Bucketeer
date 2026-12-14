@@ -307,6 +307,11 @@ test("backup CLI creates and lists newest first in text and JSON and fails for a
   const entries = JSON.parse(cli("list", "--json"));
   assert.equal(entries.length, 2);
   assert.deepEqual(entries[1], first);
+  assert.deepEqual(JSON.parse(cli("preview", first.id, "--json")).budgets, []);
+  assert.throws(() => cli("delete", first.id));
+  assert.equal(JSON.parse(cli("list", "--json")).length, 2);
+  assert.deepEqual(JSON.parse(cli("delete", first.id, "--confirm", "DELETE", "--json")), { id: first.id, deleted: true });
+  assert.equal(JSON.parse(cli("list", "--json")).length, 1);
   rmSync(folder, { recursive: true });
   writeFileSync(folder, "occupied");
   for (const args of [[], ["list"]]) {
@@ -514,6 +519,9 @@ for (const action of ["restore", "empty"]) {
     assert.equal((await post(url + "/startup/" + action, { id: saved.id, confirmation: "EMPTY" })).status, 200);
     const archive = readdirSync(folder).find((name) => name.startsWith("pre-restore-"));
     assert.ok(archive);
+    const history = await (await fetch(url + "/api/backups")).json();
+    assert.deepEqual(history.archives.map((entry: { id: string }) => entry.id), [archive]);
+    assert.ok(!history.backups.some((entry: { id: string }) => entry.id === archive));
     for (const suffix of suffixes) assert.equal(readFileSync(join(folder, archive, "budget.sqlite" + suffix), "utf8"), "original" + suffix);
     const budgets = await (await fetch(url + "/api/budgets")).json();
     assert.deepEqual(budgets.map((budget: { name: string }) => budget.name), action === "empty" ? [] : ["Saved"]);
@@ -604,4 +612,63 @@ test("restore replaces live triggers along with the data and reopens for writes"
   assert.ok((await post(url + "/budgets", { name: "New" })).ok);
   const budgets = await (await fetch(url + "/budgets")).json();
   assert.deepEqual(budgets.map((budget: { name: string }) => budget.name), ["Saved", "New"]);
+});
+
+test("the restore marker survives ordinary restarts, including after a restore", async (t) => {
+  const file = tempDatabase(t, "restore-marker");
+  const start = async () => {
+    const server = await startServer(t, file);
+    const url = `http://127.0.0.1:${server.port}`;
+    const marker = (await fetch(url + "/health")).headers.get("x-bucketeer-restore");
+    assert.ok(marker);
+    return { url, marker, stop: async () => { server.child.kill(); await server.exited; } };
+  };
+  const first = await start();
+  await first.stop();
+  const second = await start();
+  assert.equal(second.marker, first.marker);
+  const backup = await (await post(second.url + "/api/backups")).json();
+  const restored = await post(second.url + "/api/backups/" + backup.id + "/restore");
+  assert.equal(restored.status, 200);
+  const changed = restored.headers.get("x-bucketeer-restore");
+  assert.notEqual(changed, second.marker);
+  await second.stop();
+  assert.equal((await start()).marker, changed);
+});
+
+test("Recovery explains when a database needs a newer Bucketeer", async (t) => {
+  const file = tempDatabase(t, "downgrade");
+  openBucketeer(file).close();
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA user_version=999");
+  db.close();
+  const { port } = await startServer(t, file);
+  const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
+  assert.equal(health.status, "recovery");
+  assert.match(health.reason, /newer.*Upgrade Bucketeer/);
+});
+
+test("the CLI can preview and restore from Recovery and retry a blocked upgrade", async (t) => {
+  const file = tempDatabase(t, "cli-recovery");
+  const core = openBucketeer(file);
+  core.createBudget({ name: "Home" });
+  const saved = core.takeBackup();
+  core.close();
+  rmSync(file);
+  const cli = (port: number, ...args: string[]) => JSON.parse(execFileSync(process.execPath,
+    [resolve("dist/cli.js"), "--url", `http://127.0.0.1:${port}`, ...args, "--json"], { encoding: "utf8", stdio: "pipe" }));
+  const { port } = await startServer(t, file);
+  assert.equal(cli(port, "recovery", "list").backups[0].id, saved.id);
+  assert.deepEqual(cli(port, "recovery", "preview", saved.id).budgets, ["Home"]);
+  assert.throws(() => cli(port, "recovery", "empty"));
+  assert.equal(cli(port, "recovery", "restore", saved.id).status, "ok");
+  assert.equal(cli(port, "budget", "list")[0].name, "Home");
+  const old = olderDatabase(t);
+  const folder = old + ".copies";
+  writeFileSync(folder, "blocked");
+  writeFileSync(old + ".backups", "blocked");
+  const upgrade = await startServer(t, old, folder);
+  assert.throws(() => cli(upgrade.port, "upgrade", "without-backup"));
+  rmSync(folder);
+  assert.equal(cli(upgrade.port, "upgrade", "retry").status, "ok");
 });

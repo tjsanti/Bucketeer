@@ -70,3 +70,27 @@ test("a fallback backup is visible from the failure banner and can be previewed"
   await page.getByRole("button", { name: "Preview" }).click();
   await page.getByRole("dialog").getByText("Household").waitFor();
 });
+
+test("Settings identifies the preserved files separately from usable backups", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "bucketeer-archive-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "live.sqlite");
+  const core = openBucketeer(file);
+  core.createBudget({ name: "Saved" });
+  core.takeBackup();
+  core.close();
+  writeFileSync(file, "damaged");
+  const page = await (await openContext(t, { viewport: { width: 390, height: 844 } })).newPage();
+  const url = await startServer(t, undefined, file);
+  await page.goto(url);
+  await page.getByRole("button", { name: "Preview" }).click();
+  await page.getByRole("button", { name: "Restore" }).click();
+  await page.locator("#budget-button").filter({ hasText: "Saved" }).waitFor();
+  await page.goto(url + "/settings");
+  await page.getByRole("heading", { name: "Preserved files" }).waitFor();
+  const archive = page.getByRole("listitem").filter({ hasText: /pre-restore-/ });
+  assert.ok((await archive.innerText()).includes(root));
+  assert.equal(await archive.getByRole("button").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Preview" }).count(), 1);
+  assert.ok(await noHorizontalScroll(page));
+});

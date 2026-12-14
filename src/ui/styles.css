@@ -1324,7 +1324,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .backup-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-4); padding-block: var(--s-3); border-top: 1px solid var(--border); }
 .backup-list li:last-child { padding-bottom: 0; }
 .backup-list time { flex: 1 0 auto; max-width: 100%; }
-.restore-notice { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 16px; padding: var(--s-5); margin: auto; max-width: calc(100% - 32px); }
+.restore-notice { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--s-5); margin: auto; max-width: calc(100% - 32px); }
 .backup-settings { display: grid; gap: var(--s-3); border-block: 1px solid var(--border); padding-block: var(--s-4); }
 .backup-toggle { min-height: 44px; display: flex; align-items: center; gap: var(--s-2); font-weight: var(--fw-semibold); }
 .backup-toggle input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }

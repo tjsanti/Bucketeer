@@ -21,6 +21,7 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
   const result = el("div", { role: "status" });
   const list = el("ul", { class: "backup-list", "aria-label": "Backups" });
 
+  const preserved = el("div", { hidden: true });
   const enabled = el("input", { type: "checkbox", checked: settings.intervalHours !== null });
   const number = (value: number) => el("input", { type: "number", class: "input", min: "0", required: true, value: String(value) });
   const interval = number(settings.intervalHours ?? 24);
@@ -67,7 +68,7 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
     return remove;
   }
 
-  function render({ backups, lastError, listError }: BackupList) {
+  function render({ backups, lastError, listError, archives }: BackupList) {
     setNote(note, lastError ? `Backup failed. ${lastError}` : listError ?? null);
     result.replaceChildren();
     const off = settings.intervalHours === null;
@@ -76,6 +77,8 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
       result.append("Last backup ", time(backups[0]));
       if (off) result.append(` (${age(backups[0])})`);
     } else if (!listError) result.append(el("span", {}, "No backups yet."));
+    preserved.hidden = !archives?.length;
+    preserved.replaceChildren(...archiveRows(archives));
     list.replaceChildren(...backupRows(client, backups, note, "settings", deleteButton));
   }
 
@@ -102,7 +105,7 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
     el("section", { class: "card backups" },
       el("div", { class: "page-row" }, el("h2", {}, "Backups"), button),
       el("div", {}, el("strong", {}, "Folder"), el("div", { class: "muted" }, state.folder)),
-      form, result, note, list));
+      form, result, note, list, preserved));
 }
 
 export function backupRows(client: ReturnType<typeof createClient>, backups: Backup[], note: HTMLElement,
@@ -156,4 +159,15 @@ export function backupRows(client: ReturnType<typeof createClient>, backups: Bac
       opener.disabled = false;
     }
   }
+}
+
+export function archiveRows(archives: BackupList["archives"]) {
+  if (!archives?.length) return [];
+  return [
+    el("h3", {}, "Preserved files"),
+    el("p", {}, "These original database files are kept for manual recovery. Bucketeer cannot restore them automatically."),
+    el("ul", { class: "backup-list" }, ...archives.map(({ path, takenAt }) =>
+      el("li", {}, el("strong", {}, "Pre-restore"), el("time", { datetime: takenAt }, new Date(takenAt).toLocaleString()),
+        el("span", { class: "muted" }, path)))),
+  ];
 }

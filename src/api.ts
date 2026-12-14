@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
 import { setImmediate } from "node:timers/promises";
 import { BackupError } from "./core/backups.js";
 import { readFile } from "node:fs/promises";
@@ -100,9 +100,27 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
   }
 }
 
+class RestoreGate {
+  busy = false;
+  readonly pending = new WeakSet<Socket>();
+
+  async run<T>(replace: () => T) {
+    this.busy = true;
+    try {
+      // Run between poll phases so queued connections are accepted under the guard.
+      await setImmediate();
+      const result = replace();
+      await setImmediate();
+      return result;
+    } finally {
+      this.busy = false;
+    }
+  }
+}
+
 export function createApi(source: Bucketeer | CoreHolder) {
   const cores = source instanceof CoreHolder ? source : new CoreHolder(source);
-  const restore = { marker: `startup-${randomUUID()}`, busy: false };
+  const restore = new RestoreGate();
   const server = createServer((request, response) => {
     handle(cores, restore, request, response).catch((error: unknown) => {
       // Answering the error failed too: log it and end the request, cutting it off if the reply had begun.
@@ -115,16 +133,25 @@ export function createApi(source: Bucketeer | CoreHolder) {
       }
     });
   });
+  server.on("connection", (socket) => {
+    // The request body may arrive after the replacement has finished.
+    if (restore.busy) restore.pending.add(socket);
+  });
   // A supplied holder belongs to the server. Callers passing a bare core retain ownership.
   if (source instanceof CoreHolder) server.once("close", () => source.close());
   return server;
 }
 
-async function handle(cores: CoreHolder, restore: { marker: string; busy: boolean }, request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function handle(cores: CoreHolder, restore: RestoreGate, request: IncomingMessage, response: ServerResponse): Promise<void> {
   response.setHeader("x-content-type-options", "nosniff");
   response.setHeader("content-security-policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   const core = cores.current;
-  const marker = restore.marker;
+  const connectedDuringRestore = restore.pending.delete(request.socket);
+  function currentMarker() {
+    const state = cores.current;
+    return state.status === "ok" ? state.restoreMarker() : state.status ?? "unavailable";
+  }
+  const marker = currentMarker();
   response.setHeader("x-bucketeer-restore", marker);
   async function readGuardedJson() {
     const body = await readJson(request);
@@ -132,11 +159,10 @@ async function handle(cores: CoreHolder, restore: { marker: string; busy: boolea
     return body;
   }
   function guard() {
-    if (restore.busy || marker !== restore.marker || core !== cores.current ||
+    if (connectedDuringRestore || restore.busy || marker !== currentMarker() || core !== cores.current ||
         (request.headers["x-bucketeer-restore"] ?? marker) !== marker) {
-      response.setHeader("x-bucketeer-restore", restore.marker);
-      const reason = restore.marker.startsWith("startup-") && !restore.busy
-        ? "Bucketeer restarted." : "Bucketeer is being restored or was restored from a backup.";
+      response.setHeader("x-bucketeer-restore", currentMarker());
+      const reason = "Bucketeer is being restored or was restored from a backup.";
       throw new HttpError(409, "restore_conflict", `${reason} Your change was not saved. Reload and try again.`);
     }
   }
@@ -149,8 +175,8 @@ async function handle(cores: CoreHolder, restore: { marker: string; busy: boolea
       response.end(request.method === "HEAD" ? undefined : content);
       return;
     }
-    if ("reason" in core) {
-      if (!("status" in core)) throw new HttpError(503, "unavailable", core.reason);
+    if (core.status !== "ok") {
+      if (!core.status) throw new HttpError(503, "unavailable", core.reason);
       if (pathname === "/health" && request.method === "GET") {
         json(response, 200, { status: core.status, reason: core.reason });
         return;
@@ -168,10 +194,8 @@ async function handle(cores: CoreHolder, restore: { marker: string; busy: boolea
       if (pathname.startsWith("/startup/") && request.method === "POST") {
         const next = core.resume(pathname.slice("/startup/".length), await readGuardedJson());
         cores.replace(next);
-        if ("reason" in next && next.status === core.status) throw new HttpError(503, next.status, next.reason);
-        restore.marker = (pathname === "/startup/restore" ? "" : "startup-") + randomUUID();
-        response.setHeader("x-bucketeer-restore", restore.marker);
-        if ("reason" in next) throw new HttpError(503, next.status, next.reason);
+        response.setHeader("x-bucketeer-restore", currentMarker());
+        if (next.status !== "ok") throw new HttpError(503, next.status, next.reason);
         json(response, 200, { status: "ok" });
         return;
       }
@@ -206,18 +230,10 @@ async function handle(cores: CoreHolder, restore: { marker: string; busy: boolea
     }
     if (backupRoute?.[1] && backupRoute[2] && request.method === "POST") {
       await readGuardedJson();
-      restore.busy = true;
-      try {
-        const undo = core.restoreBackup(decodeId(backupRoute[1], "Backup"));
-        restore.marker = randomUUID();
-        response.setHeader("x-bucketeer-restore", restore.marker);
-        // Drain sockets queued during synchronous SQLite work before admitting new writes.
-        await setImmediate();
-        await setImmediate();
-        json(response, 200, undo);
-      } finally {
-        restore.busy = false;
-      }
+      const id = decodeId(backupRoute[1], "Backup");
+      const undo = await restore.run(() => core.restoreBackup(id));
+      response.setHeader("x-bucketeer-restore", currentMarker());
+      json(response, 200, undo);
       return;
     }
     if (pathname === "/api/backups" && request.method === "GET") {

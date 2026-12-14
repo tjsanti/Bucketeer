@@ -11,7 +11,16 @@ import { BudgetError } from "./core/types.js";
 
 const help = `Usage:
   bucketeer status [--json]
-  bucketeer backup [list] [--json]
+  bucketeer backup [--json]
+  bucketeer backup list [--json]
+  bucketeer backup preview <id> [--json]
+  bucketeer backup delete <id> --confirm DELETE [--json]
+  bucketeer recovery list [--json]
+  bucketeer recovery preview <id> [--json]
+  bucketeer recovery restore <id> [--json]
+  bucketeer recovery empty --confirm EMPTY [--json]
+  bucketeer upgrade retry [--json]
+  bucketeer upgrade without-backup --confirm UPGRADE [--json]
   bucketeer backup restore <id> [--json]
   bucketeer backup settings [--interval <hours|off>] [--daily <count>] [--weekly <count>] [--json]
   bucketeer budget list [--json]
@@ -100,6 +109,7 @@ try {
       json: { type: "boolean", default: false },
       help: { type: "boolean", default: false },
       url: { type: "string" },
+      confirm: { type: "string" },
       interval: { type: "string" },
       daily: { type: "string" },
       weekly: { type: "string" },
@@ -172,19 +182,51 @@ try {
       result = settings;
       const interval = settings.intervalHours === null ? "off" : `every ${settings.intervalHours} hours`;
       if (!jsonOutput) console.log(`Scheduled backups: ${interval}\nKeep ${settings.daily} daily and ${settings.weekly} weekly.`);
+    } else if ((command === "backup" || command === "recovery") && action === "preview" && id) {
+      options(3);
+      const copy = await (command === "recovery" ? client.recoveryPreview(id) : client.previewBackup(id));
+      result = copy;
+      if (!jsonOutput) console.log(`${copy.takenAt} · Bucketeer ${copy.version} · ${copy.size} bytes\nBudgets: ${copy.budgets.join(", ") || "none"}\nLast transaction: ${copy.lastTransaction ?? "none"}`);
+    } else if (command === "backup" && action === "delete" && id) {
+      options(3, "confirm");
+      if (values.confirm !== "DELETE") throw new ApiError("usage", "Confirm manual backup deletion with --confirm DELETE.");
+      await client.deleteBackup(id);
+      result = { id, deleted: true };
+      if (!jsonOutput) console.log(`Deleted backup ${id}.`);
+    } else if (command === "recovery" && action === "restore" && id) {
+      options(3);
+      result = await client.resume("restore", { id });
+      if (!jsonOutput) console.log(`Recovered from ${id}.`);
+    } else if (command === "recovery" && action === "empty") {
+      options(2, "confirm");
+      result = await client.resume("empty", { confirmation: values.confirm });
+      if (!jsonOutput) console.log("Started empty.");
+    } else if (command === "upgrade" && (action === "retry" || action === "without-backup")) {
+      if (action === "retry") {
+        options(2);
+        result = await client.resume("retry");
+      } else {
+        options(2, "confirm");
+        result = await client.resume("upgrade", { confirmation: values.confirm });
+      }
+      if (!jsonOutput) console.log("Upgrade complete.");
     } else if (command === "backup" && action === "restore" && id) {
       options(3);
       const undo = await client.restoreBackup(id);
       result = undo;
       if (!jsonOutput) console.log(`Restored ${id}. Pre-restore backup: ${undo.id}`);
-    } else if (command === "backup" && (action === undefined || action === "list")) {
+    } else if ((command === "backup" && action === undefined) || ((command === "backup" || command === "recovery") && action === "list")) {
       options(action ? 2 : 1);
       const format = (backup: Backup) => `${backup.id}\t${backup.kind}\t${backup.takenAt}\t${backup.size} bytes${backup.fallback ? "\tbeside database" : ""}`;
       if (action === "list") {
-        const { backups, listError } = await client.listBackups();
+        const history = await (command === "recovery" ? client.recoveryBackups() : client.listBackups());
+        const { backups, listError } = history;
         if (listError && !backups.length) throw new ApiError("backup_failed", listError);
-        result = backups;
-        if (!jsonOutput) console.log(backups.length ? backups.map(format).join("\n") : "No backups yet.");
+        result = command === "recovery" ? history : backups;
+        if (!jsonOutput) {
+          console.log(backups.length ? backups.map(format).join("\n") : "No backups yet.");
+          for (const archive of history.archives ?? []) console.log(`Preserved files (manual recovery only): ${archive.path}`);
+        }
       } else {
         const backup = await client.takeBackup();
         result = backup;

@@ -20,11 +20,11 @@ import { accountsPath, createShell } from "./shell.js";
 import type { Section } from "./shell.js";
 
 let reloading = false;
-const client = createClient(window.location.origin, (reason) => {
+const client = createClient(window.location.origin, (restored) => {
   if (reloading) return;
   reloading = true;
   const notice = el("dialog", { class: "restore-notice", role: "alertdialog" },
-    el("strong", {}, reason === "restart" ? "Bucketeer restarted" : "Bucketeer was restored from a backup"), el("div", {}, "Reloading…"));
+    el("strong", {}, restored ? "Bucketeer was restored from a backup" : "Bucketeer changed state"), el("div", {}, "Reloading…"));
   document.body.append(notice);
   notice.showModal();
   window.setTimeout(() => window.location.reload(), 2000);
