@@ -49,10 +49,15 @@
             <span class="glyph" aria-hidden="true"><svg class="icon"><use href="#i-logo"/></svg></span>
             <span>Bucketeer</span>
           </a>
-          <button id="theme-toggle" class="icon-btn theme-toggle" type="button" aria-label="Dark theme" aria-pressed="false">
-            <svg class="icon i-moon" aria-hidden="true"><use href="#i-moon"/></svg>
-            <svg class="icon i-sun" aria-hidden="true"><use href="#i-sun"/></svg>
-          </button>
+          <div class="header-actions">
+            <a id="settings" class="icon-btn" href="/settings" aria-label="Settings" title="Settings">
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></svg>
+            </a>
+            <button id="theme-toggle" class="icon-btn theme-toggle" type="button" aria-label="Dark theme" aria-pressed="false">
+              <svg class="icon i-moon" aria-hidden="true"><use href="#i-moon"/></svg>
+              <svg class="icon i-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+            </button>
+          </div>
           <div class="budget-wrap" id="budget-wrap" hidden>
             <button id="budget-button" class="budget-switch" type="button" aria-expanded="false" aria-controls="budget-menu">
               <span class="bs-text"><small>Budget</small><span class="bs-name" id="budget-label"></span></span>
@@ -64,6 +69,7 @@
               <ul class="menu-list">
                 <li><button class="menu-item" type="button" id="menu-new">New budget</button></li>
                 <li><button class="menu-item" type="button" id="menu-rename">Rename budget</button></li>
+                <li><button class="menu-item" type="button" id="menu-settings">Settings</button></li>
               </ul>
             </div>
           </div>

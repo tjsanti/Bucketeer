@@ -162,7 +162,7 @@ test("HTTP exposes accounts with status codes for every error and serves the sha
 
 test("the built server serves index.html for path-routed account pages", async () => {
   // Static assets live next to the built server, so run dist/server.js itself.
-  const child = spawn(process.execPath, [resolve("dist/server.js")], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1", DATABASE_PATH: ":memory:" }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [resolve("dist/server.js")], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1", BUCKETEER_BACKUP_DIR: "", DATABASE_PATH: ":memory:" }, stdio: ["ignore", "pipe", "inherit"] });
   try {
     let output = "";
     for await (const chunk of child.stdout) {

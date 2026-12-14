@@ -1,3 +1,4 @@
+import { createBackups } from "./backups.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { openDatabase } from "./database.js";
@@ -41,6 +42,7 @@ export interface RegisterSnapshot {
 export type SavedTransaction = Transaction & { snapshot?: RegisterSnapshot };
 
 export interface BucketeerOptions {
+  backupDir?: string;
   /** The clock for timestamps and every date rule. Defaults to the system clock. */
   now?: () => Date;
   /** The IANA zone that decides "today" and "this month" (ADR-0007). Defaults to the process's zone, which honours TZ. */
@@ -158,14 +160,15 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
   const database = openDatabase(filename);
   try {
     migrate(database);
-    return createBucketeer(database, calendar, clock);
+    const backups = createBackups(database, filename, clock, options.backupDir);
+    return createBucketeer(database, calendar, clock, backups);
   } catch (error) {
     database.close();
     throw error;
   }
 }
 
-function createBucketeer(database: DatabaseSync, calendar: Calendar, clock: () => Date) {
+function createBucketeer(database: DatabaseSync, calendar: Calendar, clock: () => Date, backups: ReturnType<typeof createBackups>) {
   const timestamp = () => clock().toISOString();
   const thisMonth = () => calendar.monthOf(clock());
   const find = database.prepare("SELECT * FROM budgets WHERE id = ?");
@@ -619,6 +622,8 @@ function createBucketeer(database: DatabaseSync, calendar: Calendar, clock: () =
     today(): string {
       return calendar.dateOf(clock());
     },
+    takeBackup: backups.take,
+    listBackups: backups.list,
     health(): Health {
       health.get();
       return { status: "ok" };
@@ -963,6 +968,7 @@ function createBucketeer(database: DatabaseSync, calendar: Calendar, clock: () =
     },
     close(): void {
       database.close();
+      backups.close();
     },
   };
 }

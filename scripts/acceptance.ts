@@ -1,3 +1,7 @@
+import { randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
@@ -5,10 +9,17 @@ import { connect } from "node:net";
 import type { Socket } from "node:net";
 
 // Isolated Compose projects and volumes, so acceptance never touches a running personal budget.
-const mainProject = `bucketeer-acceptance-${process.pid}`;
-const upgradeProject = `bucketeer-acceptance-upgrade-${process.pid}`;
-const mainImage = `bucketeer-acceptance-main-${process.pid}`;
-const mainContainer = `bucketeer-acceptance-main-${process.pid}`;
+const run = randomUUID();
+const root = mkdtempSync(join(tmpdir(), "bucketeer-acceptance-"));
+const mainProject = `bucketeer-acceptance-${run}`;
+const upgradeProject = `bucketeer-acceptance-upgrade-${run}`;
+const mainImage = `bucketeer-acceptance-main-${run}`;
+const mainContainer = `bucketeer-acceptance-main-${run}`;
+// The parent is private (0700). Inside it, allow the container's UID to differ from the test runner's.
+for (const name of [mainProject, upgradeProject]) {
+  mkdirSync(join(root, name));
+  chmodSync(join(root, name), 0o777);
+}
 let project = mainProject;
 let port = 3000;
 let timeZone: string | undefined;
@@ -19,7 +30,7 @@ function compose(...args: string[]): string {
   return execFileSync("docker", ["compose", "-p", project, "-f", "compose.yaml", "-f", "-", ...args], {
     encoding: "utf8",
     input: JSON.stringify({ services: { bucketeer: { environment: { PORT: String(port) } } } }),
-    env: { ...process.env, BUCKETEER_PORT: "0", BUCKETEER_BIND: "127.0.0.1", ...(timeZone ? { TZ: timeZone } : {}) },
+    env: { ...process.env, BUCKETEER_BACKUP_DIR: join(root, project), BUCKETEER_PORT: "0", BUCKETEER_BIND: "127.0.0.1", ...(timeZone ? { TZ: timeZone } : {}) },
     timeout: 180_000,
     maxBuffer: 10 * 1024 * 1024,
   }).trim();
@@ -56,6 +67,8 @@ function stopTimed(container: string, signal: string): number {
 }
 
 try {
+  const mounts = JSON.parse(compose("config", "--format", "json")).services.bucketeer.volumes;
+  assert.ok(mounts.some((mount: { type: string; source: string }) => mount.type === "bind" && mount.source === join(root, project)));
   console.log("Building and starting an isolated Docker deployment...");
   compose("up", "-d", "--build", "--wait", "--wait-timeout", "60");
   assert.equal(cli("status"), "ok");
@@ -399,6 +412,19 @@ try {
   `);
   console.log("PASS: Docker health on default and custom ports, CLI budget, account, income, spending, group and bucket flows, rain, container recreation, persistence, errors, UI assets, and bounded shutdown.");
 
+  const backup = JSON.parse(cli("backup", "--json"));
+  const file = join(root, project, backup.id + ".sqlite");
+  assert.ok(backup.size > 0);
+  assert.equal(statSync(file).size, backup.size);
+  const checksum = () => compose("exec", "-T", "bucketeer", "sha256sum", "/backups/" + backup.id + ".sqlite");
+  const original = checksum();
+  compose("down", "--volumes");
+  compose("up", "-d", "--wait", "--wait-timeout", "60");
+  assert.equal(statSync(file).size, backup.size);
+  assert.equal(checksum(), original);
+  assert.deepEqual(JSON.parse(cli("backup", "list", "--json")), [backup]);
+  console.log("PASS: a manual backup survives removal of the data volume.");
+
   // Upgrade: a volume written by the image from main opens in place with the current build.
   console.log("Building the image from main and filling an old volume with it...");
   docker(["build", "-q", "-t", mainImage, "-"], execFileSync("git", ["archive", "--format=tar", "main"], { maxBuffer: 100 * 1024 * 1024 }));
@@ -472,4 +498,5 @@ try {
       // Already gone.
     }
   }
+  rmSync(root, { recursive: true, force: true });
 }

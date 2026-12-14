@@ -1,3 +1,4 @@
+import type { Backup, BackupList } from "./core/backups.js";
 import type {
   RegisterSnapshot, SavedTransaction, Account, AccountMonth, MonthRange, Rain, RainPlan, AccountEditInput, ArchiveResult, AssignInput, Bucket, BucketMonth, BucketMonthView, BucketEditInput, BucketGroup, BucketRevertInput, BucketMoveInput, BucketTable, Budget, BudgetNameInput,
   GroupNameInput, Health, MoveInput, NewAccountInput, NewBucketInput, NewTransactionInput, PayeeHistory, RegisterTransaction, Transaction, TransactionEditInput,
@@ -19,7 +20,7 @@ export function createClient(baseUrl: string) {
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let response: Response;
     try {
-      response = await fetch(new URL(path, base), { ...init, signal: AbortSignal.timeout(5_000) });
+      response = await fetch(new URL(path, base), { ...init, signal: init?.signal ?? AbortSignal.timeout(5_000) });
     } catch {
       throw new ApiError("unreachable", "Cannot reach the Bucketeer server. Check its address and whether it is running.");
     }
@@ -48,6 +49,8 @@ export function createClient(baseUrl: string) {
   const transaction = (id: string) => `/api/transactions/${encodeURIComponent(id)}`;
 
   return {
+    takeBackup: () => request<Backup>("/api/backups", { ...send("POST", {}), signal: AbortSignal.timeout(120_000) }),
+    listBackups: () => request<BackupList>("/api/backups"),
     status: () => request<Health>("/health"),
     listBudgets: () => request<Budget[]>("/api/budgets"),
     openBudget: (id: string) => request<Budget>(`/api/budgets/${encodeURIComponent(id)}`),

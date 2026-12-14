@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { Agent, request } from "node:http";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,9 +20,9 @@ function tempDatabase(t: TestContext, prefix: string): string {
   return join(directory, "budget.sqlite");
 }
 
-async function startServer(t: TestContext, databasePath = ":memory:") {
+async function startServer(t: TestContext, databasePath = ":memory:", backupDir = "") {
   const child = spawn(process.execPath, [resolve("dist/server.js")], {
-    env: { ...process.env, HOST: "127.0.0.1", PORT: "0", DATABASE_PATH: databasePath },
+    env: { ...process.env, HOST: "127.0.0.1", PORT: "0", BUCKETEER_BACKUP_DIR: backupDir, DATABASE_PATH: databasePath },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const exited = once(child, "exit");
@@ -233,3 +234,104 @@ for (const ended of ["before", "after"] as const) {
     assert.ok(performance.now() - started < 4_000, "Shutdown waited for the deadline after the response flushed");
   });
 }
+
+test("a manual backup captures all budgets and a consistent cut of ongoing WAL writes", async (t) => {
+  const database = tempDatabase(t, "backup");
+  const { port } = await startServer(t, database);
+  const url = `http://127.0.0.1:${port}/api/backups`;
+  const writer = openBucketeer(database);
+  t.after(() => writer.close());
+  const first = writer.createBudget({ name: "Home" });
+  writer.createBudget({ name: "Work" });
+  const account = writer.createAccount(first.id, { name: "Cash", type: "cash", startingBalance: 0 });
+  const add = () => writer.addTransaction(account.id, { amount: 100, category: { kind: "income" } });
+  add();
+  const timer = setInterval(add, 1);
+  const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+    .finally(() => clearInterval(timer));
+  assert.equal(response.status, 201);
+  const backup = await response.json();
+  assert.equal(backup.kind, "manual");
+  assert.equal(backup.budgetCount, 2);
+  assert.equal(backup.schemaVersion, 5);
+  assert.match(backup.version, /^\d+\.\d+\.\d+/);
+  const folder = join(dirname(database), "backups");
+  const file = join(folder, backup.id + ".sqlite");
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(statSync(file).size, backup.size);
+  const copy = new DatabaseSync(file, { readOnly: true });
+  try {
+    assert.equal(copy.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
+    assert.equal(copy.prepare("SELECT count(*) AS n FROM budgets").get()?.n, 2);
+    const count = Number(copy.prepare("SELECT count(*) AS n FROM transactions").get()?.n);
+    assert.ok(count >= 1 && count * 100 <= writer.openAccount(account.id).balance);
+  } finally {
+    copy.close();
+  }
+  assert.deepEqual(await (await fetch(url)).json(), { folder, backups: [backup], lastError: null });
+});
+
+test("an unusable backup folder reports the failure until a successful retry", async (t) => {
+  const database = tempDatabase(t, "failed-backup");
+  const folder = database + ".copies";
+  writeFileSync(folder, "occupied");
+  const { port } = await startServer(t, database, folder);
+  const url = `http://127.0.0.1:${port}/api/backups`;
+  const take = () => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  const failed = await take();
+  assert.equal(failed.status, 500);
+  const { error } = await failed.json();
+  assert.equal(error.code, "backup_failed");
+  assert.match(error.message, /already exists|not a directory/i);
+  const failedList = await (await fetch(url)).json();
+  assert.equal(failedList.lastError, error.message);
+  assert.deepEqual(failedList.backups, []);
+  rmSync(folder);
+  const saved = await (await take()).json();
+  assert.equal(saved.kind, "manual");
+  assert.deepEqual(await (await fetch(url)).json(), { folder, backups: [saved], lastError: null });
+});
+
+test("backup CLI creates and lists newest first in text and JSON and fails for an unusable folder", async (t) => {
+  const database = tempDatabase(t, "backup-cli");
+  const folder = database + ".copies";
+  const { port } = await startServer(t, database, folder);
+  const cli = (...args: string[]) => execFileSync(process.execPath, [
+    resolve("dist/cli.js"), "--url", `http://127.0.0.1:${port}`, "backup", ...args,
+  ], { encoding: "utf8", stdio: "pipe" }).trim();
+  const first = JSON.parse(cli("--json"));
+  assert.equal(first.kind, "manual");
+  const text = cli();
+  assert.match(text, /manual.*bytes/);
+  assert.ok(cli("list").startsWith(text));
+  const entries = JSON.parse(cli("list", "--json"));
+  assert.equal(entries.length, 2);
+  assert.deepEqual(entries[1], first);
+  rmSync(folder, { recursive: true });
+  writeFileSync(folder, "occupied");
+  for (const args of [[], ["list"]]) {
+    assert.throws(() => cli(...args, "--json"), (error: unknown) => {
+      const result = error as { status: number; stdout: string };
+      assert.equal(result.status, 1);
+      assert.equal(JSON.parse(result.stdout).error.code, "backup_failed");
+      return true;
+    });
+  }
+});
+
+test("a copy that fails SQLite integrity checks is never published", async (t) => {
+  const database = tempDatabase(t, "invalid-backup");
+  const { port } = await startServer(t, database);
+  const url = `http://127.0.0.1:${port}/api/backups`;
+  const client = new DatabaseSync(database);
+  try {
+    client.exec("PRAGMA ignore_check_constraints = ON; INSERT INTO budgets VALUES ('bad', '', '2026-01-01', '2026-01-01')");
+  } finally {
+    client.close();
+  }
+  const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  assert.equal(response.status, 500);
+  const state = await (await fetch(url)).json();
+  assert.match(state.lastError, /integrity|constraint/i);
+  assert.deepEqual(state.backups, []);
+});

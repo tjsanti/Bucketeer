@@ -14,6 +14,7 @@ CMD ["npm", "test"]
 FROM node:24-bookworm-slim AS runtime
 ENV NODE_ENV=production PORT=3000 DATABASE_PATH=/data/bucketeer.sqlite
 WORKDIR /app
+COPY --from=build /app/package.json ./
 COPY --from=build /app/dist ./dist
 # Without the image's own UTC zone files, a host /etc/localtime mounted by compose sets the zone (ADR-0007).
 RUN ln -s /app/dist/cli.js /usr/local/bin/bucketeer \

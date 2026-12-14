@@ -7,8 +7,10 @@ services:
       # "Today" and "this month" use the server's time zone (ADR-0007). TZ is passed through when set,
       # and overrides the host zone mounted below.
       TZ:
+      BUCKETEER_BACKUP_DIR: /backups
     volumes:
       - bucketeer-data:/data
+      - ${BUCKETEER_BACKUP_DIR:-./backups}:/backups
       - /etc/localtime:/etc/localtime:ro
     restart: unless-stopped
 
