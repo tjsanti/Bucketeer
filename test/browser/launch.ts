@@ -24,7 +24,7 @@ export type Engine = (typeof engines)[number];
  */
 export async function startServer(t: Teardown, timeZone?: string): Promise<string> {
   const server = spawn(process.execPath, [resolve("dist/server.js")], {
-    env: { ...process.env, HOST: "127.0.0.1", PORT: "0", DATABASE_PATH: ":memory:", ...(timeZone ? { TZ: timeZone } : {}) },
+    env: { ...process.env, HOST: "127.0.0.1", PORT: "0", BUCKETEER_BACKUP_DIR: "", DATABASE_PATH: ":memory:", ...(timeZone ? { TZ: timeZone } : {}) },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const exited = once(server, "exit");

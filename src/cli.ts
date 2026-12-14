@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import type { Backup } from "./core/backups.js";
 import { parseArgs } from "node:util";
 import { ApiError, createClient } from "./client.js";
 import type {
@@ -10,6 +11,7 @@ import { BudgetError } from "./core/types.js";
 
 const help = `Usage:
   bucketeer status [--json]
+  bucketeer backup [list] [--json]
   bucketeer budget list [--json]
   bucketeer budget save --name <name> [--id <id>] [--json]
   bucketeer budget open <id> [--json]
@@ -144,6 +146,19 @@ try {
       options(1);
       result = await client.status();
       if (!jsonOutput) console.log("ok");
+    } else if (command === "backup" && (action === undefined || action === "list")) {
+      options(action ? 2 : 1);
+      const format = (backup: Backup) => `${backup.id}\t${backup.kind}\t${backup.takenAt}\t${backup.size} bytes`;
+      if (action === "list") {
+        const { backups, listError } = await client.listBackups();
+        if (listError) throw new ApiError("backup_failed", listError);
+        result = backups;
+        if (!jsonOutput) console.log(backups.length ? backups.map(format).join("\n") : "No backups yet.");
+      } else {
+        const backup = await client.takeBackup();
+        result = backup;
+        if (!jsonOutput) console.log(format(backup));
+      }
     } else if (command === "budget" && action === "list") {
       options(2);
       const budgets = await client.listBudgets();

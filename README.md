@@ -23,6 +23,7 @@ Expect the data model to change between releases.
 ## Run with Docker
 
 ```sh
+mkdir -p "${BUCKETEER_BACKUP_DIR:-./backups}"
 docker compose up --build -d --wait
 ```
 
@@ -37,6 +38,14 @@ TZ=America/Los_Angeles docker compose up --build -d --wait
 Without either, the container runs in UTC.
 
 > **There are no user accounts or authentication.** Anyone who can reach the port can read and change every budget. The published port binds to `127.0.0.1` by default. To reach it from other devices, put it behind a private network you trust (a VPN such as Tailscale) and set `BUCKETEER_BIND` to the server's VPN IP. Do not expose it to the public internet. `BUCKETEER_PORT` changes the host port.
+
+### Backups
+
+Choose **Settings → Backups → Back up now** to save every budget in one SQLite file. You can also run `bucketeer backup` and `bucketeer backup list` against the running server. Both commands accept `--json`.
+
+Compose keeps backups in `./backups` beside `compose.yaml`. Set `BUCKETEER_BACKUP_DIR` to choose another host folder. The container sees it as `/backups`, and `docker compose down --volumes` leaves it alone. On Linux, make sure the container user (UID 1000) can write to the folder. Without Docker, the same variable overrides the default `backups` folder beside the database file.
+
+**Backups contain all your financial data, unencrypted.** Bucketeer keeps them on this machine. If the disk fails, they go with it. Copy the folder to an external drive or another machine yourself and keep that copy as private as the server.
 
 ## Browser support
 

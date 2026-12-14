@@ -1,4 +1,5 @@
-// Entry point: routing and loading. The History API drives two kinds of page:
+// Entry point: routing and loading. The History API drives the pages:
+//   /settings                  -> server-wide settings
 //   /                          -> the last-used (or first) budget's Accounts page, or the first-run card
 //   /budgets/<id>/accounts     -> the Accounts page
 //   /budgets/<id>/accounts/<accountId> -> that account's register
@@ -12,6 +13,7 @@ import { byId, el, messageOf, reportFailure, setNote } from "./dom.js";
 import { createMonthHeader } from "./month-header.js";
 import { createRegisterPage } from "./register.js";
 import { RECENT_LIMIT, recentActivity } from "./recent-activity.js";
+import { settingsPage } from "./settings.js";
 import { field, openSheet, textInput } from "./sheet.js";
 import { accountsPath, createShell } from "./shell.js";
 import type { Section } from "./shell.js";
@@ -68,7 +70,7 @@ const monthQuery = (month: string | undefined) => month && month !== thisMonth ?
 
 /** Routes to a path; a path without a query keeps the chosen month. */
 async function navigate(path: string): Promise<void> {
-  const target = path.includes("?") ? path : `${path}${monthQuery(chosenMonth)}`;
+  const target = path === "/settings" || path.includes("?") ? path : `${path}${monthQuery(chosenMonth)}`;
   if (target !== window.location.pathname + window.location.search) window.history.pushState(null, "", target);
   await route();
 }
@@ -180,6 +182,16 @@ async function route(): Promise<void> {
   try {
     const budgets = await client.listBudgets();
     if (stale()) return;
+    if (path === "/settings") {
+      current = undefined;
+      shell.setBudgets(budgets, undefined);
+      showSide(null);
+      const state = await client.listBackups();
+      if (stale()) return;
+      main.replaceChildren(settingsPage(client, state));
+      document.title = "Settings · Bucketeer";
+      return;
+    }
     if (budgets.length === 0) {
       current = undefined;
       shell.setBudgets(budgets, undefined);

@@ -1,3 +1,4 @@
+import { BackupError } from "./core/backups.js";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -31,6 +32,7 @@ const assets = new Map<string, Asset>([
 function findAsset(pathname: string): Asset | undefined {
   const known = assets.get(pathname);
   if (known) return known;
+  if (pathname === "/settings" || pathname === "/settings/") return assets.get("/");
   // Path-routed pages: the UI reads the budget ID from the URL.
   if (/^\/budgets\/[^/]+\/(?:accounts|buckets|accounts\/[^/]+)\/?$/.test(pathname)) return assets.get("/");
   // Compiled UI modules (app.js, theme.js, accounts.js, ...) live flat in dist/ui.
@@ -121,6 +123,15 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
       } catch {
         json(response, 503, { error: { code: "unhealthy", message: "Database is unavailable." } });
       }
+      return;
+    }
+    if (pathname === "/api/backups" && request.method === "GET") {
+      json(response, 200, core.listBackups());
+      return;
+    }
+    if (pathname === "/api/backups" && request.method === "POST") {
+      await readJson(request);
+      json(response, 201, core.takeBackup());
       return;
     }
     if (pathname === "/api/budgets" && request.method === "GET") {
@@ -342,7 +353,9 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
     }
     throw new HttpError(404, "not_found", "Route not found.");
   } catch (error) {
-    if (error instanceof BudgetError) {
+    if (error instanceof BackupError) {
+      json(response, 500, { error: { code: "backup_failed", message: error.message } });
+    } else if (error instanceof BudgetError) {
       json(response, statuses[error.code], { error: { code: error.code, message: error.message, ...(error.field && { field: error.field }) } });
     } else if (error instanceof HttpError) {
       json(response, error.status, { error: { code: error.code, message: error.message } });
