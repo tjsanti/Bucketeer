@@ -43,7 +43,8 @@ function list(folder: string): Backup[] {
 }
 
 function check(file: string) {
-  const copy = new DatabaseSync(file, { readOnly: true });
+  // SQLite skips CHECK constraints during integrity_check on a read-only connection.
+  const copy = new DatabaseSync(file);
   try {
     const integrity = copy.prepare("PRAGMA integrity_check").get()?.integrity_check;
     const schemaVersion = versionOf(copy);
