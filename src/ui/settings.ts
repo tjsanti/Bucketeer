@@ -1,7 +1,8 @@
 import type { BackupSettings } from "../core/backup-settings.js";
 import type { createClient } from "../client.js";
 import type { Backup, BackupList } from "../core/backups.js";
-import { el, reportFailure, setNote } from "./dom.js";
+import { openSheet } from "./sheet.js";
+import { el, messageOf, reportFailure, setNote } from "./dom.js";
 
 const time = (backup: Backup) => el("time", { datetime: backup.takenAt }, new Date(backup.takenAt).toLocaleString());
 
@@ -75,9 +76,49 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
       result.append("Last backup ", time(backups[0]));
       if (off) result.append(` (${age(backups[0])})`);
     } else if (!listError) result.append(el("span", {}, "No backups yet."));
-    list.replaceChildren(...backups.map((backup) => el("li", {},
-      el("strong", {}, kinds[backup.kind]), time(backup), el("span", { class: "muted" }, `${backup.size.toLocaleString()} bytes`),
-      backup.kind === "manual" && deleteButton(backup))));
+    list.replaceChildren(...backups.map((backup) => {
+      const preview = el("button", { type: "button", class: "btn btn-secondary" }, "Preview");
+      preview.addEventListener("click", () => reportFailure(showPreview(backup, preview), note));
+      return el("li", {},
+        el("strong", {}, kinds[backup.kind]),
+        time(backup), el("span", { class: "muted" }, `${backup.size.toLocaleString()} bytes`), preview,
+        backup.kind === "manual" && deleteButton(backup));
+    }));
+  }
+
+  async function showPreview(backup: Backup, opener: HTMLButtonElement) {
+    opener.disabled = true;
+    try {
+      const copy = await client.previewBackup(backup.id);
+      if (!opener.isConnected) return;
+      openSheet({
+        title: "Backup preview",
+        returnFocus: () => opener,
+        body: () => [
+          el("div", {}, time(copy), el("div", { class: "muted" }, `Bucketeer ${copy.version} · ${copy.size.toLocaleString()} bytes`)),
+          el("div", {}, el("strong", {}, "Budgets"),
+            ...copy.budgets.map((name) => el("div", {}, name)), copy.budgets.length ? null : " None"),
+          el("div", {}, el("strong", {}, "Last transaction"), " ", copy.lastTransaction ?? "None"),
+          el("div", {}, "Restoring replaces every budget. Bucketeer takes a pre-restore backup first so you can undo the restore."),
+        ],
+        submitLabel: "Restore",
+        submit: async () => {
+          await client.restoreBackup(copy.id);
+          window.location.reload();
+        },
+      });
+    } catch (error) {
+      if (!opener.isConnected) return;
+      openSheet({
+        title: "Backup preview",
+        returnFocus: () => opener,
+        body: () => [time(backup), el("div", { role: "alert" }, messageOf(error))],
+        submitLabel: "Done",
+        submit: () => Promise.resolve(),
+      });
+    } finally {
+      opener.disabled = false;
+    }
   }
 
   render(state);

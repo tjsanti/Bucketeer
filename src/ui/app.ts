@@ -18,7 +18,16 @@ import { field, openSheet, textInput } from "./sheet.js";
 import { accountsPath, createShell } from "./shell.js";
 import type { Section } from "./shell.js";
 
-const client = createClient(window.location.origin);
+let reloading = false;
+const client = createClient(window.location.origin, (reason) => {
+  if (reloading) return;
+  reloading = true;
+  const notice = el("dialog", { class: "restore-notice", role: "alertdialog" },
+    el("strong", {}, reason === "restart" ? "Bucketeer restarted" : "Bucketeer was restored from a backup"), el("div", {}, "Reloading…"));
+  document.body.append(notice);
+  notice.showModal();
+  window.setTimeout(() => window.location.reload(), 2000);
+});
 const main = byId("main");
 const budgetKey = "bucketeer-budget";
 let routeSeq = 0;

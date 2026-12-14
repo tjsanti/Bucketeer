@@ -418,11 +418,17 @@ try {
   assert.equal(statSync(file).size, backup.size);
   const checksum = () => compose("exec", "-T", "bucketeer", "sha256sum", "/backups/" + backup.id + ".sqlite");
   const original = checksum();
+  const previous = JSON.parse(cli("budget", "list", "--json"));
+  cli("budget", "save", "--name", "After the backup");
+  const undo = JSON.parse(cli("backup", "restore", backup.id, "--json"));
+  assert.equal(undo.kind, "pre-restore");
+  assert.deepEqual(JSON.parse(cli("budget", "list", "--json")), previous);
+  console.log("PASS: CLI restore replaces all budgets and creates a pre-restore backup.");
   compose("down", "--volumes");
   compose("up", "-d", "--wait", "--wait-timeout", "60");
   assert.equal(statSync(file).size, backup.size);
   assert.equal(checksum(), original);
-  assert.deepEqual(JSON.parse(cli("backup", "list", "--json")), [backup]);
+  assert.deepEqual(JSON.parse(cli("backup", "list", "--json")), [undo, backup]);
   console.log("PASS: a manual backup survives removal of the data volume.");
 
   // Upgrade: a volume written by the image from main opens in place with the current build.
