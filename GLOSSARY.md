@@ -137,3 +137,37 @@ A calendar month in the server's time zone. The months you can view run from 12 
 
 **Today**:
 The current date in the server's time zone. No transaction may be dated after it.
+
+## Backups
+
+**Backup**:
+A copy of everything on the server, every budget at one moment, kept on the same server. It protects against deletion, a failed upgrade and damage noticed days later, not against losing the machine; copying backups elsewhere is the owner's job.
+_Avoid_: Snapshot, export, dump
+
+**Restore**:
+Replacing everything on the server with a chosen backup. It is always the owner's choice and never automatic, and it replaces every budget at once; nothing smaller can be restored.
+_Avoid_: Rollback, import
+
+**Scheduled backup**:
+A backup the server takes on its own once the backup interval has passed since the newest backup, whatever the machine. It is skipped when nothing has changed.
+
+**Manual backup**:
+A backup the owner asks for. It is kept until the owner deletes it.
+
+**Pre-upgrade backup**:
+A backup taken just before a new version of Bucketeer changes how everything is stored. If it can't be taken, the new version doesn't start.
+
+**Pre-restore backup**:
+A backup of everything as it stood just before a restore. Restoring it undoes the restore.
+_Avoid_: Undo backup
+
+**Settings**:
+Choices that apply to the whole server and every budget on it, such as how often to back up. Backup settings are kept with the backups, so a restore never changes them. A choice saved in one browser, such as the theme, is not a setting.
+_Avoid_: Preferences, config
+
+**Upgrade waiting**:
+The state of a newly upgraded server that couldn't take its pre-upgrade backup, so it hasn't changed anything yet. No budget can be opened until the owner retries or chooses to upgrade without a backup.
+
+**Recovery**:
+The state of a server whose data is damaged, unreadable, or missing while backups exist. No budget can be opened until the owner restores a backup or chooses to start empty.
+_Avoid_: Safe mode, maintenance mode

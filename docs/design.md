@@ -175,3 +175,20 @@ Beside the 252px sidebar the desktop pages ran out of room below about 1130px wi
 - Move bucket (group + index) and move group (index) are atomic and renumber the orders.
 - **Archive rule:** refused when Available < 0. When Available > 0, the exact amount returns to Ready to assign in the same transaction. Restore appends the bucket to the end of its group (or, if that group was deleted, to the first group) and never duplicates a group name.
 - Palette order and the least-used-hue rule live in a pure shared module, like `money.ts`.
+
+## Settings and backups
+
+Terms are in `GLOSSARY.md` (Backups); decisions are ADR-0009 to ADR-0013.
+
+- **Settings page:** `/settings`, reached from the budget picker and from the header inside a budget. It holds only settings for the whole server and every budget on it; per-budget things stay in the budget, and the theme toggle (saved per browser) stays in the header. Backups is its first section.
+- **Backups section:**
+  - Schedule: every N hours (default 24) or Off. Off stops only scheduled backups; the section then says plainly that scheduled backups are off and shows how old the newest backup is.
+  - Retention: daily (default 7) and weekly (default 8) scheduled backups. Lowering it shows "Extra backups will be removed at the next backup."; nothing is deleted at once.
+  - Folder: read-only, from the server.
+  - Last result: when the newest backup was taken, or why the last one failed.
+  - **Back up now.**
+  - Backup list, newest first: kind (Scheduled, Manual, Pre-upgrade, Pre-restore), time, size, **Preview**. Manual backups can be deleted after a confirmation; other kinds go only through retention.
+- **Preview:** read-only facts about the backup: its budgets, last transaction date, size, and the Bucketeer version that took it. **Restore** is confirmed from here and says it replaces every budget and that a pre-restore backup is taken first. A backup that failed its check or comes from a newer Bucketeer shows why and offers no Restore.
+- **After a restore:** every other open tab, on any device, shows "Bucketeer was restored from a backup" and reloads. A write sent while the restore runs is refused with a clear message, never applied to the restored data.
+- **Failure banner:** on every page while scheduled backups are on and the last one failed or is overdue, until a backup succeeds; it links to Settings. Never shown merely because backups are off.
+- **Upgrade waiting (ADR-0012)** and **Recovery (ADR-0013):** each replaces the whole app with one plain screen that says what happened and what is safe. Upgrade waiting offers Retry and Upgrade without a backup (typed confirmation). Recovery offers the backup list with Preview and Restore, and Start empty (typed confirmation).
