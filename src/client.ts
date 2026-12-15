@@ -1,3 +1,6 @@
+import type { StartupAction } from "./core/startup-actions.js";
+import type { Backup, BackupList, BackupPreview } from "./core/backups.js";
+import type { BackupSettings } from "./core/backup-settings.js";
 import type {
   RegisterSnapshot, SavedTransaction, Account, AccountMonth, MonthRange, Rain, RainPlan, AccountEditInput, ArchiveResult, AssignInput, Bucket, BucketMonth, BucketMonthView, BucketEditInput, BucketGroup, BucketRevertInput, BucketMoveInput, BucketTable, Budget, BudgetNameInput,
   GroupNameInput, Health, MoveInput, NewAccountInput, NewBucketInput, NewTransactionInput, PayeeHistory, RegisterTransaction, Transaction, TransactionEditInput,
@@ -12,17 +15,24 @@ export class ApiError extends Error {
 
 type RestorePartner = { restorePartner?: Pick<Transaction, "cleared" | "payee" | "memo"> };
 
-export function createClient(baseUrl: string) {
+export function createClient(baseUrl: string, onReload?: (restored: boolean) => void) {
   const base = new URL(baseUrl);
   if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error("Server URL must use HTTP or HTTPS.");
 
-  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let marker: string | null = null;
+  async function request<T>(path: string, init?: RequestInit, restoring = false): Promise<T> {
     let response: Response;
     try {
-      response = await fetch(new URL(path, base), { ...init, signal: AbortSignal.timeout(5_000) });
+      const headers = new Headers(init?.headers);
+      if (marker && init?.method) headers.set("x-bucketeer-restore", marker);
+      response = await fetch(new URL(path, base), { ...init, headers, signal: init?.signal ?? AbortSignal.timeout(5_000) });
     } catch {
       throw new ApiError("unreachable", "Cannot reach the Bucketeer server. Check its address and whether it is running.");
     }
+    const received = response.headers.get("x-bucketeer-restore");
+    const changed = received && marker && received !== marker && !(restoring && response.ok);
+    if (changed) onReload?.(received.startsWith("restore-") && marker !== "upgrade_waiting");
+    if (!marker || (restoring && response.ok)) marker = received;
     if (response.status === 204) return undefined as T;
     let body: unknown;
     try {
@@ -32,6 +42,7 @@ export function createClient(baseUrl: string) {
     }
     if (!response.ok) {
       const error = (body as { error?: { code?: string; message?: string; field?: string } } | null)?.error;
+      if (error?.code === "restore_conflict" && !changed) onReload?.(false);
       throw new ApiError(error?.code ?? "request_failed", error?.message ?? `Request failed with HTTP ${response.status}.`, error?.field);
     }
     return body as T;
@@ -48,7 +59,20 @@ export function createClient(baseUrl: string) {
   const transaction = (id: string) => `/api/transactions/${encodeURIComponent(id)}`;
 
   return {
-    status: () => request<Health>("/health"),
+    recoveryBackups: () => request<BackupList>("/startup/backups"),
+    recoveryPreview: (id: string) => request<BackupPreview>(`/startup/backups/${encodeURIComponent(id)}`),
+    resume: (action: StartupAction, input = {}) =>
+      request(`/startup/${action}`, { ...send("POST", input), signal: AbortSignal.timeout(120_000) }, true),
+    backupSettings: () => request<BackupSettings>("/api/backups/settings"),
+    updateBackupSettings: (changes: Partial<BackupSettings>) => request<BackupSettings>("/api/backups/settings", send("PATCH", changes)),
+    deleteBackup: (id: string) => request<void>(`/api/backups/${encodeURIComponent(id)}`, send("DELETE")),
+    takeBackup: () => request<Backup>("/api/backups", { ...send("POST", {}), signal: AbortSignal.timeout(120_000) }),
+    previewBackup: (id: string) => request<BackupPreview>(`/api/backups/${encodeURIComponent(id)}`),
+    restoreBackup: (id: string) => request<Backup>(`/api/backups/${encodeURIComponent(id)}/restore`, {
+      ...send("POST", {}), signal: AbortSignal.timeout(120_000),
+    }, true),
+    listBackups: () => request<BackupList>("/api/backups"),
+    status: () => request<Health | { status: "upgrade_waiting" | "recovery"; reason: string }>("/health"),
     listBudgets: () => request<Budget[]>("/api/budgets"),
     openBudget: (id: string) => request<Budget>(`/api/budgets/${encodeURIComponent(id)}`),
     createBudget: (input: BudgetNameInput) => request<Budget>("/api/budgets", {

@@ -44,9 +44,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      # The upgrade check builds the image from a local `main` branch, which a pull request checkout lacks.
+      # The upgrade check builds the image from origin/main, including on shallow checkouts.
       - name: Fetch main
-        run: git rev-parse --verify --quiet refs/heads/main || git fetch --no-tags --depth=1 origin main:main
+        run: git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
       - uses: actions/setup-node@v7
         with:
           node-version: 24

@@ -2,7 +2,7 @@ import type { Server, ServerResponse } from "node:http";
 import { Server as NetServer } from "node:net";
 
 /** Starts tracking responses now; the returned function closes the server, force-closing what is left after `graceMs`. */
-export function trackGracefulClose(server: Server): (graceMs: number, onClosed: () => void) => void {
+export function trackGracefulClose(server: Server): (graceMs: number, onClosed?: () => void) => void {
   const openResponses = new Set<ServerResponse>();
   let closing = false;
 
@@ -26,7 +26,7 @@ export function trackGracefulClose(server: Server): (graceMs: number, onClosed: 
     // http.Server's close() also sweeps connections that are still flushing a response, so close only the listener.
     NetServer.prototype.close.call(server, () => {
       clearTimeout(deadline);
-      onClosed();
+      onClosed?.();
     });
     closeIdleUnlessFlushing();
   };

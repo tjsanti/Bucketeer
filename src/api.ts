@@ -1,6 +1,10 @@
+import type { Socket } from "node:net";
+import { setImmediate } from "node:timers/promises";
+import { BackupError } from "./core/backups.js";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { CoreHolder } from "./core-holder.js";
 import { BudgetError } from "./core/index.js";
 import type { Bucketeer } from "./core/index.js";
 
@@ -31,6 +35,7 @@ const assets = new Map<string, Asset>([
 function findAsset(pathname: string): Asset | undefined {
   const known = assets.get(pathname);
   if (known) return known;
+  if (pathname === "/settings" || pathname === "/settings/") return assets.get("/");
   // Path-routed pages: the UI reads the budget ID from the URL.
   if (/^\/budgets\/[^/]+\/(?:accounts|buckets|accounts\/[^/]+)\/?$/.test(pathname)) return assets.get("/");
   // Compiled UI modules (app.js, theme.js, accounts.js, ...) live flat in dist/ui.
@@ -95,9 +100,29 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
   }
 }
 
-export function createApi(core: Bucketeer) {
-  return createServer((request, response) => {
-    handle(core, request, response).catch((error: unknown) => {
+class RestoreGate {
+  busy = false;
+  readonly pending = new WeakSet<Socket>();
+
+  async run<T>(replace: () => T) {
+    this.busy = true;
+    try {
+      // Run between poll phases so queued connections are accepted under the guard.
+      await setImmediate();
+      const result = replace();
+      await setImmediate();
+      return result;
+    } finally {
+      this.busy = false;
+    }
+  }
+}
+
+export function createApi(source: Bucketeer | CoreHolder) {
+  const cores = source instanceof CoreHolder ? source : new CoreHolder(source);
+  const restore = new RestoreGate();
+  const server = createServer((request, response) => {
+    handle(cores, restore, request, response).catch((error: unknown) => {
       // Answering the error failed too: log it and end the request, cutting it off if the reply had begun.
       console.error(error);
       try {
@@ -108,13 +133,78 @@ export function createApi(core: Bucketeer) {
       }
     });
   });
+  server.on("connection", (socket) => {
+    // The request body may arrive after the replacement has finished.
+    if (restore.busy) restore.pending.add(socket);
+  });
+  // A supplied holder belongs to the server. Callers passing a bare core retain ownership.
+  if (source instanceof CoreHolder) server.once("close", () => source.close());
+  return server;
 }
 
-async function handle(core: Bucketeer, request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function handle(cores: CoreHolder, restore: RestoreGate, request: IncomingMessage, response: ServerResponse): Promise<void> {
   response.setHeader("x-content-type-options", "nosniff");
   response.setHeader("content-security-policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  const core = cores.current;
+  const connectedDuringRestore = restore.pending.delete(request.socket);
+  function currentMarker() {
+    const state = cores.current;
+    return state.status === "ok" ? state.restoreMarker() : state.status ?? "unavailable";
+  }
+  const marker = currentMarker();
+  response.setHeader("x-bucketeer-restore", marker);
+  async function readGuardedJson() {
+    const body = await readJson(request);
+    guard();
+    return body;
+  }
+  function guard() {
+    if (connectedDuringRestore || restore.busy || marker !== currentMarker() || core !== cores.current ||
+        (request.headers["x-bucketeer-restore"] ?? marker) !== marker) {
+      response.setHeader("x-bucketeer-restore", currentMarker());
+      const reason = "The database is being replaced or has changed.";
+      throw new HttpError(409, "restore_conflict", `${reason} Your change was not saved. Reload and try again.`);
+    }
+  }
   try {
     const { pathname, searchParams } = new URL(request.url ?? "/", "http://localhost");
+    const asset = findAsset(pathname);
+    if (asset && (request.method === "GET" || request.method === "HEAD")) {
+      const content = await readAsset(asset.file);
+      response.writeHead(200, { "content-type": asset.type, "cache-control": asset.cache });
+      response.end(request.method === "HEAD" ? undefined : content);
+      return;
+    }
+    if (core.status !== "ok") {
+      if (!core.status) throw new HttpError(503, "unavailable", core.reason);
+      if (pathname === "/health" && request.method === "GET") {
+        json(response, 200, { status: core.status, reason: core.reason });
+        return;
+      }
+      if (core.backups && request.method === "GET") {
+        if (pathname === "/startup/backups") {
+          json(response, 200, core.backups.list());
+          return;
+        }
+        if (pathname.startsWith("/startup/backups/")) {
+          json(response, 200, core.backups.preview(decodeId(pathname.slice("/startup/backups/".length), "Backup")));
+          return;
+        }
+      }
+      if (pathname.startsWith("/startup/") && request.method === "POST") {
+        const next = core.resume(pathname.slice("/startup/".length), await readGuardedJson());
+        cores.replace(next);
+        response.setHeader("x-bucketeer-restore", currentMarker());
+        if (next.status !== "ok") throw new HttpError(503, next.status, next.reason);
+        json(response, 200, { status: "ok" });
+        return;
+      }
+      throw new HttpError(503, core.status, core.reason);
+    }
+    if (pathname.startsWith("/startup/")) {
+      throw new HttpError(409, "already_running", "Bucketeer is running normally. There is nothing to recover or upgrade.");
+    }
+    if (request.method !== "GET" && request.method !== "HEAD") guard();
     if (request.method === "GET" && pathname === "/health") {
       try {
         json(response, 200, core.health());
@@ -123,12 +213,47 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
       }
       return;
     }
+    if (request.method === "DELETE" && pathname.startsWith("/api/backups/")) {
+      core.deleteBackup(pathname.slice("/api/backups/".length));
+      response.writeHead(204, { "cache-control": "no-store" }).end();
+      return;
+    }
+    if (pathname === "/api/backups/settings" && request.method === "GET") {
+      json(response, 200, core.backupSettings());
+      return;
+    }
+    if (pathname === "/api/backups/settings" && request.method === "PATCH") {
+      json(response, 200, core.updateBackupSettings(await readGuardedJson()));
+      return;
+    }
+    const backupRoute = /^\/api\/backups\/([^/]+)(\/restore)?$/.exec(pathname);
+    if (backupRoute?.[1] && !backupRoute[2] && request.method === "GET") {
+      json(response, 200, core.previewBackup(decodeId(backupRoute[1], "Backup")));
+      return;
+    }
+    if (backupRoute?.[1] && backupRoute[2] && request.method === "POST") {
+      await readGuardedJson();
+      const id = decodeId(backupRoute[1], "Backup");
+      const undo = await restore.run(() => core.restoreBackup(id));
+      response.setHeader("x-bucketeer-restore", currentMarker());
+      json(response, 200, undo);
+      return;
+    }
+    if (pathname === "/api/backups" && request.method === "GET") {
+      json(response, 200, core.listBackups());
+      return;
+    }
+    if (pathname === "/api/backups" && request.method === "POST") {
+      await readGuardedJson();
+      json(response, 201, core.takeBackup());
+      return;
+    }
     if (pathname === "/api/budgets" && request.method === "GET") {
       json(response, 200, core.listBudgets());
       return;
     }
     if (pathname === "/api/budgets" && request.method === "POST") {
-      const budget = core.createBudget(await readJson(request));
+      const budget = core.createBudget(await readGuardedJson());
       response.setHeader("location", `/api/budgets/${budget.id}`);
       json(response, 201, budget);
       return;
@@ -139,7 +264,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
       return;
     }
     if (budgetAccounts && request.method === "POST") {
-      const account = core.createAccount(decodeId(budgetAccounts, "Budget"), await readJson(request));
+      const account = core.createAccount(decodeId(budgetAccounts, "Budget"), await readGuardedJson());
       response.setHeader("location", `/api/accounts/${encodeURIComponent(account.id)}`);
       json(response, 201, account);
       return;
@@ -183,7 +308,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
       }
       if (request.method === "POST") {
         // The body, { expect: plan }, is optional: without one the server rains whatever the plan is now.
-        const body = request.headers["content-type"] === undefined ? undefined : await readJson(request);
+        const body = request.headers["content-type"] === undefined ? undefined : await readGuardedJson();
         json(response, 201, core.rain(budgetId, month, body));
         return;
       }
@@ -210,7 +335,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
       return;
     }
     if (reconcile && request.method === "POST") {
-      json(response, 200, core.finishReconcile(decodeId(reconcile, "Account"), await readJson(request)));
+      json(response, 200, core.finishReconcile(decodeId(reconcile, "Account"), await readGuardedJson()));
       return;
     }
     const registerMonth = searchParams.get("registerMonth") ?? undefined;
@@ -221,7 +346,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
     }
     if (accountTransactions && request.method === "POST") {
       const id = decodeId(accountTransactions, "Account");
-      const created = core.addTransaction(id, await readJson(request), registerMonth);
+      const created = core.addTransaction(id, await readGuardedJson(), registerMonth);
       response.setHeader("location", `/api/transactions/${encodeURIComponent(created.id)}`);
       json(response, 201, created);
       return;
@@ -230,7 +355,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
     if (transactionRoute && ["GET", "PATCH", "DELETE"].includes(request.method ?? "")) {
       const id = decodeId(transactionRoute, "Transaction");
       if (request.method === "GET") json(response, 200, core.openTransaction(id));
-      else if (request.method === "PATCH") json(response, 200, core.editTransaction(id, await readJson(request), registerMonth));
+      else if (request.method === "PATCH") json(response, 200, core.editTransaction(id, await readGuardedJson(), registerMonth));
       else {
         const snapshot = core.deleteTransaction(id, registerMonth);
         if (snapshot) {
@@ -251,7 +376,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
         return;
       }
       if (!action && request.method === "PATCH") {
-        json(response, 200, core.editAccount(id, await readJson(request)));
+        json(response, 200, core.editAccount(id, await readGuardedJson()));
         return;
       }
       if (action && request.method === "POST") {
@@ -267,13 +392,13 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
         return;
       }
       if (budgetBuckets[2] === "buckets" && request.method === "POST") {
-        const bucket = core.createBucket(budgetId, await readJson(request));
+        const bucket = core.createBucket(budgetId, await readGuardedJson());
         response.setHeader("location", `/api/buckets/${encodeURIComponent(bucket.id)}`);
         json(response, 201, bucket);
         return;
       }
       if (budgetBuckets[2] === "groups" && request.method === "POST") {
-        const group = core.createGroup(budgetId, await readJson(request));
+        const group = core.createGroup(budgetId, await readGuardedJson());
         response.setHeader("location", `/api/groups/${encodeURIComponent(group.id)}`);
         json(response, 201, group);
         return;
@@ -283,7 +408,7 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
     if (groupRoute?.[1]) {
       const id = decodeId(groupRoute[1], "Group");
       if (!groupRoute[2] && request.method === "PATCH") {
-        json(response, 200, core.renameGroup(id, await readJson(request)));
+        json(response, 200, core.renameGroup(id, await readGuardedJson()));
         return;
       }
       if (!groupRoute[2] && request.method === "DELETE") {
@@ -293,13 +418,13 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
         return;
       }
       if (groupRoute[2] && request.method === "POST") {
-        json(response, 200, core.moveGroup(id, await readJson(request)));
+        json(response, 200, core.moveGroup(id, await readGuardedJson()));
         return;
       }
     }
     const bucketAssign = /^\/api\/buckets\/([^/]+)\/assign$/.exec(pathname)?.[1];
     if (bucketAssign && request.method === "POST") {
-      json(response, 200, core.assign(decodeId(bucketAssign, "Bucket"), await readJson(request)));
+      json(response, 200, core.assign(decodeId(bucketAssign, "Bucket"), await readGuardedJson()));
       return;
     }
     const bucketRoute = /^\/api\/buckets\/([^/]+)(?:\/(move|archive|restore|revert))?$/.exec(pathname);
@@ -311,12 +436,12 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
         return;
       }
       if (!action && request.method === "PATCH") {
-        json(response, 200, core.editBucket(id, await readJson(request)));
+        json(response, 200, core.editBucket(id, await readGuardedJson()));
         return;
       }
       if (action && request.method === "POST") {
-        json(response, 200, action === "move" ? core.moveBucket(id, await readJson(request))
-          : action === "revert" ? core.revertBucket(id, await readJson(request))
+        json(response, 200, action === "move" ? core.moveBucket(id, await readGuardedJson())
+          : action === "revert" ? core.revertBucket(id, await readGuardedJson())
           : action === "archive" ? core.archiveBucket(id) : core.restoreBucket(id));
         return;
       }
@@ -329,20 +454,15 @@ async function handle(core: Bucketeer, request: IncomingMessage, response: Serve
         return;
       }
       if (request.method === "PUT") {
-        json(response, 200, core.renameBudget(id, await readJson(request)));
+        json(response, 200, core.renameBudget(id, await readGuardedJson()));
         return;
       }
     }
-    const asset = findAsset(pathname);
-    if (asset && (request.method === "GET" || request.method === "HEAD")) {
-      const content = await readAsset(asset.file);
-      response.writeHead(200, { "content-type": asset.type, "cache-control": asset.cache });
-      response.end(request.method === "HEAD" ? undefined : content);
-      return;
-    }
     throw new HttpError(404, "not_found", "Route not found.");
   } catch (error) {
-    if (error instanceof BudgetError) {
+    if (error instanceof BackupError) {
+      json(response, 500, { error: { code: "backup_failed", message: error.message } });
+    } else if (error instanceof BudgetError) {
       json(response, statuses[error.code], { error: { code: error.code, message: error.message, ...(error.field && { field: error.field }) } });
     } else if (error instanceof HttpError) {
       json(response, error.status, { error: { code: error.code, message: error.message } });

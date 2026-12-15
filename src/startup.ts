@@ -1,0 +1,160 @@
+import { checkIntegrity, installDatabase, removeStage } from "./core/database.js";
+import { readRecoveryAction, readUpgradeAction } from "./core/startup-actions.js";
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { LATEST_VERSION, versionOf } from "./core/migrations.js";
+import { calendarIn, defaultTimeZone } from "./core/time.js";
+import { BackupError, createBackups } from "./core/backups.js";
+import { type Bucketeer, openBucketeer, validateDatabase } from "./core/index.js";
+
+export interface StartupScreen {
+  reason: string;
+  status: "upgrade_waiting" | "recovery";
+  backups?: ReturnType<typeof createBackups>;
+  close?(): void;
+  resume(action: string, input: unknown): Bucketeer | StartupScreen;
+}
+
+export function startup(file: string, backupDir: string, mode: "start" | "retry" | "upgrade" = "start"): Bucketeer | StartupScreen {
+  try {
+    if (file !== ":memory:") {
+      const files = databaseFiles(file);
+      if (!files.includes(file)) {
+        const paused = recovery(file, backupDir, "The database is missing.");
+        const list = paused.backups.list();
+        if (files.length || list.backups.length || list.archives?.length || mode !== "start" || (list.listError && list.listErrorCode !== "ENOTDIR")) return paused;
+        paused.close();
+      } else {
+        inspect(file, files);
+      }
+    }
+    return openBucketeer(file, { backupDir, skipUpgradeBackup: mode === "upgrade" });
+  } catch (error) {
+    if (!(error instanceof BackupError)) {
+      console.error("Could not open database.", error);
+      return recovery(file, backupDir, error instanceof NewerDatabase ? error.message : "Bucketeer could not open the database.");
+    }
+    return {
+      status: "upgrade_waiting",
+      reason: "Bucketeer could not save a pre-upgrade backup. Free some space or fix the backup folder, then retry.",
+      resume(action, input) {
+        return startup(file, backupDir, readUpgradeAction(action, input));
+      },
+    };
+  }
+}
+
+class NewerDatabase extends Error {}
+
+function databaseFiles(file: string) {
+  return ["", "-wal", "-shm", "-journal"].map((suffix) => file + suffix).filter((path) => {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (entry && !entry.isFile()) throw new Error("Expected a regular database file.");
+    return !!entry;
+  });
+}
+
+function copyFiles(files: string[], directory: string) {
+  for (const path of files) {
+    const target = join(directory, basename(path));
+    copyFileSync(path, target);
+    chmodSync(target, 0o600);
+  }
+}
+
+// SQLite can replay a journal or discard sidecars just by opening a database.
+// Inspect crash remnants on a private copy before letting SQLite touch the originals.
+function inspect(file: string, files: string[]) {
+  const scratch = mkdtempSync(join(tmpdir(), "bucketeer-inspect-"));
+  try {
+    copyFiles(files, scratch);
+    const path = join(scratch, basename(file));
+    const db = new DatabaseSync(path);
+    let version: number;
+    try {
+      version = versionOf(db);
+      if (version > LATEST_VERSION) {
+        throw new NewerDatabase(`This database uses a newer schema (version ${version}). Upgrade Bucketeer to open it.`);
+      }
+      db.prepare("SELECT id, name, created_at, updated_at FROM budgets LIMIT 0");
+      checkIntegrity(db);
+    } finally {
+      db.close();
+    }
+    // Integrity checks cannot detect missing tables. Prepare the app's statements
+    // on the copy too, without running any pending upgrade before its backup.
+    if (version === LATEST_VERSION) validateDatabase(path);
+  } finally {
+    removeStage(scratch);
+  }
+}
+
+function preserve(file: string, folder: string) {
+  const files = databaseFiles(file);
+  if (!files.length) return [];
+  function archive(path: string) {
+    mkdirSync(path, { recursive: true, mode: 0o700 });
+    const stage = mkdtempSync(join(path, ".preserving-"));
+    try {
+      copyFiles(files, stage);
+      renameSync(stage, join(path, "pre-restore-" + Date.now() + "-" + stage.slice(-6)));
+    } catch (error) {
+      removeStage(stage);
+      throw error;
+    }
+  }
+  try {
+    archive(folder);
+  } catch {
+    archive(file + ".backups");
+  }
+  return files.filter((path) => path !== file);
+}
+
+// Recovery must never open or create the live file to list or preview backups.
+function recovery(file: string, backupDir: string, reason: string) {
+  const schema = new DatabaseSync(":memory:");
+  const backups = createBackups({
+    database: schema, filename: file, clock: () => new Date(), calendar: calendarIn(defaultTimeZone()),
+  }, validateDatabase, backupDir);
+  return {
+    status: "recovery" as const, reason, backups,
+    close: () => schema.close(),
+    resume(action: string, input: unknown) {
+      const choice = readRecoveryAction(action, input);
+      mkdirSync(dirname(file), { recursive: true });
+      const stage = mkdtempSync(file + ".recovery-");
+      try {
+        const candidate = join(stage, "new.sqlite");
+        if (choice.action === "empty") openBucketeer(candidate).close();
+        else backups.stageRecovery(choice.id, candidate);
+        chmodSync(candidate, 0o600);
+        let sidecars: string[];
+        try {
+          sidecars = preserve(file, backups.list().folder);
+        } catch (error) {
+          throw new BackupError(`Could not keep a copy of the original files. Nothing was replaced. ${(error as Error).message}`);
+        }
+        // Keep the old main file in place until the checked replacement is ready.
+        // A failed rename can still put every original sidecar back.
+        const moved = new Map<string, string>();
+        try {
+          for (const path of sidecars) {
+            const target = join(stage, basename(path));
+            renameSync(path, target);
+            moved.set(path, target);
+          }
+          installDatabase(candidate, file, choice.action);
+        } catch (error) {
+          for (const [path, target] of moved) renameSync(target, path);
+          throw error;
+        }
+        return openBucketeer(file, { backupDir });
+      } finally {
+        removeStage(stage);
+      }
+    },
+  };
+}

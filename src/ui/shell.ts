@@ -88,6 +88,9 @@ export function createShell(handlers: ShellHandlers) {
   byId("menu-new").addEventListener("click", () => { closeMenu(); handlers.newBudget(); });
   renameItem.addEventListener("click", () => { closeMenu(); handlers.renameBudget(); });
 
+  byId("menu-settings").addEventListener("click", () => { closeMenu(); handlers.navigate("/settings"); });
+  routeLink(byId<HTMLAnchorElement>("settings"), handlers.navigate);
+
   // Brand and nav are real links; plain clicks route in the page.
   for (const link of [navBuckets, navAccounts, document.querySelector<HTMLAnchorElement>(".wordmark")]) {
     if (link) routeLink(link, handlers.navigate);

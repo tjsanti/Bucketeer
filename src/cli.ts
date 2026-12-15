@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import type { Backup } from "./core/backups.js";
 import { parseArgs } from "node:util";
 import { ApiError, createClient } from "./client.js";
 import type {
@@ -10,6 +11,18 @@ import { BudgetError } from "./core/types.js";
 
 const help = `Usage:
   bucketeer status [--json]
+  bucketeer backup [--json]
+  bucketeer backup list [--json]
+  bucketeer backup preview <id> [--json]
+  bucketeer backup delete <id> --confirm DELETE [--json]
+  bucketeer recovery list [--json]
+  bucketeer recovery preview <id> [--json]
+  bucketeer recovery restore <id> [--json]
+  bucketeer recovery empty --confirm EMPTY [--json]
+  bucketeer upgrade retry [--json]
+  bucketeer upgrade without-backup --confirm UPGRADE [--json]
+  bucketeer backup restore <id> [--json]
+  bucketeer backup settings [--interval <hours|off>] [--daily <count>] [--weekly <count>] [--json]
   bucketeer budget list [--json]
   bucketeer budget save --name <name> [--id <id>] [--json]
   bucketeer budget open <id> [--json]
@@ -96,6 +109,10 @@ try {
       json: { type: "boolean", default: false },
       help: { type: "boolean", default: false },
       url: { type: "string" },
+      confirm: { type: "string" },
+      interval: { type: "string" },
+      daily: { type: "string" },
+      weekly: { type: "string" },
       name: { type: "string" },
       id: { type: "string" },
       budget: { type: "string" },
@@ -142,8 +159,79 @@ try {
     let result: unknown;
     if (command === "status") {
       options(1);
-      result = await client.status();
-      if (!jsonOutput) console.log("ok");
+      const health = await client.status();
+      result = health;
+      if (health.status !== "ok") {
+        if (!jsonOutput) console.log(health.status === "recovery" ? "Recovery" : "Upgrade waiting", health.reason);
+      } else {
+        const { state, lastSuccess, lastFailure, error } = health.backups;
+        if (!jsonOutput) console.log(`ok\nBackups: ${state}\nLast success: ${lastSuccess ?? "none"}\nLast failure: ${lastFailure ?? "none"}${error ? "\n" + error : ""}`);
+      }
+    } else if (command === "backup" && action === "settings") {
+      options(2, "interval", "daily", "weekly");
+      const numeric = (value: string) => {
+        if (!value.trim() || !Number.isFinite(Number(value))) throw new ApiError("usage", "Enter a number for the backup setting.");
+        return Number(value);
+      };
+      const changes = {
+        ...(values.interval !== undefined && { intervalHours: values.interval === "off" ? null : numeric(values.interval) }),
+        ...(values.daily !== undefined && { daily: numeric(values.daily) }),
+        ...(values.weekly !== undefined && { weekly: numeric(values.weekly) }),
+      };
+      const settings = Object.keys(changes).length ? await client.updateBackupSettings(changes) : await client.backupSettings();
+      result = settings;
+      const interval = settings.intervalHours === null ? "off" : `every ${settings.intervalHours} hours`;
+      if (!jsonOutput) console.log(`Scheduled backups: ${interval}\nKeep ${settings.daily} daily and ${settings.weekly} weekly.`);
+    } else if ((command === "backup" || command === "recovery") && action === "preview" && id) {
+      options(3);
+      const copy = await (command === "recovery" ? client.recoveryPreview(id) : client.previewBackup(id));
+      result = copy;
+      if (!jsonOutput) console.log(`${copy.takenAt} · Bucketeer ${copy.version} · ${copy.size} bytes\nBudgets: ${copy.budgets.join(", ") || "none"}\nLast transaction: ${copy.lastTransaction ?? "none"}`);
+    } else if (command === "backup" && action === "delete" && id) {
+      options(3, "confirm");
+      if (values.confirm !== "DELETE") throw new ApiError("usage", "Confirm manual backup deletion with --confirm DELETE.");
+      await client.deleteBackup(id);
+      result = { id, deleted: true };
+      if (!jsonOutput) console.log(`Deleted backup ${id}.`);
+    } else if (command === "recovery" && action === "restore" && id) {
+      options(3);
+      result = await client.resume("restore", { id });
+      if (!jsonOutput) console.log(`Recovered from ${id}.`);
+    } else if (command === "recovery" && action === "empty") {
+      options(2, "confirm");
+      result = await client.resume("empty", { confirmation: values.confirm });
+      if (!jsonOutput) console.log("Started empty.");
+    } else if (command === "upgrade" && (action === "retry" || action === "without-backup")) {
+      if (action === "retry") {
+        options(2);
+        result = await client.resume("retry");
+      } else {
+        options(2, "confirm");
+        result = await client.resume("upgrade", { confirmation: values.confirm });
+      }
+      if (!jsonOutput) console.log("Upgrade complete.");
+    } else if (command === "backup" && action === "restore" && id) {
+      options(3);
+      const undo = await client.restoreBackup(id);
+      result = undo;
+      if (!jsonOutput) console.log(`Restored ${id}. Pre-restore backup: ${undo.id}`);
+    } else if ((command === "backup" && action === undefined) || ((command === "backup" || command === "recovery") && action === "list")) {
+      options(action ? 2 : 1);
+      const format = (backup: Backup) => `${backup.id}\t${backup.kind}\t${backup.takenAt}\t${backup.size} bytes${backup.fallback ? "\tbeside database" : ""}`;
+      if (action === "list") {
+        const history = await (command === "recovery" ? client.recoveryBackups() : client.listBackups());
+        const { backups, listError } = history;
+        if (listError && !backups.length && !history.archives?.length) throw new ApiError("backup_failed", listError);
+        result = history;
+        if (!jsonOutput) {
+          console.log(backups.length ? backups.map(format).join("\n") : "No backups yet.");
+          for (const archive of history.archives ?? []) console.log(`Preserved files (manual recovery only): ${archive.path}`);
+        }
+      } else {
+        const backup = await client.takeBackup();
+        result = backup;
+        if (!jsonOutput) console.log(format(backup));
+      }
     } else if (command === "budget" && action === "list") {
       options(2);
       const budgets = await client.listBudgets();

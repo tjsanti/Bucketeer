@@ -1,6 +1,8 @@
+import { createBackups, type DatabaseContext } from "./backups.js";
 import { randomUUID } from "node:crypto";
 import type { SQLOutputValue } from "node:sqlite";
 import { openDatabase } from "./database.js";
+import { migrate, versionOf, LATEST_VERSION } from "./migrations.js";
 import { accountBalance, accountKey, readAccountEdit, readNewAccount, sumReadyToAssign } from "./accounts.js";
 import { readBudgetName } from "./budget.js";
 import { assertAssignable, lowestAvailableFrom, monthFigures, readAssignment, shownIn, totalsOf } from "./assignments.js";
@@ -40,6 +42,8 @@ export interface RegisterSnapshot {
 export type SavedTransaction = Transaction & { snapshot?: RegisterSnapshot };
 
 export interface BucketeerOptions {
+  backupDir?: string;
+  skipUpgradeBackup?: boolean;
   /** The clock for timestamps and every date rule. Defaults to the system clock. */
   now?: () => Date;
   /** The IANA zone that decides "today" and "this month" (ADR-0007). Defaults to the process's zone, which honours TZ. */
@@ -151,12 +155,35 @@ function bucketFromRow(row: Record<string, SQLOutputValue>): Bucket {
 const clamp = (index: number, length: number) => Math.min(Math.max(index, 0), length);
 
 // The core owns validation, identity, timestamps, and persistence. Clients only send intent.
+export function validateDatabase(file: string) {
+  openBucketeer(file).close();
+}
+
 export function openBucketeer(filename: string, options: BucketeerOptions = {}) {
   const clock = options.now ?? (() => new Date());
-  const timestamp = () => clock().toISOString();
   const calendar = calendarIn(options.timeZone ?? defaultTimeZone());
-  const thisMonth = () => calendar.monthOf(clock());
   const database = openDatabase(filename);
+  try {
+    const context = { database, filename, clock, calendar };
+    const backups = createBackups(context, validateDatabase, options.backupDir);
+    if (!options.skipUpgradeBackup && versionOf(database) < LATEST_VERSION && database.prepare("SELECT 1 FROM sqlite_schema WHERE name='budgets'").get()) {
+      backups.take("pre-upgrade");
+    }
+    migrate(database);
+    function refresh() {
+      Object.assign(core, createBucketeer(context, backups, refresh));
+    }
+    const core = createBucketeer(context, backups, refresh);
+    return core;
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+}
+
+function createBucketeer({ database, calendar, clock }: DatabaseContext, backups: ReturnType<typeof createBackups>, refresh: () => void) {
+  const timestamp = () => clock().toISOString();
+  const thisMonth = () => calendar.monthOf(clock());
   const find = database.prepare("SELECT * FROM budgets WHERE id = ?");
   const list = database.prepare("SELECT * FROM budgets ORDER BY created_at, id");
   const insert = database.prepare("INSERT INTO budgets (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)");
@@ -604,13 +631,23 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
   }
 
   return {
+    status: "ok" as const,
     /** Today's date, "YYYY-MM-DD", in the server's time zone. */
     today(): string {
       return calendar.dateOf(clock());
     },
+    restoreMarker: backups.restoreMarker,
+    backupSettings: backups.settings,
+    updateBackupSettings: backups.updateSettings,
+    checkBackups: backups.runScheduledBackupIfDue,
+    deleteBackup: backups.deleteManual,
+    takeBackup: backups.take,
+    previewBackup: backups.preview,
+    restoreBackup: (id: string) => backups.restore(id, transaction, refresh),
+    listBackups: backups.list,
     health(): Health {
       health.get();
-      return { status: "ok" };
+      return { status: "ok", backups: backups.status() };
     },
     createBudget(input: unknown): Budget {
       const name = readBudgetName(input);
@@ -952,6 +989,7 @@ export function openBucketeer(filename: string, options: BucketeerOptions = {}) 
     },
     close(): void {
       database.close();
+      backups.close();
     },
   };
 }

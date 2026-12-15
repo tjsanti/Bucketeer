@@ -6,3 +6,4 @@ dist
 data
 coverage
 *.sqlite*
+backups

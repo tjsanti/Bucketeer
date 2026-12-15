@@ -1,22 +1,34 @@
-// Entry point: routing and loading. The History API drives two kinds of page:
+// Entry point: routing and loading. The History API drives the pages:
+//   /settings                  -> server-wide settings
 //   /                          -> the last-used (or first) budget's Accounts page, or the first-run card
 //   /budgets/<id>/accounts     -> the Accounts page
 //   /budgets/<id>/accounts/<accountId> -> that account's register
 //   /budgets/<id>/buckets      -> the Buckets page
 // The Accounts and Buckets pages take ?month=YYYY-MM (absent for the current month); in-app links keep the chosen month.
-import { createClient } from "../client.js";
+import { startupScreen } from "./startup.js";
+import { ApiError, createClient } from "../client.js";
 import type { Account, Budget, MonthRange, RegisterSnapshot } from "../core/index.js";
 import { createAccountsPage } from "./accounts.js";
 import { createBucketsPage } from "./buckets.js";
-import { byId, el, messageOf, reportFailure, setNote } from "./dom.js";
+import { byId, el, icon, messageOf, reportFailure, setNote } from "./dom.js";
 import { createMonthHeader } from "./month-header.js";
 import { createRegisterPage } from "./register.js";
 import { RECENT_LIMIT, recentActivity } from "./recent-activity.js";
+import { settingsPage } from "./settings.js";
 import { field, openSheet, textInput } from "./sheet.js";
 import { accountsPath, createShell } from "./shell.js";
 import type { Section } from "./shell.js";
 
-const client = createClient(window.location.origin);
+let reloading = false;
+const client = createClient(window.location.origin, (restored) => {
+  if (reloading) return;
+  reloading = true;
+  const notice = el("dialog", { class: "restore-notice", role: "alertdialog" },
+    el("strong", {}, restored ? "Bucketeer was restored from a backup" : "Bucketeer needs to reload the latest data"), el("div", {}, "Reloading…"));
+  document.body.append(notice);
+  notice.showModal();
+  window.setTimeout(() => window.location.reload(), 2000);
+});
 const main = byId("main");
 const budgetKey = "bucketeer-budget";
 let routeSeq = 0;
@@ -68,7 +80,7 @@ const monthQuery = (month: string | undefined) => month && month !== thisMonth ?
 
 /** Routes to a path; a path without a query keeps the chosen month. */
 async function navigate(path: string): Promise<void> {
-  const target = path.includes("?") ? path : `${path}${monthQuery(chosenMonth)}`;
+  const target = path === "/settings" || path.includes("?") ? path : `${path}${monthQuery(chosenMonth)}`;
   if (target !== window.location.pathname + window.location.search) window.history.pushState(null, "", target);
   await route();
 }
@@ -170,6 +182,30 @@ function showFirstRun(): void {
   input.focus();
 }
 
+const backupWarning = el("div", { class: "note backup-warning", role: "alert" });
+let healthRequest = 0;
+async function readBackupWarning() {
+  const request = ++healthRequest;
+  try {
+    const health = await client.status();
+    if (health.status !== "ok") return;
+    const { backups } = health;
+    if (request !== healthRequest) return;
+    if (backups.state === "failed" || backups.state === "overdue") {
+      const message = backups.folderError ? "Backup folder unavailable." : backups.state === "failed" ? "Backup failed." : "Backup overdue.";
+      backupWarning.replaceChildren(icon("alert", "sm"), el("a", { href: "/settings" }, `${message} Check backup settings.`));
+      main.prepend(backupWarning);
+    } else {
+      backupWarning.remove();
+    }
+  } catch {
+    // Keep the last known warning when the server is unreachable.
+  }
+}
+function refreshBackupWarning() { reportFailure(readBackupWarning(), showProblem); }
+window.setInterval(refreshBackupWarning, 60000);
+window.addEventListener("focus", refreshBackupWarning);
+
 async function route(): Promise<void> {
   const seq = ++routeSeq;
   const stale = () => seq !== routeSeq;
@@ -180,6 +216,16 @@ async function route(): Promise<void> {
   try {
     const budgets = await client.listBudgets();
     if (stale()) return;
+    if (path === "/settings") {
+      current = undefined;
+      shell.setBudgets(budgets, undefined);
+      showSide(null);
+      const [state, settings] = await Promise.all([client.listBackups(), client.backupSettings()]);
+      if (stale()) return;
+      main.replaceChildren(settingsPage(client, state, settings, refreshBackupWarning));
+      document.title = "Settings · Bucketeer";
+      return;
+    }
     if (budgets.length === 0) {
       current = undefined;
       shell.setBudgets(budgets, undefined);
@@ -381,9 +427,16 @@ async function route(): Promise<void> {
   } catch (error) {
     if (stale()) return;
     showSide(null);
+    if (error instanceof ApiError && (error.code === "recovery" || error.code === "upgrade_waiting")) {
+      startupScreen(client, main, error.code, error.message);
+      return;
+    }
     showMessage("Could not load", messageOf(error));
   } finally {
-    if (!stale()) main.removeAttribute("aria-busy");
+    if (!stale()) {
+      main.removeAttribute("aria-busy");
+      refreshBackupWarning();
+    }
   }
 }
 
