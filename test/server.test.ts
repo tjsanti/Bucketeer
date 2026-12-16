@@ -689,3 +689,64 @@ test("startup actions explain when the server is already running normally", asyn
     assert.match((await response.json()).error.message, /running normally/);
   }
 });
+
+test("installing from a budget and month launches the same standalone app as installing from home", async (t) => {
+  const { port } = await startServer(t);
+  const origin = `http://127.0.0.1:${port}`;
+  for (const path of ["/ui/styles.css", "/ui/app.js", "/ui/theme.js"]) {
+    const asset = await fetch(origin + path);
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get("cache-control"), "no-cache");
+    await asset.arrayBuffer();
+  }
+  for (const path of ["/", "/budgets/household/buckets?month=2026-03"]) {
+    const page = await fetch(origin + path);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get("cache-control"), "no-cache");
+    const html = await page.text();
+    const href = /<link rel="manifest" href="([^"]+)"/.exec(html)?.[1];
+    assert.ok(href, "page links to its manifest");
+    const response = await fetch(new URL(href, page.url));
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /^application\/manifest\+json/);
+    assert.equal(response.headers.get("cache-control"), "no-cache");
+    const manifest = await response.json();
+    assert.equal(manifest.name, "Bucketeer");
+    assert.equal(manifest.display, "standalone");
+    assert.equal(manifest.id, "/");
+    assert.equal(manifest.start_url, "/");
+    assert.equal(manifest.scope, "/");
+    assert.equal(manifest.theme_color, "#F2F6F8");
+    assert.equal(manifest.background_color, "#F2F6F8");
+  }
+});
+
+test("installation icons are revalidated PNGs at the advertised sizes", async (t) => {
+  const { port } = await startServer(t);
+  const page = await fetch(`http://127.0.0.1:${port}/settings`);
+  const html = await page.text();
+  const touch = /<link rel="apple-touch-icon" href="([^"]+)"/.exec(html)?.[1];
+  assert.ok(touch, "Apple Home Screen icon");
+  const href = /<link rel="manifest" href="([^"]+)"/.exec(html)?.[1];
+  assert.ok(href);
+  const response = await fetch(new URL(href, page.url));
+  const { icons } = await response.json();
+
+  async function checkPng(url: URL, size: number) {
+    const image = await fetch(url);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get("content-type"), "image/png");
+    assert.equal(image.headers.get("cache-control"), "no-cache");
+    const bytes = Buffer.from(await image.arrayBuffer());
+    assert.equal(bytes.toString("hex", 0, 8), "89504e470d0a1a0a");
+    assert.equal(bytes.readUInt32BE(16), size);
+    assert.equal(bytes.readUInt32BE(20), size);
+  }
+
+  await checkPng(new URL(touch, page.url), 180);
+  for (const size of [192, 512]) {
+    const icon = icons.find((entry: { sizes: string }) => entry.sizes === `${size}x${size}`);
+    assert.equal(icon.type, "image/png");
+    await checkPng(new URL(icon.src, response.url), size);
+  }
+});
