@@ -152,3 +152,24 @@ test("a failed load shows an error and can try again", { timeout: 30_000 }, asyn
   await page.getByRole("heading", { level: 1, name: "Start a budget" }).waitFor();
   assert.deepEqual(pageErrors, []);
 });
+
+test("connection Retry on first run keeps the budget name and never repeats Create", async t => {
+  const { url, page } = await openApp(t);
+  await page.goto(url);
+  await ready(page);
+  let writes = 0;
+  await page.route("**/api/budgets", async route => {
+    if (route.request().method() === "GET") return route.continue();
+    writes++;
+    await route.abort();
+  });
+  const name = page.getByLabel("Budget name");
+  await name.fill("Household");
+  await page.getByRole("button", { name: "Create budget" }).click();
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  await ready(page);
+  assert.equal(await name.inputValue(), "Household");
+  assert.equal(writes, 1);
+});
