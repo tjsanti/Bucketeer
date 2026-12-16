@@ -63,6 +63,20 @@ In Recovery, use `bucketeer recovery list`, `bucketeer recovery preview <id>`, t
 
 The web UI supports the latest Chrome and Edge, Safari on macOS and iOS, and Firefox. Every browser test runs in each of their engines (Chromium, WebKit and Firefox).
 
+### Install Bucketeer
+
+For installation, serve Bucketeer at the root (`/`) of a stable HTTPS address with a certificate your devices trust. Keep access private as described above. If you use a reverse proxy, keep the app, its files and the API on the same origin and preserve the server's cache headers. You can still use Bucketeer in a regular browser over HTTP even when installation is unavailable.
+
+Open that address on the device. One installation covers every budget at that address. Even if you install from a particular month or account, the app starts at the server root. Use the budget selector to switch budgets.
+
+- **iPhone or iPad** — In Safari, tap Share (under More on some layouts), then Add to Home Screen. Turn on Open as Web App if offered and tap Add.
+- **Android** — In Chrome, open the menu and choose Install under Install and create shortcut or Add to Home screen. Confirm installation.
+- **Desktop** — In Chrome or Edge, use the install icon in the address bar when available. In Chrome you can also choose Cast, save, and share → Install page as app. In Safari on macOS Sonoma or later, choose File → Add to Dock.
+
+Menu names and support vary by browser and OS. To check an existing phone shortcut, open it from the Home Screen. You should see Bucketeer's header and navigation without the browser's address bar or floating toolbar. If it opens a browser tab, try adding it again using the web app option above. A shortcut alone may just open the browser.
+
+Bucketeer needs a connection to the server. There is no offline budget copy or queue for saves. If the server is unreachable at launch, you may see the browser's network error. Reconnect and open the app again. A deployment leaves your open session running. The next full online load picks up the update without reinstalling.
+
 ## CLI
 
 The image includes the `bucketeer` command. Every data command accepts `--json`, which writes one JSON value to stdout. Failures exit nonzero and return `{ "error": { "code": "...", "message": "..." } }` in JSON mode. Without `--json`, errors go to stderr. `bucketeer --help` lists every command.

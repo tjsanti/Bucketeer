@@ -55,6 +55,10 @@ function withHashedFonts(text: string, filename: string, required: boolean): str
   return result;
 }
 
+for (const file of ["manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"]) {
+  await copyFile(new URL(file, source), new URL(file, output));
+}
+
 const html = await readFile(new URL("index.html", source), "utf8");
 await writeFile(new URL("index.html", output), withHashedFonts(html, "index.html", false));
 const css = await readFile(new URL("styles.css", source), "utf8");

@@ -17,6 +17,10 @@ interface Asset {
 const revalidate = "no-cache";
 const assets = new Map<string, Asset>([
   ["/", { file: "./ui/index.html", type: "text/html; charset=utf-8", cache: revalidate }],
+  ["/ui/manifest.webmanifest", { file: "./ui/manifest.webmanifest", type: "application/manifest+json", cache: revalidate }],
+  ["/ui/icon-180.png", { file: "./ui/icon-180.png", type: "image/png", cache: revalidate }],
+  ["/ui/icon-192.png", { file: "./ui/icon-192.png", type: "image/png", cache: revalidate }],
+  ["/ui/icon-512.png", { file: "./ui/icon-512.png", type: "image/png", cache: revalidate }],
   ["/ui/styles.css", { file: "./ui/styles.css", type: "text/css; charset=utf-8", cache: revalidate }],
   ["/client.js", { file: "./client.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
   // Shared with the browser: money.js imports types.js at runtime.
