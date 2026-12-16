@@ -741,3 +741,79 @@ test("queued ticks survive a repaint while the second save is pending", async t 
   await page.getByText("$1,010.00", { exact: true }).last().waitFor();
   await eventually(async () => assert.equal(await ticks.last().isEnabled(), true));
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`phone navigation and transaction controls stay reachable by touch in ${colorScheme} mode`, { timeout: 45_000 }, async (t) => {
+    const { url, page, pageErrors } = await openApp(t, { width: 390, height: 844, touch: true, colorScheme });
+    const { budgetId, checking } = await household(url);
+    const other = await seedBudget(url, "Holiday");
+    await page.goto(`${url}/budgets/${budgetId}/buckets`);
+    await ready(page);
+    await page.getByRole("button", { name: "Previous month" }).tap();
+    await ready(page);
+    const month = new URL(page.url()).search;
+    assert.match(month, /^\?month=\d{4}-\d{2}$/);
+    await page.getByRole("link", { name: "Accounts", exact: true }).tap();
+    await page.getByRole("table", { name: "Accounts" }).getByRole("link", { name: "Checking" }).tap();
+    await ready(page);
+    assert.equal(page.url(), `${url}/budgets/${budgetId}/accounts/${checking.id}${month}`);
+    await page.getByRole("button", { name: "New transaction" }).tap();
+    const sheet = page.getByRole("dialog");
+    const memo = sheet.getByLabel("Memo");
+    await memo.fill("Bus fare");
+
+    // A keyboard covering the bottom of the layout viewport.
+    await page.evaluate(() => {
+      Object.defineProperty(window.visualViewport, "height", { value: 480, configurable: true });
+      window.visualViewport!.dispatchEvent(new Event("resize"));
+    });
+    for (const control of [memo, sheet.getByRole("button", { name: "Save and close" })]) {
+      const box = (await control.boundingBox())!;
+      assert.ok(box.y >= 0 && box.y + box.height <= 480, `control ends at ${box.y + box.height}`);
+    }
+    // Rotate with the keyboard still open. Even the header and footer may need to scroll.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.evaluate(() => {
+      Object.defineProperty(window.visualViewport, "height", { value: 160, configurable: true });
+      window.visualViewport!.dispatchEvent(new Event("resize"));
+    });
+    assert.equal(await memo.inputValue(), "Bus fare");
+    const box = (await memo.boundingBox())!;
+    assert.ok(box.y >= 0 && box.y + box.height <= 160, `landscape memo ends at ${box.y + box.height}`);
+    for (const name of ["Save and close", "Close"]) {
+      const button = sheet.getByRole("button", { name, exact: true });
+      await button.scrollIntoViewIfNeeded();
+      const bounds = (await button.boundingBox())!;
+      assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 160, `${name} ends at ${bounds.y + bounds.height}`);
+    }
+    await sheet.getByRole("button", { name: "Close", exact: true }).tap();
+    await page.evaluate(() => { Reflect.deleteProperty(window.visualViewport!, "height"); });
+    await page.getByRole("link", { name: "Settings" }).tap();
+    await ready(page);
+    assert.equal(page.url(), `${url}/settings`);
+    await page.locator("#budget-button").tap();
+    await page.getByRole("button", { name: "Holiday" }).tap();
+    await ready(page);
+    await page.getByRole("link", { name: "Buckets", exact: true }).tap();
+    await ready(page);
+    assert.equal(new URL(page.url()).pathname, `/budgets/${other}/buckets`);
+    assert.deepEqual(pageErrors, []);
+  });
+}
+
+test("Back leaves the register and its sheet together", async (t) => {
+  const { url, page } = await openApp(t, { width: 390, height: 844, touch: true });
+  const { budgetId } = await household(url);
+  const accounts = `${url}/budgets/${budgetId}/accounts`;
+  await page.goto(accounts);
+  await page.getByRole("table", { name: "Accounts" }).getByRole("link", { name: "Checking" }).tap();
+  await page.getByRole("button", { name: "New transaction" }).tap();
+  await page.getByRole("dialog").waitFor();
+  await page.goBack();
+  await ready(page);
+  assert.equal(page.url(), accounts);
+  assert.equal(await page.getByRole("dialog").isVisible(), false);
+  await page.getByRole("link", { name: "Buckets", exact: true }).tap();
+  await ready(page);
+  assert.equal(page.url(), `${url}/budgets/${budgetId}/buckets`);
+});

@@ -440,5 +440,9 @@ async function route(): Promise<void> {
   }
 }
 
-window.addEventListener("popstate", () => reportFailure(route(), showProblem));
+window.addEventListener("popstate", () => {
+  // Sheets live outside main and would otherwise stay open over the previous page.
+  for (const sheet of document.querySelectorAll<HTMLDialogElement>("dialog.sheet[open]")) sheet.close();
+  reportFailure(route(), showProblem);
+});
 await route();

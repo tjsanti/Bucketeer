@@ -1281,10 +1281,12 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .preview strong.neg { color: var(--over); }
 .preview .err { justify-content: flex-start; align-items: flex-start; gap: 6px; color: var(--text); font-weight: var(--fw-semibold); }
 .preview .err .icon { flex: none; margin-top: 2px; color: var(--text-muted); }
-@media (max-width: 760px) {
-  /* Lifted above the on-screen keyboard (--kb comes from the visual viewport). */
-  dialog.sheet.bucket-sheet { margin-bottom: var(--kb, 0px); max-height: calc(100dvh - 48px - var(--kb, 0px)); }
+/* A keyboard can leave only a few lines in landscape. Scroll the entire form then. */
+dialog.sheet.raised {
+  top: auto; bottom: calc(100% - var(--visible-top) - var(--visible-height)); margin-block: 0; max-height: var(--visible-height);
 }
+.sheet.short .sheet-form { scroll-padding: var(--s-2); overflow-y: auto; overscroll-behavior: contain; }
+.sheet.short .sheet-body { overflow: visible; flex: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; scroll-behavior: auto !important; }

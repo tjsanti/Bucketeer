@@ -115,6 +115,33 @@ export function returnFocusOnClose(dialog: HTMLDialogElement, returnFocus: () =>
   });
 }
 
+/** Keep the focused field and sheet actions above the on-screen keyboard. */
+export function showSheet(dialog: HTMLDialogElement): void {
+  document.body.append(dialog);
+  dialog.showModal();
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+
+  const follow = () => {
+    // A zoomed viewport is smaller too. Leave pinch zoom and panning to the browser.
+    const raised = viewport.scale === 1 && viewport.height < window.innerHeight - 1;
+    dialog.classList.toggle("raised", raised);
+    dialog.classList.toggle("short", raised && viewport.height < 360);
+    if (!raised) return;
+    dialog.style.setProperty("--visible-height", `${viewport.height}px`);
+    dialog.style.setProperty("--visible-top", `${viewport.offsetTop}px`);
+    const active = document.activeElement;
+    if (active && active !== dialog && dialog.contains(active)) active.scrollIntoView({ block: "nearest" });
+  };
+  viewport.addEventListener("resize", follow);
+  viewport.addEventListener("scroll", follow);
+  dialog.addEventListener("close", () => {
+    viewport.removeEventListener("resize", follow);
+    viewport.removeEventListener("scroll", follow);
+  });
+  follow();
+}
+
 export function openSheet(options: SheetOptions): Sheet {
   const titleId = uid("sheet-title");
   const noteId = uid("snote");
@@ -182,8 +209,7 @@ export function openSheet(options: SheetOptions): Sheet {
   dialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
   returnFocusOnClose(dialog, options.returnFocus);
 
-  document.body.append(dialog);
-  dialog.showModal();
+  showSheet(dialog);
   const initial = options.initialFocus?.() ?? dialog.querySelector<HTMLElement>("input:not([disabled])");
   initial?.focus();
   if (initial instanceof HTMLInputElement) initial.select();

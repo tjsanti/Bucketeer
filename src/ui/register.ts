@@ -10,7 +10,7 @@ import { BudgetError } from "../core/types.js";
 import { categoryDot, categoryLabel, categoryPicker, sameCategory, transferLabel } from "./category-picker.js";
 import type { CategoryPicker } from "./category-picker.js";
 import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
-import { moneyInput, returnFocusOnClose, segmented, uid } from "./sheet.js";
+import { moneyInput, returnFocusOnClose, segmented, showSheet, uid } from "./sheet.js";
 import { SplitError, splitLines } from "./split-lines.js";
 import type { SplitLines } from "./split-lines.js";
 
@@ -883,8 +883,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     dialog.addEventListener("cancel", (event) => { if (running) event.preventDefault(); });
     returnFocusOnClose(dialog, () =>
       (transaction && body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(transaction.id)}"]`)) ?? addButton);
-    document.body.append(dialog);
-    dialog.showModal();
+    showSheet(dialog);
     draft.amount.focus();
   }
 
