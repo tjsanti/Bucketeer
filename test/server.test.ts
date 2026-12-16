@@ -725,6 +725,7 @@ test("installation icons are revalidated PNGs at the advertised sizes", async (t
   const { port } = await startServer(t);
   const page = await fetch(`http://127.0.0.1:${port}/settings`);
   const html = await page.text();
+  assert.match(html, /<link rel="manifest" [^>]*crossorigin="use-credentials"/);
   const touch = /<link rel="apple-touch-icon" href="([^"]+)"/.exec(html)?.[1];
   assert.ok(touch, "Apple Home Screen icon");
   const href = /<link rel="manifest" href="([^"]+)"/.exec(html)?.[1];
@@ -744,8 +745,10 @@ test("installation icons are revalidated PNGs at the advertised sizes", async (t
   }
 
   await checkPng(new URL(touch, page.url), 180);
-  for (const size of [192, 512]) {
-    const icon = icons.find((entry: { sizes: string }) => entry.sizes === `${size}x${size}`);
+  for (const [size, purpose] of [[192, "any"], [512, "any"], [512, "maskable"]] as const) {
+    const icon = icons.find((entry: { sizes: string; purpose?: string }) =>
+      entry.sizes === `${size}x${size}` && (entry.purpose ?? "any") === purpose);
+    assert.ok(icon, `${size}px ${purpose} icon`);
     assert.equal(icon.type, "image/png");
     await checkPng(new URL(icon.src, response.url), size);
   }
