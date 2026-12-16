@@ -161,13 +161,13 @@ test("a failed load shows an error and can try again", { timeout: 30_000 }, asyn
 });
 
 test("a separate browser or a missing remembered budget falls back to the first budget", async (t) => {
+  const other = await (await openContext(t)).newPage();
   const { page, url } = await openApp(t);
   const first = await seedBudget(url, "Home");
   const second = await seedBudget(url, "Work");
   await page.goto(`${url}/budgets/${second}/accounts`);
   await ready(page);
 
-  const other = await (await openContext(t)).newPage();
   await other.goto(url);
   await ready(other);
   assert.equal(other.url(), `${url}/budgets/${first}/buckets`);

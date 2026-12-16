@@ -184,6 +184,12 @@ test("a root month link opens Buckets in that month, but a fresh launch uses the
   assert.equal(page.url(), `${url}/budgets/${id}/buckets?month=${previous.key}`);
   assert.equal(compact(await label(page).innerText()), previous.label);
 
+  await page.getByRole("link", { name: "Accounts", exact: true }).click();
+  await ready(page);
+  await page.getByRole("link", { name: "Bucketeer home" }).click();
+  await ready(page);
+  assert.equal(page.url(), `${url}/budgets/${id}/buckets?month=${previous.key}`);
+
   await page.goto(url);
   await ready(page);
   assert.equal(page.url(), `${url}/budgets/${id}/buckets`);
@@ -203,11 +209,14 @@ test("returning to a running register keeps the month, scroll position and unfin
   assert.ok(scroll > 0);
 
   // Headless engines do not consistently background a tab when another comes to the front.
+  const health = page.waitForResponse("**/health");
   await page.evaluate(() => {
     window.dispatchEvent(new Event("blur"));
     document.dispatchEvent(new Event("visibilitychange"));
     window.dispatchEvent(new Event("focus"));
   });
+  await (await health).finished();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
   await ready(page);
   assert.equal(page.url(), register);
   assert.equal(compact(await label(page).innerText()), previous.label);
