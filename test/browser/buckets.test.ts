@@ -99,12 +99,16 @@ async function pickGoalMonth(page: Page, dialog: Locator, month: string): Promis
   await picker.getByRole("button", { name: `${monthNames[Number(month.slice(5, 7)) - 1]} ${year}` }).click();
 }
 
-test("the Buckets page is reached from the nav and its deep link; / still opens Accounts", { timeout: 45_000 }, async (t) => {
+test("the root opens Buckets, also reachable from Accounts and its deep link", { timeout: 45_000 }, async (t) => {
   const app = await openApp(t);
   const { page } = app;
   const { budgetId } = await seed(app);
 
   await page.goto(app.url);
+  await ready(page);
+  assert.equal(new URL(page.url()).pathname, `/budgets/${budgetId}/buckets`);
+  assert.equal(await page.getByRole("heading", { level: 1 }).textContent(), "Buckets");
+  await page.getByRole("link", { name: "Accounts" }).click();
   await ready(page);
   assert.equal(new URL(page.url()).pathname, `/budgets/${budgetId}/accounts`);
   assert.equal(await page.getByRole("heading", { level: 1 }).textContent(), "Accounts");
