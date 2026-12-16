@@ -800,7 +800,13 @@ test("phone: an unconfirmed save survives a failed refresh and reveals the commi
   await page.locator(".rrow").filter({ hasText: "Workshop" }).waitFor();
   assert.equal(await page.locator(".rrow").count(), 1);
   assert.ok(await noHorizontalScroll(page));
-  await page.getByRole("button", { name: "Resume draft" }).tap();
+  const resume = page.getByRole("button", { name: "Resume draft" });
+  assert.equal(await resume.evaluate(button => {
+    const label = document.createRange();
+    label.selectNodeContents(button);
+    return label.getClientRects().length;
+  }), 1, "Resume draft fits on one line");
+  await resume.tap();
   assert.equal(await sheet.getByLabel("Payee").inputValue(), "Workshop");
   assert.equal(await sheet.getByLabel("Amount").inputValue(), "42");
   assert.equal(writes, 1);
