@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
+import { noHorizontalScroll, openApp, openContext, ready, seedBudget } from "./harness.js";
 
 const accountsPath = /\/budgets\/([^/]+)\/accounts$/;
 
@@ -94,15 +94,10 @@ test("first run creates a budget, and the picker renames, adds and switches budg
   await ready(page);
   assert.equal((await picker.innerText()).replace(/\s+/g, " "), "Budget Family & <budget>");
 
-  // Reload keeps the route; "/" returns to the last-used budget.
+  // Reload keeps the explicit route.
   await page.reload();
   await ready(page);
   assert.equal(new URL(page.url()).pathname, `/budgets/${firstId}/accounts`);
-  await page.goto(url);
-  await page.waitForURL((address) => address.pathname === `/budgets/${firstId}/accounts`);
-  await ready(page);
-  await page.goBack();
-  await ready(page);
 
   // Back and forward follow the history.
   await picker.click();
@@ -113,6 +108,18 @@ test("first run creates a budget, and the picker renames, adds and switches budg
   await page.waitForURL((address) => address.pathname === `/budgets/${firstId}/accounts`);
   await ready(page);
   assert.equal((await picker.innerText()).replace(/\s+/g, " "), "Budget Family & <budget>");
+
+  // A new visit after switching remembers the second budget, even after visiting Settings.
+  await page.goForward();
+  await ready(page);
+  assert.equal(new URL(page.url()).pathname, `/budgets/${secondId}/accounts`);
+  await page.goto(url + "/settings");
+  await ready(page);
+  assert.equal(await page.title(), "Settings · Bucketeer");
+  await page.goto(url);
+  await ready(page);
+  assert.equal(page.url(), `${url}/budgets/${secondId}/buckets`);
+  assert.equal(await page.title(), "Buckets · Work · Bucketeer");
 
   await page.setViewportSize({ width: 375, height: 812 });
   assert.equal(await noHorizontalScroll(page), true);
@@ -151,4 +158,27 @@ test("a failed load shows an error and can try again", { timeout: 30_000 }, asyn
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByRole("heading", { level: 1, name: "Start a budget" }).waitFor();
   assert.deepEqual(pageErrors, []);
+});
+
+test("a separate browser or a missing remembered budget falls back to the first budget", async (t) => {
+  const { page, url } = await openApp(t);
+  const first = await seedBudget(url, "Home");
+  const second = await seedBudget(url, "Work");
+  await page.goto(`${url}/budgets/${second}/accounts`);
+  await ready(page);
+
+  const other = await (await openContext(t)).newPage();
+  await other.goto(url);
+  await ready(other);
+  assert.equal(other.url(), `${url}/budgets/${first}/buckets`);
+
+  // A restore can leave the remembered budget absent from the server's list.
+  await page.route("**/api/budgets", async (route) => {
+    const response = await route.fetch();
+    const budgets = await response.json() as { id: string }[];
+    await route.fulfill({ response, json: budgets.filter((budget) => budget.id !== second) });
+  });
+  await page.goto(url);
+  await ready(page);
+  assert.equal(page.url(), `${url}/budgets/${first}/buckets`);
 });

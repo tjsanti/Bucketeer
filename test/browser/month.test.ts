@@ -174,3 +174,43 @@ for (const scheme of ["light", "dark"] as const) {
     assert.deepEqual(app.pageErrors, []);
   });
 }
+
+test("a root month link opens Buckets in that month, but a fresh launch uses the server month", async (t) => {
+  const { page, url } = await openApp(t);
+  const id = await seedBudget(url, "Household");
+  await page.clock.setFixedTime(previous.date);
+  await page.goto(`${url}/?month=${previous.key}`);
+  await ready(page);
+  assert.equal(page.url(), `${url}/budgets/${id}/buckets?month=${previous.key}`);
+  assert.equal(compact(await label(page).innerText()), previous.label);
+
+  await page.goto(url);
+  await ready(page);
+  assert.equal(page.url(), `${url}/budgets/${id}/buckets`);
+  assert.equal(compact(await label(page).innerText()), current.label);
+});
+
+test("returning to a running register keeps the month, scroll position and unfinished transaction", async (t) => {
+  const { page, url } = await openApp(t, { height: 240 });
+  const { budgetId, checking } = await household(url);
+  const register = `${url}/budgets/${budgetId}/accounts/${checking.id}?month=${previous.key}`;
+  await page.goto(register);
+  await ready(page);
+  const memo = page.locator("form.entry").getByLabel("Memo");
+  await memo.fill("Lunch with Sam");
+  await page.evaluate(() => window.scrollTo(0, 80));
+  const scroll = await page.evaluate(() => window.scrollY);
+  assert.ok(scroll > 0);
+
+  // Headless engines do not consistently background a tab when another comes to the front.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("blur"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await ready(page);
+  assert.equal(page.url(), register);
+  assert.equal(compact(await label(page).innerText()), previous.label);
+  assert.equal(await memo.inputValue(), "Lunch with Sam");
+  assert.equal(await page.evaluate(() => window.scrollY), scroll);
+});
