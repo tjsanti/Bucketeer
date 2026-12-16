@@ -15,7 +15,7 @@ export class ApiError extends Error {
 
 type RestorePartner = { restorePartner?: Pick<Transaction, "cleared" | "payee" | "memo"> };
 
-export function createClient(baseUrl: string, onReload?: (restored: boolean) => void) {
+export function createClient(baseUrl: string, onReload?: (restored: boolean) => void, onDisconnect?: () => void) {
   const base = new URL(baseUrl);
   if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error("Server URL must use HTTP or HTTPS.");
 
@@ -27,6 +27,7 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
       if (marker && init?.method) headers.set("x-bucketeer-restore", marker);
       response = await fetch(new URL(path, base), { ...init, headers, signal: init?.signal ?? AbortSignal.timeout(5_000) });
     } catch {
+      onDisconnect?.();
       throw new ApiError("unreachable", "Cannot reach the Bucketeer server. Check its address and whether it is running.");
     }
     const received = response.headers.get("x-bucketeer-restore");

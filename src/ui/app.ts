@@ -28,7 +28,7 @@ const client = createClient(window.location.origin, (restored) => {
   document.body.append(notice);
   notice.showModal();
   window.setTimeout(() => window.location.reload(), 2000);
-});
+}, disconnected);
 const main = byId("main");
 const budgetKey = "bucketeer-budget";
 let routeSeq = 0;
@@ -177,10 +177,43 @@ function showFirstRun(): void {
     event.preventDefault();
     reportFailure(create(), note);
   });
+  refreshInPlace = checked => {
+    reportFailure(client.listBudgets().then(async budgets => {
+      if (!form.isConnected) return checked(false);
+      if (budgets.length) await route();
+      else setNote(note, null);
+      checked(true);
+    }, () => checked(false)), showProblem);
+  };
   main.replaceChildren(el("div", { class: "page" }, el("section", { class: "start card" }, el("h1", {}, "Start a budget"), form)));
   document.title = "Bucketeer";
   input.focus();
 }
+
+// Keep live forms attached during recovery so field values and selection survive.
+let refreshInPlace: ((checked: (ok: boolean) => void) => void) | undefined;
+const retry = el("button", { type: "button", class: "btn btn-secondary" }, "Retry");
+const connection = el("div", { class: "note backup-warning", role: "alert" },
+  el("span", {}, "Connection lost. Check your network and try again."), retry);
+function disconnected(): void {
+  if (document.querySelector(".check-save")) return;
+  const sheet = document.querySelector("dialog[open] .sheet-head");
+  if (sheet) sheet.after(connection);
+  else main.prepend(connection);
+}
+window.addEventListener("offline", disconnected);
+retry.addEventListener("click", () => {
+  retry.disabled = true;
+  function finish(ok: boolean) {
+    retry.disabled = false;
+    if (ok) connection.remove();
+  }
+  if (refreshInPlace) refreshInPlace(finish);
+  else if (connection.closest("dialog")) {
+    // Replacing the page here would detach the sheet's submit and refresh handlers.
+    reportFailure(client.listBudgets().then(() => finish(true), () => finish(false)), showProblem);
+  } else reportFailure(route().finally(() => finish(false)), showProblem);
+});
 
 const backupWarning = el("div", { class: "note backup-warning", role: "alert" });
 let healthRequest = 0;
@@ -207,6 +240,8 @@ window.setInterval(refreshBackupWarning, 60000);
 window.addEventListener("focus", refreshBackupWarning);
 
 async function route(): Promise<void> {
+  connection.remove();
+  refreshInPlace = undefined;
   const seq = ++routeSeq;
   const stale = () => seq !== routeSeq;
   main.setAttribute("aria-busy", "true");
@@ -293,9 +328,10 @@ async function route(): Promise<void> {
         past: month < range.current,
         today: range.today,
         refresh,
+        checkingSave: () => connection.remove(),
       });
 
-      function refresh(snapshot: RegisterSnapshot | undefined): boolean {
+      function refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void): boolean {
         if (stale()) return false;
         const version = ++revision;
         const superseded = () => stale() || version !== revision;
@@ -320,13 +356,16 @@ async function route(): Promise<void> {
         // Retry only reads. A newer write or route owns the screen, even if an old request finishes last.
         const delays = [1000, 3000, 8000];
         async function read(attempt: number): Promise<void> {
-          if (superseded()) return;
+          if (superseded()) return checked?.(false);
           const result = await Promise.all([loadSide(budget.id), load()]).catch(() => null);
-          if (superseded()) return;
-          if (result && draw(result[0].accounts, result[1])) {
+          if (superseded()) return checked?.(false);
+          const refreshed = !!result && draw(result[0].accounts, result[1]);
+          if (refreshed) {
             page.refreshWarning("clear");
-            return;
+            connection.remove();
+            return checked?.(true);
           }
+          if (checked) return checked(false);
           if (attempt === 0) page.refreshWarning("retrying");
           const delay = delays[attempt];
           if (delay === undefined) page.refreshWarning("failed");
@@ -335,6 +374,7 @@ async function route(): Promise<void> {
         reportFailure(read(0), showProblem);
         return drawn;
       }
+      refreshInPlace = checked => refresh(undefined, checked);
       page.render({ account, accounts: side.accounts, ...data });
       main.replaceChildren(page.root);
       restoreMonthFocus(header);
@@ -431,7 +471,11 @@ async function route(): Promise<void> {
       startupScreen(client, main, error.code, error.message);
       return;
     }
-    showMessage("Could not load", messageOf(error));
+    if (error instanceof ApiError && error.code === "unreachable") {
+      main.replaceChildren(el("div", { class: "page" }, el("h1", {}, "Could not load")));
+      document.title = "Could not load · Bucketeer";
+      disconnected();
+    } else showMessage("Could not load", messageOf(error));
   } finally {
     if (!stale()) {
       main.removeAttribute("aria-busy");
