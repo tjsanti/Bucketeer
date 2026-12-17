@@ -10,7 +10,7 @@ import { BudgetError } from "../core/types.js";
 import { categoryDot, categoryLabel, categoryPicker, sameCategory, transferLabel } from "./category-picker.js";
 import type { CategoryPicker } from "./category-picker.js";
 import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
-import { moneyInput, returnFocusOnClose, segmented, uid } from "./sheet.js";
+import { moneyInput, returnFocusOnClose, segmented, showSheet, uid } from "./sheet.js";
 import { SplitError, splitLines } from "./split-lines.js";
 import type { SplitLines } from "./split-lines.js";
 
@@ -858,6 +858,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     const setStatus = (kind: "ok" | "err", message: string, undo?: () => Promise<void>) => {
       status.className = `sstat ${kind}`;
       status.replaceChildren(icon(kind === "ok" ? "check" : "alert", "sm"), el("span", {}, message));
+      if (kind === "err" && dialog.classList.contains("short")) status.scrollIntoView({ block: "nearest" });
       if (undo) {
         const button = el("button", { class: "btn btn-quiet sm", type: "button" }, "Undo");
         button.addEventListener("click", () => run(undo, "Undo"));
@@ -912,13 +913,14 @@ export function createRegisterPage(ctx: RegisterContext) {
       if (running) return;
       running = true;
       form.setAttribute("aria-busy", "true");
-      primary.disabled = secondary.disabled = true;
+      closeButton.disabled = primary.disabled = secondary.disabled = true;
       try {
         await write(work);
       } catch (error) {
         if (error instanceof SplitError) {
           draft.splits.showNote(error);
           (error.target ?? draft.amount).focus();
+          draft.splits.root.querySelector(".snote")?.scrollIntoView({ block: "nearest" });
           return;
         }
         if (action && uncertainChange(error, action)) {
@@ -937,7 +939,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       } finally {
         running = false;
         form.removeAttribute("aria-busy");
-        primary.disabled = secondary.disabled = false;
+        closeButton.disabled = primary.disabled = secondary.disabled = false;
       }
     }
 
@@ -1002,8 +1004,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     dialog.addEventListener("cancel", (event) => { if (running) event.preventDefault(); });
     returnFocusOnClose(dialog, () =>
       (transaction && body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(transaction.id)}"]`)) ?? addButton);
-    document.body.append(dialog);
-    dialog.showModal();
+    showSheet(dialog);
     draft.amount.focus();
   }
 

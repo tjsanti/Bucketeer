@@ -1189,8 +1189,6 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   .snack { left: var(--s-4); right: var(--s-4); bottom: var(--s-4); width: auto; max-width: none; transform: none; }
   .snack button { min-height: var(--touch); min-width: var(--touch); }
   .snack .msg { flex: 1; }
-  /* 16px stops iOS Safari zooming into a focused field. */
-  .input { font-size: 16px; }
   /* Buckets: name over its target, Available, a chevron; the whole row opens Edit */
   .head-actions .btn { padding: 0 var(--s-4); }
   .btable [role="row"] { grid-template-columns: minmax(0, 1fr) 96px 26px; grid-template-areas: "name avail go" "det avail go"; }
@@ -1282,10 +1280,21 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .preview strong.neg { color: var(--over); }
 .preview .err { justify-content: flex-start; align-items: flex-start; gap: 6px; color: var(--text); font-weight: var(--fw-semibold); }
 .preview .err .icon { flex: none; margin-top: 2px; color: var(--text-muted); }
-@media (max-width: 760px) {
-  /* Lifted above the on-screen keyboard (--kb comes from the visual viewport). */
-  dialog.sheet.bucket-sheet { margin-bottom: var(--kb, 0px); max-height: calc(100dvh - 48px - var(--kb, 0px)); }
+/* Prevent focus zoom on touch devices, including wide landscape phones. */
+@media (max-width: 760px), (pointer: coarse) {
+  .input { font-size: 16px; }
 }
+
+@media (pointer: coarse) {
+  .cin, .pill-in, .btable .pill-in { font-size: 16px; }
+}
+
+/* A keyboard can leave only a few lines in landscape. Scroll the entire form then. */
+dialog.sheet.raised {
+  top: auto; bottom: calc(100% - var(--visible-top) - var(--visible-height)); margin-block: 0; max-height: var(--visible-height);
+}
+.sheet.short .sheet-form { scroll-padding: var(--s-2); overflow-y: auto; overscroll-behavior: contain; }
+.sheet.short .sheet-body { overflow: visible; flex: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; scroll-behavior: auto !important; }
