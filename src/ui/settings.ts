@@ -1,3 +1,4 @@
+import { installCard } from "./install.js";
 import type { BackupSettings } from "../core/backup-settings.js";
 import type { createClient } from "../client.js";
 import type { Backup, BackupList } from "../core/backups.js";
@@ -105,7 +106,8 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
     el("section", { class: "card backups" },
       el("div", { class: "page-row" }, el("h2", {}, "Backups"), button),
       el("div", {}, el("strong", {}, "Folder"), el("div", { class: "muted" }, state.folder)),
-      form, result, note, list, preserved));
+      form, result, note, list, preserved),
+    installCard);
   return {
     root,
     async refresh() {
