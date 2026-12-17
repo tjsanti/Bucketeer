@@ -84,8 +84,12 @@ test("Settings explains secure hosting on ordinary HTTP and keeps backups availa
   await page.getByText("Manual", { exact: true }).waitFor();
 });
 
-test("an early offer stays available until requested and a withdrawn prompt focuses the steps", async t => {
+test("an early fullscreen browser offer stays available until requested and a withdrawn prompt focuses the steps", async t => {
   const { url, page, pageErrors } = await openApp(t);
+  await page.addInitScript(() => {
+    const match = window.matchMedia.bind(window);
+    window.matchMedia = query => match(query.startsWith("(display-mode:") ? (query === "(display-mode: fullscreen)" ? "all" : "not all") : query);
+  });
   await page.goto(url);
   await ready(page);
   await page.evaluate(() => {

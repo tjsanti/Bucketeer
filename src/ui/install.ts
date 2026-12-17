@@ -20,12 +20,17 @@ function instructions() {
 const action = el("div", { tabindex: "-1" }, instructions());
 export const installCard = el("section", { class: "card install" }, el("h2", {}, "Install Bucketeer"), action);
 const browser = window.matchMedia("(display-mode: browser)");
+const fullscreen = window.matchMedia("(display-mode: fullscreen)");
 let installed = false;
+// Full screen can be either a browser or an installed window. Keep the last known mode.
+let inBrowser = browser.matches;
 function updateDisplay() {
-  installCard.hidden = installed || !browser.matches || ("standalone" in navigator && navigator.standalone === true);
+  if (!fullscreen.matches) inBrowser = browser.matches;
+  installCard.hidden = installed || !inBrowser || ("standalone" in navigator && navigator.standalone === true);
 }
 updateDisplay();
 browser.addEventListener("change", updateDisplay);
+fullscreen.addEventListener("change", updateDisplay);
 window.addEventListener("appinstalled", () => {
   installed = true;
   updateDisplay();
@@ -34,6 +39,8 @@ window.addEventListener("appinstalled", () => {
 
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
+  if (fullscreen.matches) inBrowser = true;
+  updateDisplay();
   const offer = event as Event & { prompt(): Promise<{ outcome: string }> };
   const button = el("button", { class: "btn btn-secondary", type: "button" }, "Install Bucketeer");
   function manualSteps() {
