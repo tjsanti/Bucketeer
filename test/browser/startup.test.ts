@@ -20,7 +20,10 @@ for (const width of [390, 1280]) for (const colorScheme of ["light", "dark"] as 
     const context = await openContext(t, { viewport: { width, height: 844 }, colorScheme });
     const page = await context.newPage();
     page.setDefaultTimeout(3000);
-    await page.goto(await startServer(t, undefined, file) + "/settings");
+    const url = await startServer(t, undefined, file);
+    await page.goto(url + "/settings");
+    await page.getByRole("heading", { name: "Recovery" }).waitFor();
+    await page.goto(url);
     await page.getByRole("heading", { name: "Recovery" }).waitFor();
     assert.ok(await noHorizontalScroll(page));
     await page.getByRole("button", { name: "Start empty" }).click();
@@ -32,6 +35,7 @@ for (const width of [390, 1280]) for (const colorScheme of ["light", "dark"] as 
     await page.getByText("Saved", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Restore" }).click();
     await page.locator("#budget-button").filter({ hasText: "Saved" }).waitFor();
+    await page.getByRole("heading", { name: "Buckets", exact: true }).waitFor();
 
     const upgrade = join(root, "upgrade");
     mkdirSync(upgrade);
@@ -49,6 +53,7 @@ for (const width of [390, 1280]) for (const colorScheme of ["light", "dark"] as 
     await dialog.getByRole("textbox").fill("UPGRADE");
     await dialog.getByRole("button", { name: "Upgrade without a backup" }).click();
     await page.locator("#budget-button").filter({ hasText: "Household" }).waitFor();
+    await page.getByRole("heading", { name: "Buckets", exact: true }).waitFor();
   });
 }
 

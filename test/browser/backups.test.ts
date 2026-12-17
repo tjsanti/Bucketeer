@@ -20,8 +20,9 @@ for (const width of [390, 1280]) for (const colorScheme of ["light", "dark"] as 
     assert.match(await page.locator("main").innerText(), /\d+ bytes/);
     assert.ok(await noHorizontalScroll(page));
     await page.goBack();
+    await ready(page);
     await page.locator("#budget-button").click();
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByText("Manual", { exact: true }).waitFor();
     assert.deepEqual(pageErrors, []);
   });
