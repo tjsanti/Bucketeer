@@ -807,6 +807,13 @@ test("phone: an unconfirmed save survives a failed refresh and reveals the commi
     return label.getClientRects().length;
   }), 1, "Resume draft fits on one line");
   await resume.tap();
+  // A resumed sheet needs to keep following the keyboard just like a new one.
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport, "height", { value: 480, configurable: true });
+    window.visualViewport!.dispatchEvent(new Event("resize"));
+  });
+  const save = (await sheet.getByRole("button", { name: "Save and close" }).boundingBox())!;
+  assert.ok(save.y >= 0 && save.y + save.height <= 480, "Resumed actions stay above the keyboard");
   assert.equal(await sheet.getByLabel("Payee").inputValue(), "Workshop");
   assert.equal(await sheet.getByLabel("Amount").inputValue(), "42");
   assert.equal(writes, 1);

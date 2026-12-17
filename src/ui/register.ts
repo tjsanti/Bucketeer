@@ -900,8 +900,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       const notice = el("div", { class: "note", role: "status" }, el("span", {}, message), resume);
       resume.addEventListener("click", () => {
         notice.remove();
-        document.body.append(dialog);
-        dialog.showModal();
+        showSheet(dialog);
         draft.amount.focus();
       });
       dialog.close();
