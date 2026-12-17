@@ -1,6 +1,6 @@
 // Entry point: routing and loading. The History API drives the pages:
 //   /settings                  -> server-wide settings
-//   /                          -> the last-used (or first) budget's Accounts page, or the first-run card
+//   /                          -> the last-used (or first) budget's Buckets page, or the first-run card
 //   /budgets/<id>/accounts     -> the Accounts page
 //   /budgets/<id>/accounts/<accountId> -> that account's register
 //   /budgets/<id>/buckets      -> the Buckets page
@@ -16,7 +16,7 @@ import { createRegisterPage } from "./register.js";
 import { RECENT_LIMIT, recentActivity } from "./recent-activity.js";
 import { settingsPage } from "./settings.js";
 import { field, openSheet, textInput } from "./sheet.js";
-import { accountsPath, createShell } from "./shell.js";
+import { accountsPath, createShell, sectionPath } from "./shell.js";
 import type { Section } from "./shell.js";
 
 let reloading = false;
@@ -236,7 +236,7 @@ async function route(): Promise<void> {
     }
 
     let id: string | undefined;
-    let section: Section = "accounts";
+    let section: Section = path === "/" ? "buckets" : "accounts";
     let accountId: string | undefined;
     const match = /^\/budgets\/([^/]+)\/(?:(buckets)|accounts(?:\/([^/]+))?)$/.exec(path);
     if (match) {
@@ -250,7 +250,7 @@ async function route(): Promise<void> {
     }
     if (id === undefined) {
       const target = budgets.find((budget) => budget.id === lastUsedBudget()) ?? budgets[0]!;
-      window.history.replaceState(null, "", accountsPath(target.id));
+      window.history.replaceState(null, "", sectionPath(target.id, section) + window.location.search);
       id = target.id;
     }
     current = budgets.find((budget) => budget.id === id);
