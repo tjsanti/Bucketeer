@@ -99,8 +99,8 @@ test("accounts can be added, edited, closed, undone and reopened", { timeout: 60
   await dialog.waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Edit Credit card", "Focus returns to the opener.");
 
-  // Edit a name: only the changed field is sent. Clicking the row opens Edit too.
-  await table.getByRole("cell", { name: "Checking" }).click();
+  // Edit a name: only the changed field is sent.
+  await page.getByRole("button", { name: "Edit Checking" }).click();
   await dialog.getByLabel("Name").fill("Main checking");
   await dialog.getByRole("button", { name: "Save" }).click();
   await dialog.waitFor({ state: "detached" });
@@ -383,12 +383,20 @@ for (const width of [390, 375, 360]) {
     const bar = await box(page.locator(".wordmark"));
     assert.ok((await box(page.locator("#theme-toggle")).then((b) => b.x)) > bar.x + bar.width - 1, "Brand and toggle share the top row.");
 
-    // Rows are tappable and show the balance prominently; the total follows.
-    await page.getByRole("cell", { name: "Checking" }).click();
+    // Tap the blank space to the right of the name, then the balance.
+    const name = page.getByRole("rowheader", { name: "Checking", exact: true });
     const dialog = page.locator("dialog");
-    await dialog.waitFor();
-    await page.keyboard.press("Escape");
-    await dialog.waitFor({ state: "detached" });
+    async function expectCheckingRegisterAndGoBack() {
+      assert.equal(await dialog.isVisible(), false);
+      await page.getByRole("heading", { level: 1, name: "Checking" }).waitFor();
+      await page.goBack();
+      await name.waitFor();
+    }
+    const cell = await box(name);
+    await name.click({ position: { x: cell.width - 4, y: cell.height / 2 } });
+    await expectCheckingRegisterAndGoBack();
+    await page.getByRole("cell", { name: "2,463.35", exact: true }).click();
+    await expectCheckingRegisterAndGoBack();
 
     // Add dialog: a bottom sheet that fits, with 16px fields.
     await page.getByRole("button", { name: "Add account" }).click();

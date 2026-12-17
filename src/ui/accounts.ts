@@ -158,15 +158,18 @@ export function createAccountsPage(ctx: AccountsContext) {
     const total = open.reduce((sum, account) => sum + (balances[account.id] ?? account.balance), 0);
     const rows = open.map((account) => {
       const edit = el("button", { class: "row-edit", type: "button", "aria-label": `Edit ${account.name}`, "data-edit-id": account.id }, icon("pencil"));
+      edit.addEventListener("click", () => openEdit(account));
+      const path = accountPath(budget.id, account.id);
       const row = el("tr", { class: "orow" },
-        el("th", { scope: "row", class: "aname" }, routeLink(el("a", { href: accountPath(budget.id, account.id) }, account.name), ctx.navigate)),
+        el("th", { scope: "row", class: "aname" }, routeLink(el("a", { href: path }, account.name), ctx.navigate)),
         el("td", { class: "cleared num" }, el("span", {}, "Cleared "), formatMoney(account.clearedBalance)),
         el("td", { class: "uncleared num" }, el("span", {}, "Uncleared "), String(account.unclearedCount)),
         el("td", { class: "matched num" }, el("span", {}, "Last reconciled date "), accountDate(account.lastReconciledDate) || "—"),
         el("td", { class: "bal num" }, formatMoney(balances[account.id] ?? account.balance)),
         el("td", { class: "go" }, edit));
       row.addEventListener("click", (event) => {
-        if (!(event.target instanceof Element && event.target.closest("a"))) openEdit(account);
+        if (event.target instanceof Element && event.target.closest("a, button")) return;
+        ctx.navigate(path);
       });
       return row;
     });
