@@ -117,6 +117,8 @@ export function returnFocusOnClose(dialog: HTMLDialogElement, returnFocus: () =>
 
 /** Keep the focused field and sheet actions above the on-screen keyboard. */
 export function showSheet(dialog: HTMLDialogElement): void {
+  const form = dialog.querySelector("form");
+  if (form) form.action = window.location.href;
   document.body.append(dialog);
   dialog.showModal();
   const viewport = window.visualViewport;
@@ -138,7 +140,7 @@ export function showSheet(dialog: HTMLDialogElement): void {
   dialog.addEventListener("close", () => {
     viewport.removeEventListener("resize", follow);
     viewport.removeEventListener("scroll", follow);
-  });
+  }, { once: true });
   follow();
 }
 
@@ -187,7 +189,10 @@ export function openSheet(options: SheetOptions): Sheet {
       busy = false;
       form.removeAttribute("aria-busy");
       fields.disabled = closeButton.disabled = submitButton.disabled = false;
-      if (dialog.open) focused?.focus();
+      if (dialog.open) {
+        focused?.focus();
+        if (dialog.classList.contains("short") && note.textContent) note.scrollIntoView({ block: "nearest" });
+      }
     }
   }
 

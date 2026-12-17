@@ -817,3 +817,34 @@ test("Back leaves the register and its sheet together", async (t) => {
   await ready(page);
   assert.equal(page.url(), `${url}/budgets/${budgetId}/buckets`);
 });
+
+test("Back during a pending save leaves the draft and any failure reachable", async t => {
+  const { url, page } = await openApp(t, { width: 390, height: 844, touch: true });
+  const { budgetId } = await household(url);
+  await page.goto(`${url}/budgets/${budgetId}/accounts`);
+  await page.getByRole("table", { name: "Accounts" }).getByRole("link", { name: "Checking" }).tap();
+  await page.getByRole("button", { name: "New transaction" }).tap();
+  const register = page.url();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Payee").fill("Workshop");
+  await sheet.getByLabel("Category").fill("Inc");
+  await sheet.getByLabel("Category").press("Enter");
+  await sheet.getByLabel("Amount").fill("42");
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/transactions?*", async route => {
+    await gate;
+    await route.fulfill({ status: 500, json: { error: { code: "disk_full", message: "The disk is full." } } });
+  });
+  try {
+    const pending = page.waitForRequest("**/transactions?*", { timeout: 4000 });
+    await sheet.getByRole("button", { name: "Save and close" }).tap();
+    await pending;
+    await page.goBack();
+  } finally {
+    release();
+  }
+  await sheet.getByText("The disk is full.").waitFor({ timeout: 3000 });
+  assert.equal(await sheet.getByLabel("Payee").inputValue(), "Workshop");
+  assert.equal(page.url(), register);
+});

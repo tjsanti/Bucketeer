@@ -770,6 +770,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     const setStatus = (kind: "ok" | "err", message: string, undo?: () => Promise<void>) => {
       status.className = `sstat ${kind}`;
       status.replaceChildren(icon(kind === "ok" ? "check" : "alert", "sm"), el("span", {}, message));
+      if (kind === "err" && dialog.classList.contains("short")) status.scrollIntoView({ block: "nearest" });
       if (undo) {
         const button = el("button", { class: "btn btn-quiet sm", type: "button" }, "Undo");
         button.addEventListener("click", () => run(undo));
@@ -808,7 +809,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       if (running) return;
       running = true;
       form.setAttribute("aria-busy", "true");
-      primary.disabled = secondary.disabled = true;
+      closeButton.disabled = primary.disabled = secondary.disabled = true;
       try {
         await write(work);
       } catch (error) {
@@ -822,7 +823,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       } finally {
         running = false;
         form.removeAttribute("aria-busy");
-        primary.disabled = secondary.disabled = false;
+        closeButton.disabled = primary.disabled = secondary.disabled = false;
       }
     }
 
