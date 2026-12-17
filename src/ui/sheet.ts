@@ -1,5 +1,6 @@
 // Modal dialogs and form controls. A <dialog> opened with showModal() gives the focus trap and
 // Escape for free; on a phone the stylesheet turns it into a bottom sheet.
+import { ApiError } from "../client.js";
 import { el, icon, messageOf, reportFailure, setNote, withVars } from "./dom.js";
 import type { Child } from "./dom.js";
 
@@ -115,6 +116,35 @@ export function returnFocusOnClose(dialog: HTMLDialogElement, returnFocus: () =>
   });
 }
 
+/** Keep the focused field and sheet actions above the on-screen keyboard. */
+export function showSheet(dialog: HTMLDialogElement): void {
+  const form = dialog.querySelector("form");
+  if (form) form.action = window.location.href;
+  document.body.append(dialog);
+  dialog.showModal();
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+
+  const follow = () => {
+    // A zoomed viewport is smaller too. Leave pinch zoom and panning to the browser.
+    const raised = viewport.scale === 1 && viewport.height < window.innerHeight - 1;
+    dialog.classList.toggle("raised", raised);
+    dialog.classList.toggle("short", raised && viewport.height < 360);
+    if (!raised) return;
+    dialog.style.setProperty("--visible-height", `${viewport.height}px`);
+    dialog.style.setProperty("--visible-top", `${viewport.offsetTop}px`);
+    const active = dialog.querySelector(".snote:not(:empty), .sstat.err") ?? document.activeElement;
+    if (active && active !== dialog && dialog.contains(active)) active.scrollIntoView({ block: "nearest" });
+  };
+  viewport.addEventListener("resize", follow);
+  viewport.addEventListener("scroll", follow);
+  dialog.addEventListener("close", () => {
+    viewport.removeEventListener("resize", follow);
+    viewport.removeEventListener("scroll", follow);
+  }, { once: true });
+  follow();
+}
+
 export function openSheet(options: SheetOptions): Sheet {
   const titleId = uid("sheet-title");
   const noteId = uid("snote");
@@ -149,6 +179,8 @@ export function openSheet(options: SheetOptions): Sheet {
       await action();
       dialog.close();
     } catch (error) {
+      // The shell already placed its live connection notice with Retry in this footer.
+      if (error instanceof ApiError && error.code === "unreachable" && dialog.querySelector(".connection")) return;
       setNote(note, messageOf(error));
       const bad = error instanceof FieldError ? error.field : options.fieldFor?.(error) ?? null;
       if (bad?.isConnected) {
@@ -160,7 +192,10 @@ export function openSheet(options: SheetOptions): Sheet {
       busy = false;
       form.removeAttribute("aria-busy");
       fields.disabled = closeButton.disabled = submitButton.disabled = false;
-      if (dialog.open) focused?.focus();
+      if (dialog.open) {
+        focused?.focus();
+        if (dialog.classList.contains("short") && note.textContent) note.scrollIntoView({ block: "nearest" });
+      }
     }
   }
 
@@ -182,8 +217,7 @@ export function openSheet(options: SheetOptions): Sheet {
   dialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
   returnFocusOnClose(dialog, options.returnFocus);
 
-  document.body.append(dialog);
-  dialog.showModal();
+  showSheet(dialog);
   const initial = options.initialFocus?.() ?? dialog.querySelector<HTMLElement>("input:not([disabled])");
   initial?.focus();
   if (initial instanceof HTMLInputElement) initial.select();

@@ -429,6 +429,9 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 /* Empty, the live region stays in the DOM (so a later message is announced) but takes no space. */
 .note:empty, .snote:empty { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); }
 .note .icon, .snote .icon { margin-top: 1px; }
+.note > .btn { flex: none; }
+.note.inspect { flex-wrap: wrap; }
+.note.inspect > span { flex: 1 1 15rem; }
 
 /* ==========================================================================
    App frame and sidebar
@@ -1188,8 +1191,6 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   .snack { left: var(--s-4); right: var(--s-4); bottom: var(--s-4); width: auto; max-width: none; transform: none; }
   .snack button { min-height: var(--touch); min-width: var(--touch); }
   .snack .msg { flex: 1; }
-  /* 16px stops iOS Safari zooming into a focused field. */
-  .input { font-size: 16px; }
   /* Buckets: name over its target, Available, a chevron; the whole row opens Edit */
   .head-actions .btn { padding: 0 var(--s-4); }
   .btable [role="row"] { grid-template-columns: minmax(0, 1fr) 96px 26px; grid-template-areas: "name avail go" "det avail go"; }
@@ -1281,10 +1282,22 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .preview strong.neg { color: var(--over); }
 .preview .err { justify-content: flex-start; align-items: flex-start; gap: 6px; color: var(--text); font-weight: var(--fw-semibold); }
 .preview .err .icon { flex: none; margin-top: 2px; color: var(--text-muted); }
-@media (max-width: 760px) {
-  /* Lifted above the on-screen keyboard (--kb comes from the visual viewport). */
-  dialog.sheet.bucket-sheet { margin-bottom: var(--kb, 0px); max-height: calc(100dvh - 48px - var(--kb, 0px)); }
+/* Prevent focus zoom on touch devices, including wide landscape phones. */
+@media (max-width: 760px), (pointer: coarse) {
+  .input { font-size: 16px; }
 }
+
+@media (pointer: coarse) {
+  .cin, .pill-in, .btable .pill-in { font-size: 16px; }
+  .cin.amt-in { padding-inline: 4px; }
+}
+
+/* A keyboard can leave only a few lines in landscape. Scroll the entire form then. */
+dialog.sheet.raised {
+  top: auto; bottom: calc(100% - var(--visible-top) - var(--visible-height)); margin-block: 0; max-height: var(--visible-height);
+}
+.sheet.short .sheet-form { scroll-padding: var(--s-2); overflow-y: auto; overscroll-behavior: contain; }
+.sheet.short .sheet-body { overflow: visible; flex: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; scroll-behavior: auto !important; }
@@ -1317,8 +1330,8 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   .wordmark .glyph { width: 28px; height: 28px; }
   .wordmark span:last-child { font-size: 16px; }
 }
-.backups { width: 680px; padding: var(--s-5); display: grid; gap: var(--s-4); overflow-wrap: anywhere; }
-.backups h2 { font-size: var(--fs-xl); }
+.install, .backups { width: 680px; padding: var(--s-5); display: grid; gap: var(--s-4); overflow-wrap: anywhere; }
+.install h2, .backups h2 { font-size: var(--fs-xl); }
 .backups [role="status"]:empty, .backup-list:empty { display: none; }
 .backup-list { list-style: none; margin: 0; padding: 0; }
 .backup-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-4); padding-block: var(--s-3); border-top: 1px solid var(--border); }

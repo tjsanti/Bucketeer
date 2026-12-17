@@ -15,33 +15,41 @@ export class ApiError extends Error {
 
 type RestorePartner = { restorePartner?: Pick<Transaction, "cleared" | "payee" | "memo"> };
 
-export function createClient(baseUrl: string, onReload?: (restored: boolean) => void) {
+export function createClient(baseUrl: string, onReload?: (restored: boolean) => void, onDisconnect?: (health: boolean) => void) {
   const base = new URL(baseUrl);
   if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error("Server URL must use HTTP or HTTPS.");
 
   let marker: string | null = null;
   async function request<T>(path: string, init?: RequestInit, restoring = false): Promise<T> {
+    function unreachable(): never {
+      onDisconnect?.(path === "/health");
+      throw new ApiError("unreachable", "Cannot reach the Bucketeer server. Check its address and whether it is running.");
+    }
     let response: Response;
     try {
       const headers = new Headers(init?.headers);
       if (marker && init?.method) headers.set("x-bucketeer-restore", marker);
       response = await fetch(new URL(path, base), { ...init, headers, signal: init?.signal ?? AbortSignal.timeout(5_000) });
     } catch {
-      throw new ApiError("unreachable", "Cannot reach the Bucketeer server. Check its address and whether it is running.");
+      unreachable();
     }
     const received = response.headers.get("x-bucketeer-restore");
     const changed = received && marker && received !== marker && !(restoring && response.ok);
     if (changed) onReload?.(received.startsWith("restore-") && marker !== "upgrade_waiting");
     if (!marker || (restoring && response.ok)) marker = received;
     if (response.status === 204) return undefined as T;
+    if (response.status === 502 || response.status === 504) unreachable();
     let body: unknown;
     try {
       body = await response.json();
     } catch {
+      if (response.status === 503) unreachable();
       throw new ApiError("invalid_response", "Server returned an invalid JSON response.");
     }
     if (!response.ok) {
       const error = (body as { error?: { code?: string; message?: string; field?: string } } | null)?.error;
+      // A gateway can return JSON too. Keep Bucketeer's own structured startup errors.
+      if (response.status === 503 && (typeof error?.code !== "string" || typeof error.message !== "string")) unreachable();
       if (error?.code === "restore_conflict" && !changed) onReload?.(false);
       throw new ApiError(error?.code ?? "request_failed", error?.message ?? `Request failed with HTTP ${response.status}.`, error?.field);
     }

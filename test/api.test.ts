@@ -22,6 +22,10 @@ test("HTTP exposes the core and returns useful errors for invalid requests", asy
     assert.deepEqual(await client.status(), { status: "ok", backups: { state: "ok", lastSuccess: null, lastFailure: null, error: null, overdue: false } });
     assert.deepEqual(await client.listBudgets(), []);
     const saved = await client.createBudget({ name: "Household" });
+    const budget = await fetch(`${url}/api/budgets/${saved.id}`);
+    assert.equal(budget.status, 200);
+    assert.equal(budget.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await budget.json(), saved);
     assert.deepEqual(await client.openBudget(saved.id), saved);
     const updated = await client.renameBudget(saved.id, { name: "Renamed" });
     assert.equal(updated.name, "Renamed");

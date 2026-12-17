@@ -20,8 +20,9 @@ for (const width of [390, 1280]) for (const colorScheme of ["light", "dark"] as 
     assert.match(await page.locator("main").innerText(), /\d+ bytes/);
     assert.ok(await noHorizontalScroll(page));
     await page.goBack();
+    await ready(page);
     await page.locator("#budget-button").click();
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByText("Manual", { exact: true }).waitFor();
     assert.deepEqual(pageErrors, []);
   });
@@ -163,4 +164,17 @@ test("the failure banner links to Settings and disappears when scheduling is off
   await page.getByRole("button", { name: "Save settings" }).click();
   await warning.waitFor({ state: "hidden" });
   await page.getByText(/Scheduled backups are off/).waitFor();
+});
+
+test("Retry refreshes backups without replacing an unfinished schedule", async t => {
+  const { url, page } = await openApp(t);
+  await page.goto(url + "/settings");
+  await ready(page);
+  const daily = page.getByLabel("Daily backups");
+  await daily.fill("13");
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  assert.equal(await daily.inputValue(), "13");
 });
