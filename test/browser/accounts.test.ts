@@ -386,7 +386,7 @@ for (const width of [390, 375, 360]) {
     // Tap the blank space to the right of the name, then the balance.
     const name = page.getByRole("cell", { name: "Checking" });
     const dialog = page.locator("dialog");
-    async function expectCheckingRegister() {
+    async function expectCheckingRegisterAndGoBack() {
       assert.equal(await dialog.isVisible(), false);
       await page.getByRole("heading", { level: 1, name: "Checking" }).waitFor();
       await page.goBack();
@@ -394,9 +394,9 @@ for (const width of [390, 375, 360]) {
     }
     const cell = await box(name);
     await name.click({ position: { x: cell.width - 4, y: cell.height / 2 } });
-    await expectCheckingRegister();
+    await expectCheckingRegisterAndGoBack();
     await page.getByRole("cell", { name: "2,463.35", exact: true }).click();
-    await expectCheckingRegister();
+    await expectCheckingRegisterAndGoBack();
 
     // Add dialog: a bottom sheet that fits, with 16px fields.
     await page.getByRole("button", { name: "Add account" }).click();
