@@ -4,7 +4,7 @@ import { noHorizontalScroll, openApp, ready } from "./harness.js";
 
 for (const [width, colorScheme, agent, steps] of [
   [390, "light", "iPhone", /Share.*Add to Home Screen.*Open as Web App.*Add/],
-  [390, "dark", "Android", /Add to Home screen.*Install/i],
+  [390, "dark", "Android", /Install and create shortcut.*Add to Home screen.*Install/i],
   [1280, "light", "Macintosh", /Safari.*File.*Add to Dock/],
   [1280, "dark", "Linux", /Install.*browser/i],
 ] as const) {
@@ -50,14 +50,14 @@ test("Settings offers the browser prompt only on request and returns to instruct
   assert.deepEqual(pageErrors, []);
 });
 
-for (const mode of ["display-mode", "iOS", "appinstalled"]) {
+for (const mode of ["standalone", "fullscreen", "iOS", "appinstalled"]) {
   test(`Settings hides installation help in an installed app (${mode})`, async (t) => {
     const { url, page } = await openApp(t);
     await page.addInitScript((mode) => {
       if (mode === "iOS") Object.defineProperty(navigator, "standalone", { value: true });
-      if (mode === "display-mode") {
+      if (mode === "standalone" || mode === "fullscreen") {
         const match = window.matchMedia.bind(window);
-        window.matchMedia = (query) => match(query === "(display-mode: standalone)" ? "all" : query);
+        window.matchMedia = (query) => match(query.startsWith("(display-mode:") ? (query === `(display-mode: ${mode})` ? "all" : "not all") : query);
       }
     }, mode);
     await page.goto(url + "/settings");
@@ -72,10 +72,34 @@ for (const mode of ["display-mode", "iOS", "appinstalled"]) {
 test("Settings explains secure hosting on ordinary HTTP and keeps backups available", async (t) => {
   const { url, page } = await openApp(t);
   // Loopback HTTP normally counts as a secure context.
-  await page.addInitScript(() => Object.defineProperty(window, "isSecureContext", { value: false }));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "isSecureContext", { value: false });
+    Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+  });
   await page.goto(url + "/settings");
   await ready(page);
   assert.match(await page.locator("main").innerText(), /HTTPS.*browser/);
+  assert.match(await page.locator("main").innerText(), /Add to Home Screen/);
   await page.getByRole("button", { name: "Back up now" }).click();
   await page.getByText("Manual", { exact: true }).waitFor();
+});
+
+test("an early offer stays available until requested and a withdrawn prompt focuses the steps", async t => {
+  const { url, page, pageErrors } = await openApp(t);
+  await page.goto(url);
+  await ready(page);
+  await page.evaluate(() => {
+    window.dispatchEvent(Object.assign(new Event("beforeinstallprompt", { cancelable: true }), {
+      prompt: () => new Promise((_, reject) => window.addEventListener("withdraw", () => reject(new Error("Withdrawn")))),
+    }));
+  });
+  await page.getByRole("link", { name: "Settings" }).click();
+  await ready(page);
+  const button = page.getByRole("button", { name: "Install Bucketeer" });
+  await button.press("Enter", { timeout: 4000 });
+  assert.ok(await button.isDisabled());
+  await page.evaluate(() => window.dispatchEvent(new Event("withdraw")));
+  await page.getByText(/menu or address bar/).waitFor({ timeout: 3000 });
+  assert.match(await page.locator(":focus").innerText(), /menu or address bar/);
+  assert.deepEqual(pageErrors, []);
 });

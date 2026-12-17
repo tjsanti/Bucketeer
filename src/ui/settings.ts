@@ -103,11 +103,11 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
 
   return el("div", { class: "page" },
     el("div", { class: "page-row" }, el("h1", {}, "Settings")),
-    installCard,
     el("section", { class: "card backups" },
       el("div", { class: "page-row" }, el("h2", {}, "Backups"), button),
       el("div", {}, el("strong", {}, "Folder"), el("div", { class: "muted" }, state.folder)),
-      form, result, note, list, preserved));
+      form, result, note, list, preserved),
+    installCard);
 }
 
 export function backupRows(client: ReturnType<typeof createClient>, backups: Backup[], note: HTMLElement,
