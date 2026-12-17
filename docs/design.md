@@ -180,7 +180,7 @@ Beside the 252px sidebar the desktop pages ran out of room below about 1130px wi
 
 Terms are in `GLOSSARY.md` (Backups); decisions are ADR-0009 to ADR-0013.
 
-- **Settings page:** `/settings`, reached from the budget picker and from the header inside a budget. It holds only settings for the whole server and every budget on it; per-budget things stay in the budget, and the theme toggle (saved per browser) stays in the header. Backups is its first section.
+- **Settings page:** `/settings`, reached from the budget picker and from the header inside a budget. Backups comes first and applies to every budget on the server. Browser users also get installation help below Backups. Installing affects only the current browser and the help stays hidden in the installed app. Per-budget controls stay in the budget and the theme toggle stays in the header.
 - **Backups section:**
   - Schedule: every N hours (default 24) or Off. Off stops only scheduled backups; the section then says plainly that scheduled backups are off and shows how old the newest backup is.
   - Retention: daily (default 7) and weekly (default 8) scheduled backups. Lowering it shows "Extra backups will be removed at the next backup."; nothing is deleted at once.
