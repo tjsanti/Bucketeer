@@ -792,6 +792,11 @@ export function createBucketsPage(ctx: BucketsContext) {
   return {
     root,
     render,
+    async reconnect() {
+      if (!await reloadAndRender()) return false;
+      setNote(note, null);
+      return true;
+    },
   };
 }
 

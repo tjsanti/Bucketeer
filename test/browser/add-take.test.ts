@@ -480,3 +480,26 @@ test("a server refusal keeps the phone sheet open with the amount and reason", {
   await sheet.getByRole("alert").getByText("Nothing is ready to assign.").waitFor();
   assert.equal(await amount.inputValue(), "30");
 });
+
+test("Retry preserves a refused amount and an unfinished amount on another bucket", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId } = await household(url);
+  await openBuckets(page, url, budgetId);
+  const fuel = pill(page, "Fuel");
+  let writes = 0;
+  await page.route("**/assign", route => {
+    writes++;
+    return route.abort();
+  });
+  await fuel.fill("20");
+  await fuel.press("Enter");
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.waitFor();
+  await pill(page, "Rent").fill("35");
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  await ready(page);
+  assert.equal(await fuel.inputValue(), "20");
+  assert.equal(await pill(page, "Rent").inputValue(), "35");
+  assert.equal(writes, 1);
+});

@@ -829,24 +829,37 @@ test("connection Retry refreshes a loaded register without replacing unfinished 
   assert.equal(await payee.inputValue(), "Work in progress");
 });
 
-test("an unconfirmed edit shows the refreshed row alongside the draft", async t => {
-  const { page, url } = await openApp(t);
-  const { budgetId, checking } = await household(url);
-  await post(url, `/api/accounts/${checking.id}/transactions`, { date: today(), amount: 4200, category: { kind: "income" }, payee: "Workshop" });
-  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
-  await ready(page);
-  await page.route("**/api/transactions/*", async route => {
-    await route.fetch();
-    await route.abort();
+for (const phone of [false, true]) {
+  test(`${phone ? "phone" : "desktop"}: a retained edit can revert a committed change after Retry`, async t => {
+    const { page, url } = await openApp(t, phone ? { width: 390, height: 844, touch: true } : {});
+    const { budgetId, checking } = await household(url);
+    await post(url, `/api/accounts/${checking.id}/transactions`, { date: today(), amount: 4200, category: { kind: "income" }, payee: "Workshop" });
+    await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+    await ready(page);
+    let writes = 0;
+    await page.route("**/api/transactions/*", async route => {
+      if (route.request().method() !== "PATCH" || ++writes > 1) return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+    await page.locator(".rrow").click();
+    const editor = phone ? page.getByRole("dialog") : page.locator("form.edit");
+    const payee = editor.getByLabel("Payee");
+    const save = editor.getByRole("button", { name: "Save", exact: true });
+    await payee.fill("Workshop payment");
+    await save.click();
+    await page.getByRole("button", { name: "Retry" }).click();
+    await page.locator(".rrow").filter({ hasText: "Workshop payment" }).waitFor({ timeout: 3000 });
+    if (phone) await page.getByRole("button", { name: "Resume draft" }).click();
+    assert.equal(await payee.inputValue(), "Workshop payment");
+    assert.equal(writes, 1);
+    await payee.fill("Workshop");
+    await save.click();
+    await editor.waitFor({ state: "hidden" });
+    assert.equal(writes, 2);
+    await page.locator(".rrow").getByText("Workshop", { exact: true }).waitFor();
   });
-  await page.locator(".rrow").click();
-  const payee = page.locator("form.edit").getByLabel("Payee");
-  await payee.fill("Workshop payment");
-  await payee.press("Enter");
-  await page.getByRole("button", { name: "Retry" }).click();
-  await page.locator(".rrow").filter({ hasText: "Workshop payment" }).waitFor({ timeout: 3000 });
-  assert.equal(await payee.inputValue(), "Workshop payment");
-});
+}
 
 test("connection Retry after a confirmed save clears the stale refresh warning", async t => {
   const { page, url } = await openApp(t);
@@ -869,26 +882,135 @@ test("connection Retry after a confirmed save clears the stale refresh warning",
   assert.equal(await page.locator(".rrow").count(), 1);
 });
 
-test("an unconfirmed entry dated outside the open month shows that day's register with the draft", async t => {
-  const { page, url } = await openApp(t);
-  const { budgetId, checking } = await household(url);
-  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
-  await ready(page);
-  await page.route("**/transactions?*", async route => {
-    await route.fetch();
-    await route.abort();
+for (const scenario of ["same month", "changed while pending", "blank in past month", "outside month range"]) {
+  test(`an unconfirmed entry checks the submitted date once: ${scenario}`, async t => {
+    const { page, url } = await openApp(t);
+    const { budgetId, checking } = await household(url);
+    const past = iso(localDate(new Date().getDate()));
+    const blank = scenario === "blank in past month";
+    const query = blank ? `?month=${past.slice(0, 7)}` : "";
+    await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}${query}`);
+    await ready(page);
+    const entry = page.locator("form.entry");
+    const date = entry.getByLabel("Date");
+    const submitted = blank ? "" : scenario === "same month" ? today() : scenario === "outside month range" ? "2020-05-04" : past;
+    let writes = 0;
+    await page.route("**/transactions?*", async route => {
+      writes++;
+      const response = await route.fetch();
+      if (scenario === "changed while pending") await date.fill(today());
+      assert.equal(response.status(), scenario === "outside month range" ? 400 : 201);
+      await route.abort();
+    });
+    await date.fill(submitted);
+    await enterIncome(entry);
+    await page.getByRole("button", { name: "Retry" }).click();
+    const notice = page.getByRole("alert").filter({ hasText: "Register refreshed" });
+    await notice.waitFor({ timeout: 3000 });
+    if (scenario === "same month") assert.equal(await page.locator(".rrow").filter({ hasText: "Workshop" }).count(), 1);
+    else if (scenario === "outside month range") assert.match(await notice.innerText(), /outside.*range/i);
+    else assert.match(await notice.innerText(), /Workshop.*42\.00/);
+    assert.equal(await date.inputValue(), scenario === "changed while pending" ? today() : submitted);
+    assert.equal(writes, 1);
   });
-  const entry = page.locator("form.entry");
-  const date = iso(localDate(new Date().getDate()));
-  await entry.getByLabel("Date").fill(date);
+}
+
+async function enterIncome(entry: Locator) {
   await entry.getByLabel("Payee").fill("Workshop");
   await entry.getByLabel("Category").fill("Inc");
   await entry.getByLabel("Category").press("Enter");
   await entry.getByLabel("Amount").fill("42");
   await entry.getByLabel("Amount").press("Enter");
+}
+
+test("a pending edit cannot switch to a different row", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  for (const payee of ["First", "Second"]) {
+    await post(url, `/api/accounts/${checking.id}/transactions`, { date: today(), amount: 4200, category: { kind: "income" }, payee });
+  }
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/transactions/*", async route => {
+    await gate;
+    await route.abort();
+  });
+  await page.locator(".rrow").filter({ hasText: "First" }).click();
+  const payee = page.locator("form.edit").getByLabel("Payee");
+  await payee.fill("First edited");
+  await payee.press("Enter");
+  await page.locator(".rrow").filter({ hasText: "Second" }).click();
+  release();
   await page.getByRole("button", { name: "Retry" }).click();
   await page.getByText(/Register refreshed/).waitFor();
-  assert.match(await page.getByRole("alert").filter({ hasText: "Register refreshed" }).innerText(), /Workshop.*42\.00/);
-  assert.equal(await entry.getByLabel("Date").inputValue(), date);
-  assert.equal(await page.locator(".rrow").count(), 0);
+  assert.equal(await payee.inputValue(), "First edited");
+});
+
+test("invalid resubmission keeps uncertainty and keyboard Retry through a failed read", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  await page.route("**/transactions?*", route => route.abort());
+  await page.route("**/months/*", route => route.abort(), { times: 1 });
+  const entry = page.locator("form.entry");
+  await enterIncome(entry);
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.waitFor();
+  await entry.getByLabel("Amount").fill("");
+  await entry.getByLabel("Amount").press("Enter");
+  await page.getByText(/Enter an amount/).waitFor();
+  assert.equal(await retry.count(), 1);
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  await page.getByText(/Couldn’t refresh.*couldn’t confirm/).waitFor();
+  assert.ok(await retry.evaluate(button => document.activeElement === button));
+  await page.keyboard.press("Enter");
+  await page.getByText(/Register refreshed/).waitFor();
+  assert.equal(await entry.locator(":focus").count(), 1);
+});
+
+test("a lost Cleared response is checked without repeating the tick", async t => {
+  const { url, page } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, { date: today(), amount: 2500, category: { kind: "income" }, payee: "Workshop" });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  let writes = 0;
+  await page.route("**/api/transactions/*", async route => {
+    writes++;
+    await route.fetch();
+    await route.abort();
+  });
+  const tick = page.locator(".rrow").getByRole("checkbox");
+  await tick.click();
+  await page.getByText(/couldn’t confirm the Cleared change/).waitFor();
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  assert.ok(await tick.isChecked());
+  assert.equal(writes, 1);
+});
+
+test("a failed Reconcile refresh keeps a single Retry and the uncertain draft", async t => {
+  const { url, page } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const initial = page.waitForResponse("**/reconcile**");
+  await page.getByRole("button", { name: "Reconcile" }).click();
+  await initial;
+  await page.route("**/transactions?*", route => route.abort());
+  await page.route("**/reconcile**", route => route.abort(), { times: 1 });
+  const entry = page.locator("form.entry");
+  await enterIncome(entry);
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.click();
+  await page.getByText(/Couldn’t refresh.*couldn’t confirm/).waitFor();
+  assert.equal(await retry.count(), 1);
+  await retry.click();
+  await page.getByText(/Register refreshed/).waitFor();
+  assert.equal(await entry.getByLabel("Amount").inputValue(), "42");
 });

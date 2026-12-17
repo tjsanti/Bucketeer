@@ -203,3 +203,20 @@ test("connection Retry on first run keeps the budget name and never repeats Crea
   assert.equal(await name.inputValue(), "Household");
   assert.equal(writes, 1);
 });
+
+test("a gateway error during the read after a rename leaves Retry outside the closed sheet", async t => {
+  const { url, page } = await openApp(t);
+  await seedBudget(url, "Old");
+  await page.goto(url);
+  await ready(page);
+  await page.locator("#budget-button").click();
+  await page.getByRole("button", { name: "Rename budget" }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Name").fill("Renamed");
+  await page.route("**/api/budgets", route => route.fulfill({ status: 502, contentType: "text/html", body: "Bad gateway" }), { times: 1 });
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await sheet.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Retry" }).click();
+  await ready(page);
+  assert.equal(await page.locator("#budget-label").innerText(), "Renamed");
+});

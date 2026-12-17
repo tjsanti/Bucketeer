@@ -165,3 +165,16 @@ test("the failure banner links to Settings and disappears when scheduling is off
   await warning.waitFor({ state: "hidden" });
   await page.getByText(/Scheduled backups are off/).waitFor();
 });
+
+test("Retry refreshes backups without replacing an unfinished schedule", async t => {
+  const { url, page } = await openApp(t);
+  await page.goto(url + "/settings");
+  await ready(page);
+  const daily = page.getByLabel("Daily backups");
+  await daily.fill("13");
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  assert.equal(await daily.inputValue(), "13");
+});
