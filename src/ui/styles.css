@@ -1284,6 +1284,10 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
   .input { font-size: 16px; }
 }
 
+@media (pointer: coarse) {
+  .cin, .pill-in, .btable .pill-in { font-size: 16px; }
+}
+
 /* A keyboard can leave only a few lines in landscape. Scroll the entire form then. */
 dialog.sheet.raised {
   top: auto; bottom: calc(100% - var(--visible-top) - var(--visible-height)); margin-block: 0; max-height: var(--visible-height);

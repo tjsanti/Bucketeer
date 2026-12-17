@@ -816,6 +816,7 @@ export function createRegisterPage(ctx: RegisterContext) {
         if (error instanceof SplitError) {
           draft.splits.showNote(error);
           (error.target ?? draft.amount).focus();
+          draft.splits.root.querySelector(".snote")?.scrollIntoView({ block: "nearest" });
           return;
         }
         draft.mark(error instanceof DraftError ? error.field : fieldOf(error));
