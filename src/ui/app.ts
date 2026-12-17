@@ -28,7 +28,7 @@ const client = createClient(window.location.origin, (restored) => {
   document.body.append(notice);
   notice.showModal();
   window.setTimeout(() => window.location.reload(), 2000);
-});
+}, disconnected);
 const main = byId("main");
 const budgetKey = "bucketeer-budget";
 let routeSeq = 0;
@@ -177,10 +177,63 @@ function showFirstRun(): void {
     event.preventDefault();
     reportFailure(create(), note);
   });
+  refreshInPlace = checked => {
+    reportFailure(client.listBudgets().then(async budgets => {
+      if (!form.isConnected) return checked(false);
+      if (budgets.length) {
+        await route();
+        return checked(false);
+      }
+      setNote(note, null);
+      checked(true);
+    }, () => checked(false)), showProblem);
+  };
   main.replaceChildren(el("div", { class: "page" }, el("section", { class: "start card" }, el("h1", {}, "Start a budget"), form)));
   document.title = "Bucketeer";
   input.focus();
 }
+
+// Keep live forms attached during recovery so field values and selection survive.
+let refreshInPlace: ((checked: (ok: boolean) => void) => void) | undefined;
+const retry = el("button", { type: "button", class: "btn btn-secondary" }, "Retry");
+const connectionMessage = el("span", {});
+const connection = el("div", { class: "note backup-warning", role: "alert" },
+  icon("alert", "sm"), connectionMessage, retry);
+let healthOnly = false;
+function disconnected(health = false): void {
+  if (document.querySelector(".check-save")) return;
+  connectionMessage.textContent = "Connection lost. Check your network and try again.";
+  if (health && connection.isConnected) return;
+  healthOnly = health;
+  if (connection.isConnected) return;
+  const sheet = document.querySelector("dialog[open] .sheet-head");
+  if (sheet) sheet.after(connection);
+  else main.prepend(connection);
+}
+document.addEventListener("close", event => {
+  if (event.target instanceof HTMLDialogElement && event.target.contains(connection)) main.prepend(connection);
+}, true);
+window.addEventListener("offline", () => disconnected());
+window.addEventListener("online", refreshBackupWarning);
+retry.addEventListener("click", () => {
+  if (retry.hasAttribute("aria-disabled")) return;
+  retry.setAttribute("aria-disabled", "true");
+  const owner = routeSeq;
+  function finish(ok: boolean) {
+    retry.removeAttribute("aria-disabled");
+    if (!ok || owner !== routeSeq) return;
+    const dialog = connection.closest("dialog");
+    const focused = document.activeElement === retry;
+    connection.remove();
+    if (dialog) {
+      const note = dialog.querySelector<HTMLElement>(".snote");
+      if (note) setNote(note, null);
+    }
+    if (focused) (dialog?.querySelector<HTMLElement>("input:not(:disabled)") ?? main).focus();
+  }
+  if (refreshInPlace) refreshInPlace(finish);
+  else reportFailure(route().finally(() => finish(false)), showProblem);
+});
 
 const backupWarning = el("div", { class: "note backup-warning", role: "alert" });
 let healthRequest = 0;
@@ -191,6 +244,8 @@ async function readBackupWarning() {
     if (health.status !== "ok") return;
     const { backups } = health;
     if (request !== healthRequest) return;
+    if (healthOnly) connection.remove();
+    else if (connection.isConnected) connectionMessage.textContent = "Server reachable. Retry to refresh this page.";
     if (backups.state === "failed" || backups.state === "overdue") {
       const message = backups.folderError ? "Backup folder unavailable." : backups.state === "failed" ? "Backup failed." : "Backup overdue.";
       backupWarning.replaceChildren(icon("alert", "sm"), el("a", { href: "/settings" }, `${message} Check backup settings.`));
@@ -207,6 +262,8 @@ window.setInterval(refreshBackupWarning, 60000);
 window.addEventListener("focus", refreshBackupWarning);
 
 async function route(): Promise<void> {
+  connection.remove();
+  refreshInPlace = undefined;
   const seq = ++routeSeq;
   const stale = () => seq !== routeSeq;
   main.setAttribute("aria-busy", "true");
@@ -222,7 +279,9 @@ async function route(): Promise<void> {
       showSide(null);
       const [state, settings] = await Promise.all([client.listBackups(), client.backupSettings()]);
       if (stale()) return;
-      main.replaceChildren(settingsPage(client, state, settings, refreshBackupWarning));
+      const page = settingsPage(client, state, settings, refreshBackupWarning);
+      main.replaceChildren(page.root);
+      refreshInPlace = checked => reportFailure(page.refresh().then(() => checked(true)), () => checked(false));
       document.title = "Settings · Bucketeer";
       return;
     }
@@ -290,21 +349,27 @@ async function route(): Promise<void> {
         snack: shell.showSnack,
         monthHeader: header.root,
         month,
+        range,
         past: month < range.current,
         today: range.today,
         refresh,
+        checkingSave: () => { if (!stale()) connection.remove(); },
       });
 
-      function refresh(snapshot: RegisterSnapshot | undefined): boolean {
-        if (stale()) return false;
-        const version = ++revision;
+      function refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void): boolean {
+        if (stale()) {
+          checked?.(false);
+          return false;
+        }
+        // A manual read must not cancel the automatic retries for a confirmed write.
+        const version = checked ? revision : ++revision;
         const superseded = () => stale() || version !== revision;
         let logged = false;
         function draw(accounts: Account[], next: typeof data): boolean {
           const current = accounts.find((candidate) => candidate.id === accountId);
           if (!current) return false;
           try {
-            page.render({ ...next, accounts, account: current });
+            page.render({ ...next, accounts, account: current }, !!checked);
             showSide({ accounts });
             data = next;
             return true;
@@ -320,13 +385,18 @@ async function route(): Promise<void> {
         // Retry only reads. A newer write or route owns the screen, even if an old request finishes last.
         const delays = [1000, 3000, 8000];
         async function read(attempt: number): Promise<void> {
-          if (superseded()) return;
+          if (superseded()) return checked?.(false);
           const result = await Promise.all([loadSide(budget.id), load()]).catch(() => null);
-          if (superseded()) return;
-          if (result && draw(result[0].accounts, result[1])) {
+          if (superseded()) return checked?.(false);
+          const refreshed = !!result && draw(result[0].accounts, result[1]);
+          if (refreshed && checked && !await page.checkReconcile().catch(() => false)) return checked(false);
+          if (superseded()) return checked?.(false);
+          if (refreshed) {
             page.refreshWarning("clear");
-            return;
+            if (!checked) connection.remove();
+            return checked?.(true);
           }
+          if (checked) return checked(false);
           if (attempt === 0) page.refreshWarning("retrying");
           const delay = delays[attempt];
           if (delay === undefined) page.refreshWarning("failed");
@@ -335,6 +405,7 @@ async function route(): Promise<void> {
         reportFailure(read(0), showProblem);
         return drawn;
       }
+      refreshInPlace = checked => refresh(undefined, checked);
       page.render({ account, accounts: side.accounts, ...data });
       main.replaceChildren(page.root);
       restoreMonthFocus(header);
@@ -365,6 +436,7 @@ async function route(): Promise<void> {
           if (stale()) throw new Error("This page has changed.");
           try {
             showSide(next);
+            if (!retry.hasAttribute("aria-disabled")) connection.remove();
           } catch (error) {
             // A failure drawing what was read is a bug; the page reports it like a failed read.
             console.error(error);
@@ -375,6 +447,7 @@ async function route(): Promise<void> {
       });
       showSide(side);
       page.render(first);
+      refreshInPlace = checked => reportFailure(page.reconnect().then(checked), () => checked(false));
       page.root.append(recentActivity({ transactions: recent, accounts: side.accounts, table: first.table, showAccount: false }) ?? "");
       main.replaceChildren(page.root);
       restoreMonthFocus(header);
@@ -410,6 +483,7 @@ async function route(): Promise<void> {
         try {
           showSide(next);
           page.render(next.accounts, nextBalances);
+          connection.remove();
           page.note(null);
         } catch (error) {
           // A failure drawing what was read is a bug.
@@ -420,6 +494,15 @@ async function route(): Promise<void> {
     });
     showSide(side);
     page.render(side.accounts, balances);
+    refreshInPlace = checked => {
+      reportFailure(Promise.all([loadSide(budget.id), client.accountBalances(budget.id, month)]).then(([next, totals]) => {
+        if (stale()) return checked(false);
+        showSide(next);
+        page.render(next.accounts, totals);
+        page.note(null);
+        checked(true);
+      }), () => checked(false));
+    };
     page.root.append(recentActivity({ transactions: recent, accounts: side.accounts, table, showAccount: true }) ?? "");
     main.replaceChildren(page.root);
     restoreMonthFocus(header);
@@ -431,7 +514,12 @@ async function route(): Promise<void> {
       startupScreen(client, main, error.code, error.message);
       return;
     }
-    showMessage("Could not load", messageOf(error));
+    if (error instanceof ApiError && error.code === "unreachable") {
+      main.replaceChildren(el("div", { class: "page" }, el("h1", {}, "Could not load")));
+      document.title = "Could not load · Bucketeer";
+      main.prepend(connection);
+      healthOnly = false;
+    } else showMessage("Could not load", messageOf(error));
   } finally {
     if (!stale()) {
       main.removeAttribute("aria-busy");

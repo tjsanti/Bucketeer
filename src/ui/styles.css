@@ -429,6 +429,7 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 /* Empty, the live region stays in the DOM (so a later message is announced) but takes no space. */
 .note:empty, .snote:empty { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); }
 .note .icon, .snote .icon { margin-top: 1px; }
+.note > .btn { flex: none; }
 
 /* ==========================================================================
    App frame and sidebar

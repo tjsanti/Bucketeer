@@ -432,3 +432,25 @@ test("a new account's balance date defaults to the server's today, not the brows
   assert.equal(await page.locator("dialog").getByLabel("Balance on").inputValue(), serverToday);
   assert.deepEqual(app.pageErrors, []);
 });
+
+test("Retry in an account sheet reveals a committed account without repeating the write", async t => {
+  const app = await openApp(t);
+  const { page } = app;
+  await openAccounts(app);
+  let writes = 0;
+  await page.route("**/accounts", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    writes++;
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Add account" }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Name").fill("Holiday");
+  await sheet.getByRole("button", { name: "Add account" }).click();
+  await sheet.getByRole("button", { name: "Retry" }).click();
+  await page.locator("#main").getByText("Holiday", { exact: true }).first().waitFor();
+  assert.equal(await sheet.getByLabel("Name").inputValue(), "Holiday");
+  assert.doesNotMatch(await sheet.innerText(), /Cannot reach/);
+  assert.equal(writes, 1);
+});

@@ -101,13 +101,21 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
     setNote(note, `Backup failed. ${reason}`);
   }));
 
-  return el("div", { class: "page" },
+  const root = el("div", { class: "page" },
     el("div", { class: "page-row" }, el("h1", {}, "Settings")),
     el("section", { class: "card backups" },
       el("div", { class: "page-row" }, el("h2", {}, "Backups"), button),
       el("div", {}, el("strong", {}, "Folder"), el("div", { class: "muted" }, state.folder)),
       form, result, note, list, preserved),
     installCard);
+  return {
+    root,
+    async refresh() {
+      const [next, schedule] = await Promise.all([client.listBackups(), client.backupSettings()]);
+      settings = schedule;
+      render(next);
+    },
+  };
 }
 
 export function backupRows(client: ReturnType<typeof createClient>, backups: Backup[], note: HTMLElement,

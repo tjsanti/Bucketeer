@@ -182,3 +182,41 @@ test("a separate browser or a missing remembered budget falls back to the first 
   await ready(page);
   assert.equal(page.url(), `${url}/budgets/${first}/buckets`);
 });
+
+test("connection Retry on first run keeps the budget name and never repeats Create", async t => {
+  const { url, page } = await openApp(t);
+  await page.goto(url);
+  await ready(page);
+  let writes = 0;
+  await page.route("**/api/budgets", async route => {
+    if (route.request().method() === "GET") return route.continue();
+    writes++;
+    await route.abort();
+  });
+  const name = page.getByLabel("Budget name");
+  await name.fill("Household");
+  await page.getByRole("button", { name: "Create budget" }).click();
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  await ready(page);
+  assert.equal(await name.inputValue(), "Household");
+  assert.equal(writes, 1);
+});
+
+test("a gateway error during the read after a rename leaves Retry outside the closed sheet", async t => {
+  const { url, page } = await openApp(t);
+  await seedBudget(url, "Old");
+  await page.goto(url);
+  await ready(page);
+  await page.locator("#budget-button").click();
+  await page.getByRole("button", { name: "Rename budget" }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Name").fill("Renamed");
+  await page.route("**/api/budgets", route => route.fulfill({ status: 502, contentType: "text/html", body: "Bad gateway" }), { times: 1 });
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await sheet.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Retry" }).click();
+  await ready(page);
+  assert.equal(await page.locator("#budget-label").innerText(), "Renamed");
+});
