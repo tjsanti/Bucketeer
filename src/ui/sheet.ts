@@ -132,7 +132,7 @@ export function showSheet(dialog: HTMLDialogElement): void {
     if (!raised) return;
     dialog.style.setProperty("--visible-height", `${viewport.height}px`);
     dialog.style.setProperty("--visible-top", `${viewport.offsetTop}px`);
-    const active = dialog.querySelector(".snote:not(:empty), .sstat.err, .note[role=alert]:not(:empty)") ?? document.activeElement;
+    const active = dialog.querySelector(".snote:not(:empty), .sstat.err") ?? document.activeElement;
     if (active && active !== dialog && dialog.contains(active)) active.scrollIntoView({ block: "nearest" });
   };
   viewport.addEventListener("resize", follow);

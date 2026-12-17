@@ -508,6 +508,8 @@ export function createRegisterPage(ctx: RegisterContext) {
       paint();
       ctx.refresh(undefined);
       start.focus();
+    }).catch(error => {
+      if (!uncertainChange(error, "Reconcile")) throw error;
     }), note);
   });
 
@@ -522,11 +524,18 @@ export function createRegisterPage(ctx: RegisterContext) {
 
   function uncertainChange(error: unknown, action: string): boolean {
     if (!(error instanceof ApiError && ["unreachable", "invalid_response"].includes(error.code))) return false;
+    showChangeWarning(action);
+    return true;
+  }
+
+  const changeWarning = el("div", { class: "note", role: "alert" });
+  function showChangeWarning(action: string): void {
+    if (!root.isConnected) return;
     ctx.checkingSave();
     const button = el("button", { type: "button", class: "btn btn-secondary check-save" }, "Retry");
     const message = el("span", {}, `We couldn’t confirm ${action}. Retry to check the register.`);
-    const warning = el("div", { class: "note", role: "alert" }, icon("alert", "sm"), message, button);
-    note.before(warning);
+    changeWarning.replaceChildren(icon("alert", "sm"), message, button);
+    note.before(changeWarning);
     button.addEventListener("click", () => {
       if (button.hasAttribute("aria-disabled")) return;
       button.setAttribute("aria-disabled", "true");
@@ -536,13 +545,18 @@ export function createRegisterPage(ctx: RegisterContext) {
           message.textContent = `Couldn’t refresh the register. We still couldn’t confirm ${action}.`;
           return;
         }
-        warning.remove();
+        if (button.isConnected) changeWarning.remove();
         heading.tabIndex = -1;
         heading.focus();
       });
     });
     button.focus();
-    return true;
+  }
+
+  function dismissDraft(target: HTMLElement): void {
+    const unchecked = target.querySelector(".check-save");
+    target.remove();
+    if (unchecked) showChangeWarning("the save");
   }
 
   function unconfirmed(error: unknown, target: HTMLElement, day: string, original?: RegisterTransaction | null, inspect?: (message: string) => void): boolean {
@@ -551,7 +565,10 @@ export function createRegisterPage(ctx: RegisterContext) {
     const retry = el("button", { type: "button", class: "btn btn-secondary check-save" }, "Retry");
     const message = el("span", {}, "Connection lost. We couldn’t confirm the save. Retry to check the register before saving again.");
     target.replaceChildren(icon("alert", "sm"), message, retry);
-    if (target === recovery) note.before(recovery);
+    if (target === recovery) {
+      note.before(recovery);
+      retry.focus();
+    }
 
     function failed() {
       retry.removeAttribute("aria-disabled");
@@ -748,7 +765,7 @@ export function createRegisterPage(ctx: RegisterContext) {
   }
   onKeys(entry, () => reportFailure(saveEntry(), note), () => {
     entryDraft.load(null);
-    recovery.remove();
+    if (!editing?.checking) dismissDraft(recovery);
     setNote(note, null);
   });
 
@@ -775,7 +792,7 @@ export function createRegisterPage(ctx: RegisterContext) {
 
   function stopEdit(focusRow: boolean): void {
     if (saving) return;
-    if (editing?.checking) recovery.remove();
+    if (editing?.checking) dismissDraft(recovery);
     const id = editing?.id;
     editing = null;
     setNote(note, null);
@@ -900,6 +917,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       const notice = el("div", { class: "note", role: "status" }, el("span", {}, message), resume);
       resume.addEventListener("click", () => {
         notice.remove();
+        sheetRecovery.remove();
         showSheet(dialog);
         draft.amount.focus();
       });
@@ -923,7 +941,11 @@ export function createRegisterPage(ctx: RegisterContext) {
           return;
         }
         if (action && uncertainChange(error, action)) {
-          dialog.close();
+          if (action === "Undo") {
+            status.className = "sstat";
+            accountStatus();
+            inspect("Check the register before continuing with your next transaction.");
+          } else dialog.close();
           return;
         }
         if (unconfirmed(error, sheetRecovery, submittedDay, transaction, inspect)) {
@@ -1003,6 +1025,12 @@ export function createRegisterPage(ctx: RegisterContext) {
     dialog.addEventListener("cancel", (event) => { if (running) event.preventDefault(); });
     returnFocusOnClose(dialog, () =>
       (transaction && body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(transaction.id)}"]`)) ?? addButton);
+    dialog.addEventListener("close", () => {
+      if (sheetRecovery.querySelector(".check-save")) dismissDraft(sheetRecovery);
+      const retry = changeWarning.querySelector<HTMLButtonElement>("button");
+      retry?.focus();
+      retry?.scrollIntoView({ block: "center" });
+    });
     showSheet(dialog);
     draft.amount.focus();
   }
@@ -1130,6 +1158,8 @@ export function createRegisterPage(ctx: RegisterContext) {
         ({ account, table, accounts, payees, transactions, editing } = shown);
         throw error;
       }
+      // A complete read supersedes warnings about changes already visible in this register.
+      if (!checking) changeWarning.remove();
       monthRows = data.register.transactions;
       if (!reconcile.hidden) {
         updateDifference();

@@ -196,13 +196,16 @@ function showFirstRun(): void {
 // Keep live forms attached during recovery so field values and selection survive.
 let refreshInPlace: ((checked: (ok: boolean) => void) => void) | undefined;
 const retry = el("button", { type: "button", class: "btn btn-secondary" }, "Retry");
+const connectionMessage = el("span", {});
 const connection = el("div", { class: "note backup-warning", role: "alert" },
-  icon("alert", "sm"), el("span", {}, "Connection lost. Check your network and try again."), retry);
+  icon("alert", "sm"), connectionMessage, retry);
 let healthOnly = false;
 function disconnected(health = false): void {
   if (document.querySelector(".check-save")) return;
+  connectionMessage.textContent = "Connection lost. Check your network and try again.";
   if (health && connection.isConnected) return;
   healthOnly = health;
+  if (connection.isConnected) return;
   const sheet = document.querySelector("dialog[open] .sheet-head");
   if (sheet) sheet.after(connection);
   else main.prepend(connection);
@@ -211,6 +214,7 @@ document.addEventListener("close", event => {
   if (event.target instanceof HTMLDialogElement && event.target.contains(connection)) main.prepend(connection);
 }, true);
 window.addEventListener("offline", () => disconnected());
+window.addEventListener("online", refreshBackupWarning);
 retry.addEventListener("click", () => {
   if (retry.hasAttribute("aria-disabled")) return;
   retry.setAttribute("aria-disabled", "true");
@@ -225,7 +229,7 @@ retry.addEventListener("click", () => {
       const note = dialog.querySelector<HTMLElement>(".snote");
       if (note) setNote(note, null);
     }
-    if (focused) (dialog?.querySelector<HTMLElement>("input, button") ?? main).focus();
+    if (focused) (dialog?.querySelector<HTMLElement>("input:not(:disabled)") ?? main).focus();
   }
   if (refreshInPlace) refreshInPlace(finish);
   else reportFailure(route().finally(() => finish(false)), showProblem);
@@ -241,6 +245,7 @@ async function readBackupWarning() {
     const { backups } = health;
     if (request !== healthRequest) return;
     if (healthOnly) connection.remove();
+    else if (connection.isConnected) connectionMessage.textContent = "Server reachable. Retry to refresh this page.";
     if (backups.state === "failed" || backups.state === "overdue") {
       const message = backups.folderError ? "Backup folder unavailable." : backups.state === "failed" ? "Backup failed." : "Backup overdue.";
       backupWarning.replaceChildren(icon("alert", "sm"), el("a", { href: "/settings" }, `${message} Check backup settings.`));
@@ -348,7 +353,7 @@ async function route(): Promise<void> {
         past: month < range.current,
         today: range.today,
         refresh,
-        checkingSave: () => connection.remove(),
+        checkingSave: () => { if (!stale()) connection.remove(); },
       });
 
       function refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void): boolean {
@@ -388,7 +393,7 @@ async function route(): Promise<void> {
           if (superseded()) return checked?.(false);
           if (refreshed) {
             page.refreshWarning("clear");
-            connection.remove();
+            if (!checked) connection.remove();
             return checked?.(true);
           }
           if (checked) return checked(false);
@@ -431,6 +436,7 @@ async function route(): Promise<void> {
           if (stale()) throw new Error("This page has changed.");
           try {
             showSide(next);
+            if (!retry.hasAttribute("aria-disabled")) connection.remove();
           } catch (error) {
             // A failure drawing what was read is a bug; the page reports it like a failed read.
             console.error(error);
@@ -477,6 +483,7 @@ async function route(): Promise<void> {
         try {
           showSide(next);
           page.render(next.accounts, nextBalances);
+          connection.remove();
           page.note(null);
         } catch (error) {
           // A failure drawing what was read is a bug.
