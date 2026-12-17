@@ -120,7 +120,6 @@ export function openBucketSheet(options: BucketSheetOptions): void {
     },
   });
   const { dialog } = sheet;
-  dialog.classList.add("bucket-sheet");
   submitButton = dialog.querySelector<HTMLButtonElement>("button[type=submit]");
   const edit = el("button", { class: "icon-btn", type: "button", "aria-label": `Edit ${bucket.name}` }, icon("pencil", "sm"));
   edit.addEventListener("click", () => {
@@ -129,20 +128,4 @@ export function openBucketSheet(options: BucketSheetOptions): void {
   });
   dialog.querySelector(".sheet-head [aria-label=Close]")?.before(edit);
   setMode("add");
-
-  // Follow the on-screen keyboard: lift the sheet to the bottom of the visual viewport.
-  const viewport = window.visualViewport;
-  const follow = () => {
-    if (!viewport) return;
-    const covered = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-    dialog.style.setProperty("--kb", `${Math.round(covered)}px`);
-    if (document.activeElement === amount) amount.scrollIntoView({ block: "nearest" });
-  };
-  viewport?.addEventListener("resize", follow);
-  viewport?.addEventListener("scroll", follow);
-  dialog.addEventListener("close", () => {
-    viewport?.removeEventListener("resize", follow);
-    viewport?.removeEventListener("scroll", follow);
-  });
-  follow();
 }

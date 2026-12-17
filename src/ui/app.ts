@@ -440,5 +440,15 @@ async function route(): Promise<void> {
   }
 }
 
-window.addEventListener("popstate", () => reportFailure(route(), showProblem));
+window.addEventListener("popstate", () => {
+  // Keep the owning page alive until the request can report its outcome.
+  const busy = document.querySelector<HTMLFormElement>('dialog.sheet[open] form[aria-busy="true"]');
+  if (busy) {
+    window.history.pushState(null, "", busy.action);
+    return;
+  }
+  // Sheets live outside main and would otherwise stay open over the previous page.
+  for (const sheet of document.querySelectorAll<HTMLDialogElement>("dialog.sheet[open]")) sheet.close();
+  reportFailure(route(), showProblem);
+});
 await route();

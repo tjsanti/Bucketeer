@@ -185,6 +185,18 @@ for (const scheme of ["light", "dark"] as const) {
     await sheet.getByRole("button", { name: "Save and close" }).tap();
     const note = splits.locator(".snote");
     await note.filter({ hasText: "$10.00 left to assign" }).waitFor();
+    for (const height of [480, 160, 161]) {
+      await page.evaluate(height => {
+        Object.defineProperty(window.visualViewport, "height", { value: height, configurable: true });
+        window.visualViewport!.dispatchEvent(new Event("resize"));
+      }, height);
+      const box = (await note.boundingBox())!;
+      assert.ok(box.y >= 0 && box.y + box.height <= height, `Split error visible at ${height}px`);
+    }
+    await page.evaluate(() => {
+      Reflect.deleteProperty(window.visualViewport!, "height");
+      window.visualViewport!.dispatchEvent(new Event("resize"));
+    });
     await splits.getByLabel("Split line 2 amount").fill("30");
     assert.equal(compact(await note.innerText()), "");
 
