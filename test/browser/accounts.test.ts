@@ -384,7 +384,7 @@ for (const width of [390, 375, 360]) {
     assert.ok((await box(page.locator("#theme-toggle")).then((b) => b.x)) > bar.x + bar.width - 1, "Brand and toggle share the top row.");
 
     // Tap the blank space to the right of the name, then the balance.
-    const name = page.getByRole("cell", { name: "Checking" });
+    const name = page.getByRole("rowheader", { name: "Checking", exact: true });
     const dialog = page.locator("dialog");
     async function expectCheckingRegisterAndGoBack() {
       assert.equal(await dialog.isVisible(), false);
