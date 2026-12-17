@@ -729,3 +729,29 @@ test("account figures stay separate and readable with long balances across break
     assert.equal(await noHorizontalScroll(page), true);
   }
 });
+
+test("landscape touch keeps register fields and assignment pills readable at 16px", async t => {
+  const { page, url } = await openApp(t, { touch: true });
+  const { budgetId, checking } = await household(url);
+  for (const width of [761, 844]) {
+    const size = { width, height: 390 };
+    await openAt(page, `${url}/budgets/${budgetId}/accounts/${checking.id}`, size);
+    assert.ok(await page.evaluate(() => matchMedia("(pointer: coarse)").matches));
+    const entry = page.locator("form.entry");
+    for (const field of await entry.locator(".cin").all()) {
+      assert.equal(await field.evaluate(node => getComputedStyle(node).fontSize), "16px");
+    }
+    for (const [name, value] of [["Payee", "Bakery"], ["Memo", "Bread"], ["Amount", "1234.56"]] as const) {
+      const field = entry.getByLabel(name);
+      await field.fill(value);
+      await assertShowsValue(field, `${name} at ${width}px`);
+    }
+    assert.ok(await noHorizontalScroll(page));
+    await openAt(page, `${url}/budgets/${budgetId}/buckets`, size);
+    const pill = page.locator(".brow", { hasText: "Groceries" }).locator(".pill-in");
+    assert.equal(await pill.evaluate(node => getComputedStyle(node).fontSize), "16px");
+    await pill.fill("1234.56");
+    await assertShowsValue(pill, `assignment at ${width}px`);
+    assert.ok(await noHorizontalScroll(page));
+  }
+});

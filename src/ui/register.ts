@@ -307,7 +307,8 @@ export function createRegisterPage(ctx: RegisterContext) {
     el("div", {}, el("p", { class: "label" }, "Cleared"), cleared),
     el("div", {}, el("p", { class: "label" }, "Uncleared"), uncleared));
   const note = el("div", { class: "note", role: "alert" });
-  const recovery = el("div", { class: "note", role: "alert" });
+  const entryRecovery = el("div", { class: "note", role: "alert" });
+  const editRecovery = el("div", { class: "note", role: "alert" });
   let refreshNotice: ChildNode | null = null;
   const payeeListId = uid("payees");
   const payeeList = el("datalist", { id: payeeListId });
@@ -522,34 +523,51 @@ export function createRegisterPage(ctx: RegisterContext) {
     }, 2600);
   }
 
+  function uncertain(error: unknown): boolean {
+    return error instanceof ApiError && (error.code === "unreachable" || error.code === "invalid_response");
+  }
+
   function uncertainChange(error: unknown, action: string): boolean {
-    if (!(error instanceof ApiError && ["unreachable", "invalid_response"].includes(error.code))) return false;
+    if (!uncertain(error)) return false;
     showChangeWarning(action);
     return true;
+  }
+
+  // Both a failed read of the submitted day and a failed register refresh leave Retry live.
+  function offerRetry(target: HTMLElement, action: string, text: string, check: () => Promise<void>): HTMLButtonElement {
+    ctx.checkingSave();
+    const retry = el("button", { type: "button", class: "btn btn-secondary check-save" }, "Retry");
+    const message = el("span", {}, text);
+    target.replaceChildren(icon("alert", "sm"), message, retry);
+    function failed() {
+      retry.removeAttribute("aria-disabled");
+      message.textContent = `Couldn’t refresh the register. We still couldn’t confirm ${action}.`;
+    }
+    retry.addEventListener("click", () => {
+      if (retry.hasAttribute("aria-disabled")) return;
+      retry.setAttribute("aria-disabled", "true");
+      reportFailure(check(), failed);
+    });
+    return retry;
+  }
+
+  async function refreshForRetry(retry: HTMLButtonElement): Promise<boolean> {
+    if (!retry.isConnected) return false;
+    const refreshed = await new Promise<boolean>(resolve => ctx.refresh(undefined, resolve));
+    if (!refreshed) throw new Error("Couldn’t refresh the register.");
+    return retry.isConnected;
   }
 
   const changeWarning = el("div", { class: "note", role: "alert" });
   function showChangeWarning(action: string): void {
     if (!root.isConnected) return;
-    ctx.checkingSave();
-    const button = el("button", { type: "button", class: "btn btn-secondary check-save" }, "Retry");
-    const message = el("span", {}, `We couldn’t confirm ${action}. Retry to check the register.`);
-    changeWarning.replaceChildren(icon("alert", "sm"), message, button);
-    note.before(changeWarning);
-    button.addEventListener("click", () => {
-      if (button.hasAttribute("aria-disabled")) return;
-      button.setAttribute("aria-disabled", "true");
-      ctx.refresh(undefined, ok => {
-        button.removeAttribute("aria-disabled");
-        if (!ok) {
-          message.textContent = `Couldn’t refresh the register. We still couldn’t confirm ${action}.`;
-          return;
-        }
-        if (button.isConnected) changeWarning.remove();
-        heading.tabIndex = -1;
-        heading.focus();
-      });
+    const button = offerRetry(changeWarning, action, `We couldn’t confirm ${action}. Retry to check the register.`, async () => {
+      if (!await refreshForRetry(button)) return;
+      changeWarning.remove();
+      heading.tabIndex = -1;
+      heading.focus();
     });
+    note.before(changeWarning);
     button.focus();
   }
 
@@ -559,51 +577,42 @@ export function createRegisterPage(ctx: RegisterContext) {
     if (unchecked) showChangeWarning("the save");
   }
 
-  function unconfirmed(error: unknown, target: HTMLElement, day: string, original?: RegisterTransaction | null, inspect?: (message: string) => void): boolean {
-    if (!(error instanceof ApiError && ["unreachable", "invalid_response"].includes(error.code))) return false;
-    ctx.checkingSave();
-    const retry = el("button", { type: "button", class: "btn btn-secondary check-save" }, "Retry");
-    const message = el("span", {}, "Connection lost. We couldn’t confirm the save. Retry to check the register before saving again.");
-    target.replaceChildren(icon("alert", "sm"), message, retry);
-    if (target === recovery) {
-      note.before(recovery);
-      retry.focus();
-    }
-
-    function failed() {
-      retry.removeAttribute("aria-disabled");
-      message.textContent = "Couldn’t refresh the register. We still couldn’t confirm the save.";
-    }
-    async function check() {
-      if (retry.hasAttribute("aria-disabled")) return;
-      retry.setAttribute("aria-disabled", "true");
-      let detail = "";
+  function unconfirmed(error: unknown, target: HTMLElement, day: string, original?: RegisterTransaction | null, inspect?: (message: HTMLElement) => void): boolean {
+    if (!uncertain(error)) return false;
+    const retry = offerRetry(target, "the save", "Connection lost. We couldn’t confirm the save. Retry to check the register before saving again.", async () => {
+      const message = el("span", {}, "Register refreshed. Check for your transaction before saving again.");
       let otherRows: RegisterTransaction[] = [];
       // A different month or the Reconcile filter could hide a committed transaction.
       const month = day.slice(0, 7);
       if (month < ctx.range.first || month > ctx.range.last) {
-        detail = " The submitted date is outside the register’s month range.";
+        message.append(" The submitted date is outside the register’s month range.");
       } else if (month !== ctx.month || !reconcile.hidden) {
         otherRows = (await client.accountMonth(account.id, month)).transactions;
-        const items = otherRows.filter(row => row.date === day)
-          .map(row => [row.payee, row.memo, formatMoney(row.amount, { symbol: true })].filter(Boolean).join(" · "));
-        detail = ` ${shortDate(day)}: ${items.join("; ") || "No transactions"}.`;
-      }
-      if (!retry.isConnected) return;
-      ctx.refresh(undefined, ok => {
-        if (!ok) return failed();
-        if (original) {
-          const current = otherRows.find(row => row.id === original.id) ?? monthRows.find(row => row.id === original.id);
-          if (current) Object.assign(original, current);
+        const items = otherRows.filter(row => row.date === day);
+        message.append(` ${shortDate(day)}: `);
+        if (!items.length) message.append("No transactions");
+        for (const [index, row] of items.entries()) {
+          if (index) message.append("; ");
+          if (row.payee) message.append(row.payee, " · ");
+          if (row.memo) message.append(row.memo, " · ");
+          message.append(el("span", { class: "money" }, formatMoney(row.amount, { symbol: true })));
         }
-        const instruction = "Register refreshed. Check for your transaction before saving again.";
-        message.textContent = inspect ? instruction : instruction + detail;
-        if (retry === document.activeElement && !inspect) (editing?.draft ?? entryDraft).payee.focus();
-        retry.remove();
-        inspect?.(instruction + detail);
-      });
+        message.append(".");
+      }
+      if (!await refreshForRetry(retry)) return;
+      if (original) {
+        const current = otherRows.find(row => row.id === original.id) ?? monthRows.find(row => row.id === original.id);
+        if (current) Object.assign(original, current);
+      }
+      if (retry === document.activeElement && !inspect) (original && editing ? editing.draft : entryDraft).payee.focus();
+      target.replaceChildren();
+      if (inspect) inspect(message);
+      else target.append(icon("alert", "sm"), message);
+    });
+    if (!inspect) {
+      note.before(target);
+      retry.focus();
     }
-    retry.addEventListener("click", () => reportFailure(check(), failed));
     return true;
   }
 
@@ -690,6 +699,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     if (!current) return;
     const { transaction, partner } = current;
     const snapshot = await client.deleteTransaction(transaction.id, ctx.month);
+    editRecovery.remove();
     editing = null;
     showDeletion(transaction.id, snapshot);
     return async () => {
@@ -742,12 +752,12 @@ export function createRegisterPage(ctx: RegisterContext) {
       try {
         const { date, ...rest } = values;
         const added = await add(date ? values : rest);
-        recovery.remove();
+        entryRecovery.remove();
         entryDraft.load(null, true);
         entryDraft.payee.focus();
         snack(`Added ${describe(added)}.`, () => undoAdd(added));
       } catch (error) {
-        if (!unconfirmed(error, recovery, values.date || ctx.today)) showError(entryDraft, error);
+        if (!unconfirmed(error, entryRecovery, values.date || ctx.today)) showError(entryDraft, error);
       }
     });
   }
@@ -765,7 +775,7 @@ export function createRegisterPage(ctx: RegisterContext) {
   }
   onKeys(entry, () => reportFailure(saveEntry(), note), () => {
     entryDraft.load(null);
-    if (!editing?.checking) dismissDraft(recovery);
+    dismissDraft(entryRecovery);
     setNote(note, null);
   });
 
@@ -792,7 +802,7 @@ export function createRegisterPage(ctx: RegisterContext) {
 
   function stopEdit(focusRow: boolean): void {
     if (saving) return;
-    if (editing?.checking) dismissDraft(recovery);
+    if (editing?.checking) dismissDraft(editRecovery);
     const id = editing?.id;
     editing = null;
     setNote(note, null);
@@ -821,13 +831,13 @@ export function createRegisterPage(ctx: RegisterContext) {
         const result = await saveChanges(transaction.id, changes, previous);
         if (!result) return;
         const { saved, undo } = result;
-        if (editing?.checking) recovery.remove();
+        editRecovery.remove();
         editing = null;
         showEdit(saved);
         body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(saved.id)}"]`)?.focus();
         snack(`Saved ${describe(saved)}.`, undo);
       } catch (error) {
-        if (editing && unconfirmed(error, recovery, values.date, transaction)) editing.checking = true;
+        if (editing && unconfirmed(error, editRecovery, values.date, transaction)) editing.checking = true;
         else showError(draft, error);
       }
     });
@@ -878,7 +888,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       if (kind === "err" && dialog.classList.contains("short")) status.scrollIntoView({ block: "nearest" });
       if (undo) {
         const button = el("button", { class: "btn btn-quiet sm", type: "button" }, "Undo");
-        button.addEventListener("click", () => run(undo, "Undo"));
+        button.addEventListener("click", () => run(undo, "undo"));
         status.append(button);
       }
     };
@@ -907,14 +917,15 @@ export function createRegisterPage(ctx: RegisterContext) {
 
     let running = false;
     let submittedDay = ctx.today;
-    function run(work: () => Promise<void>, action?: string): void {
+    type Operation = "undo" | "delete";
+    function run(work: () => Promise<void>, action?: Operation): void {
       reportFailure(attempt(work, action), (message) => setStatus("err", message));
     }
 
-    function inspect(message: string): void {
+    function inspect(message: HTMLElement): void {
       if (!dialog.open || !root.isConnected) return;
       const resume = el("button", { type: "button", class: "btn btn-secondary" }, "Resume draft");
-      const notice = el("div", { class: "note", role: "status" }, el("span", {}, message), resume);
+      const notice = el("div", { class: "note inspect", role: "status" }, message, resume);
       resume.addEventListener("click", () => {
         notice.remove();
         sheetRecovery.remove();
@@ -926,7 +937,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       dialog.addEventListener("close", () => resume.focus(), { once: true });
     }
 
-    async function attempt(work: () => Promise<void>, action?: string): Promise<void> {
+    async function attempt(work: () => Promise<void>, action?: Operation): Promise<void> {
       if (running) return;
       running = true;
       form.setAttribute("aria-busy", "true");
@@ -940,11 +951,11 @@ export function createRegisterPage(ctx: RegisterContext) {
           draft.splits.root.querySelector(".snote")?.scrollIntoView({ block: "nearest" });
           return;
         }
-        if (action && uncertainChange(error, action)) {
-          if (action === "Undo") {
+        if (action && uncertainChange(error, action === "undo" ? "Undo" : "the deletion")) {
+          if (action === "undo") {
             status.className = "sstat";
             accountStatus();
-            inspect("Check the register before continuing with your next transaction.");
+            inspect(el("span", {}, "Check the register before continuing with your next transaction."));
           } else dialog.close();
           return;
         }
@@ -1013,7 +1024,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       if (!undo) return;
       dialog.close();
       snack(`Deleted ${describe(transaction)}.`, undo);
-    }, transaction ? "the deletion" : undefined));
+    }, transaction ? "delete" : undefined));
     form.addEventListener("input", () => {
       draft.clearMarks();
       if (status.classList.contains("err")) {

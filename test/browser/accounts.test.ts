@@ -448,9 +448,29 @@ test("Retry in an account sheet reveals a committed account without repeating th
   const sheet = page.getByRole("dialog");
   await sheet.getByLabel("Name").fill("Holiday");
   await sheet.getByRole("button", { name: "Add account" }).click();
+  await sheet.locator(".sheet-footer").getByRole("button", { name: "Retry" }).waitFor();
+  assert.equal(await sheet.locator("[role=alert]:not(:empty)").count(), 1);
   await sheet.getByRole("button", { name: "Retry" }).click();
   await page.locator("#main").getByText("Holiday", { exact: true }).first().waitFor();
   assert.equal(await sheet.getByLabel("Name").inputValue(), "Holiday");
   assert.doesNotMatch(await sheet.innerText(), /Cannot reach/);
   assert.equal(writes, 1);
 });
+
+for (const section of ["accounts", "buckets"]) {
+  test(`Retry updates Recent activity on ${section}`, async t => {
+    const { page, url } = await openApp(t);
+    const id = await seedBudget(url, "Household");
+    const account = await seedAccount(url, id, { name: "Bank", type: "checking", startingBalance: 10000 });
+    await page.goto(`${url}/budgets/${id}/${section}`);
+    await ready(page);
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    const response = await fetch(`${url}/api/accounts/${account.id}/transactions`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ amount: 100, payee: "New deposit", category: { kind: "income" } }),
+    });
+    assert.equal(response.status, 201);
+    await page.getByRole("button", { name: "Retry" }).click();
+    await page.getByRole("table", { name: "Recent activity" }).getByText("New deposit").waitFor({ timeout: 3000 });
+  });
+}

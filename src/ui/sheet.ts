@@ -1,5 +1,6 @@
 // Modal dialogs and form controls. A <dialog> opened with showModal() gives the focus trap and
 // Escape for free; on a phone the stylesheet turns it into a bottom sheet.
+import { ApiError } from "../client.js";
 import { el, icon, messageOf, reportFailure, setNote, withVars } from "./dom.js";
 import type { Child } from "./dom.js";
 
@@ -178,6 +179,8 @@ export function openSheet(options: SheetOptions): Sheet {
       await action();
       dialog.close();
     } catch (error) {
+      // The shell already placed its live connection notice with Retry in this footer.
+      if (error instanceof ApiError && error.code === "unreachable" && dialog.querySelector(".connection")) return;
       setNote(note, messageOf(error));
       const bad = error instanceof FieldError ? error.field : options.fieldFor?.(error) ?? null;
       if (bad?.isConnected) {

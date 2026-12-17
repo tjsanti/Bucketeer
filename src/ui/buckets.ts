@@ -29,7 +29,7 @@ export interface BucketsContext {
   /** The server's current month: Make it rain is offered for it and later months only. */
   thisMonth: string;
   /** Re-reads the table and the month. Throws if the page was left meanwhile. */
-  reload(): Promise<BucketsData>;
+  reload(reconnecting?: boolean): Promise<BucketsData>;
   snack(message: string, undo: () => Promise<void>): void;
   announce(message: string): void;
 }
@@ -181,10 +181,10 @@ export function createBucketsPage(ctx: BucketsContext) {
   }
 
   /** A failed read can be transient. A failure drawing what we read is a bug. */
-  async function reloadAndRender(): Promise<boolean> {
+  async function reloadAndRender(reconnecting = false): Promise<boolean> {
     let next: BucketsData;
     try {
-      next = await ctx.reload();
+      next = await ctx.reload(reconnecting);
     } catch {
       return false;
     }
@@ -793,7 +793,7 @@ export function createBucketsPage(ctx: BucketsContext) {
     root,
     render,
     async reconnect() {
-      if (!await reloadAndRender()) return false;
+      if (!await reloadAndRender(true)) return false;
       setNote(note, null);
       return true;
     },

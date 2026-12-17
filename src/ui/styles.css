@@ -430,6 +430,8 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .note:empty, .snote:empty { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); }
 .note .icon, .snote .icon { margin-top: 1px; }
 .note > .btn { flex: none; }
+.note.inspect { flex-wrap: wrap; }
+.note.inspect > span { flex: 1 1 15rem; }
 
 /* ==========================================================================
    App frame and sidebar
@@ -1287,6 +1289,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 
 @media (pointer: coarse) {
   .cin, .pill-in, .btable .pill-in { font-size: 16px; }
+  .cin.amt-in { padding-inline: 4px; }
 }
 
 /* A keyboard can leave only a few lines in landscape. Scroll the entire form then. */

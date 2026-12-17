@@ -7,7 +7,7 @@
 // The Accounts and Buckets pages take ?month=YYYY-MM (absent for the current month); in-app links keep the chosen month.
 import { startupScreen } from "./startup.js";
 import { ApiError, createClient } from "../client.js";
-import type { Account, Budget, MonthRange, RegisterSnapshot } from "../core/index.js";
+import type { Account, BucketTable, Budget, MonthRange, RegisterSnapshot, Transaction } from "../core/index.js";
 import { createAccountsPage } from "./accounts.js";
 import { createBucketsPage } from "./buckets.js";
 import { byId, el, icon, messageOf, reportFailure, setNote } from "./dom.js";
@@ -197,7 +197,7 @@ function showFirstRun(): void {
 let refreshInPlace: ((checked: (ok: boolean) => void) => void) | undefined;
 const retry = el("button", { type: "button", class: "btn btn-secondary" }, "Retry");
 const connectionMessage = el("span", {});
-const connection = el("div", { class: "note backup-warning", role: "alert" },
+const connection = el("div", { class: "note backup-warning connection", role: "alert" },
   icon("alert", "sm"), connectionMessage, retry);
 let healthOnly = false;
 function disconnected(health = false): void {
@@ -205,10 +205,9 @@ function disconnected(health = false): void {
   connectionMessage.textContent = "Connection lost. Check your network and try again.";
   if (health && connection.isConnected) return;
   healthOnly = health;
-  if (connection.isConnected) return;
-  const sheet = document.querySelector("dialog[open] .sheet-head");
-  if (sheet) sheet.after(connection);
-  else main.prepend(connection);
+  const footer = document.querySelector("dialog[open] .sheet-footer");
+  if (footer && !footer.contains(connection)) footer.prepend(connection);
+  else if (!connection.isConnected) main.prepend(connection);
 }
 document.addEventListener("close", event => {
   if (event.target instanceof HTMLDialogElement && event.target.contains(connection)) main.prepend(connection);
@@ -225,10 +224,6 @@ retry.addEventListener("click", () => {
     const dialog = connection.closest("dialog");
     const focused = document.activeElement === retry;
     connection.remove();
-    if (dialog) {
-      const note = dialog.querySelector<HTMLElement>(".snote");
-      if (note) setNote(note, null);
-    }
     if (focused) (dialog?.querySelector<HTMLElement>("input:not(:disabled)") ?? main).focus();
   }
   if (refreshInPlace) refreshInPlace(finish);
@@ -413,8 +408,16 @@ async function route(): Promise<void> {
       return;
     }
 
+    const loadRecent = () => client.recentTransactions(budget.id, RECENT_LIMIT);
+    let activity: HTMLElement | null = null;
+    function showRecent(root: HTMLElement, options: { transactions: Transaction[]; accounts: Account[]; table: BucketTable }) {
+      activity?.remove();
+      activity = recentActivity({ ...options, showAccount: section === "accounts" });
+      if (activity) root.append(activity);
+    }
+
     if (section === "buckets") {
-      const [side, range, recent] = await Promise.all([loadSide(budget.id), client.monthRange(budget.id), client.recentTransactions(budget.id, RECENT_LIMIT)]);
+      const [side, range, recent] = await Promise.all([loadSide(budget.id), client.monthRange(budget.id), loadRecent()]);
       if (stale()) return;
       const month = monthFromUrl(range);
       const load = async () => {
@@ -431,12 +434,13 @@ async function route(): Promise<void> {
         thisMonth: range.current,
         snack: shell.showSnack,
         announce: shell.announce,
-        async reload() {
-          const [next, data] = await Promise.all([loadSide(budget.id), load()]);
+        async reload(reconnecting) {
+          const [next, data, transactions] = await Promise.all([loadSide(budget.id), load(), reconnecting ? loadRecent() : undefined]);
           if (stale()) throw new Error("This page has changed.");
           try {
             showSide(next);
-            if (!retry.hasAttribute("aria-disabled")) connection.remove();
+            if (transactions) showRecent(page.root, { transactions, accounts: next.accounts, table: data.table });
+            else connection.remove();
           } catch (error) {
             // A failure drawing what was read is a bug; the page reports it like a failed read.
             console.error(error);
@@ -448,7 +452,7 @@ async function route(): Promise<void> {
       showSide(side);
       page.render(first);
       refreshInPlace = checked => reportFailure(page.reconnect().then(checked), () => checked(false));
-      page.root.append(recentActivity({ transactions: recent, accounts: side.accounts, table: first.table, showAccount: false }) ?? "");
+      showRecent(page.root, { transactions: recent, accounts: side.accounts, table: first.table });
       main.replaceChildren(page.root);
       restoreMonthFocus(header);
       document.title = `Buckets · ${budget.name} · Bucketeer`;
@@ -459,7 +463,7 @@ async function route(): Promise<void> {
     if (stale()) return;
     const month = monthFromUrl(range);
     const [balances, recent, table] = await Promise.all([
-      client.accountBalances(budget.id, month), client.recentTransactions(budget.id, RECENT_LIMIT), client.listBucketTable(budget.id)]);
+      client.accountBalances(budget.id, month), loadRecent(), client.listBucketTable(budget.id)]);
     if (stale()) return;
     const header = monthHeader(range, month);
     const page = createAccountsPage({
@@ -470,40 +474,32 @@ async function route(): Promise<void> {
       snack: shell.showSnack,
       navigate: (target) => reportFailure(navigate(target), showProblem),
       async refresh() {
-        const saved = () => page.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
-        let read: [Side, Record<string, number>];
-        try {
-          read = await Promise.all([loadSide(budget.id), client.accountBalances(budget.id, month)]);
-        } catch {
-          if (!stale()) saved();
-          return;
-        }
-        if (stale()) return;
-        const [next, nextBalances] = read;
-        try {
-          showSide(next);
-          page.render(next.accounts, nextBalances);
-          connection.remove();
-          page.note(null);
-        } catch (error) {
-          // A failure drawing what was read is a bug.
-          console.error(error);
-          saved();
-        }
+        if (await refreshAccounts()) connection.remove();
+        else if (!stale()) page.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
       },
     });
-    showSide(side);
-    page.render(side.accounts, balances);
-    refreshInPlace = checked => {
-      reportFailure(Promise.all([loadSide(budget.id), client.accountBalances(budget.id, month)]).then(([next, totals]) => {
-        if (stale()) return checked(false);
+    async function refreshAccounts(reconnecting = false): Promise<boolean> {
+      const result = await Promise.all([
+        loadSide(budget.id), client.accountBalances(budget.id, month),
+        reconnecting ? loadRecent() : undefined, reconnecting ? client.listBucketTable(budget.id) : undefined,
+      ]).catch(() => null);
+      if (!result || stale()) return false;
+      const [next, totals, transactions, nextTable] = result;
+      try {
         showSide(next);
         page.render(next.accounts, totals);
+        if (transactions && nextTable) showRecent(page.root, { transactions, accounts: next.accounts, table: nextTable });
         page.note(null);
-        checked(true);
-      }), () => checked(false));
-    };
-    page.root.append(recentActivity({ transactions: recent, accounts: side.accounts, table, showAccount: true }) ?? "");
+        return true;
+      } catch (error) {
+        console.error(error);
+        return false;
+      }
+    }
+    showSide(side);
+    page.render(side.accounts, balances);
+    refreshInPlace = checked => reportFailure(refreshAccounts(true).then(checked), () => checked(false));
+    showRecent(page.root, { transactions: recent, accounts: side.accounts, table });
     main.replaceChildren(page.root);
     restoreMonthFocus(header);
     document.title = `Accounts · ${budget.name} · Bucketeer`;

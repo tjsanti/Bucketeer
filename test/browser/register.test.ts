@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Locator } from "playwright-core";
+import { assertFullText } from "./text-layout.js";
 import { confirmations, warning, eventually, failRefresh, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 
 const MINUS = "−";
@@ -682,7 +683,7 @@ test("Reconcile lets the owner retry failed reads and Done without losing the ba
   await page.goto(`${app.url}/budgets/${budgetId}/accounts/${checking.id}`);
   await ready(page);
   const route = "**/reconcile**";
-  await page.route(route, request => request.fulfill({ status: 503, json: { error: { message: "Try again later." } } }));
+  await page.route(route, request => request.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Try again later." } } }));
   await page.getByRole("button", { name: "Reconcile" }).click();
   const bank = page.getByLabel("Bank balance", { exact: true });
   await bank.fill("1000");
@@ -1221,3 +1222,58 @@ for (const undo of [false, true]) {
     assert.equal(deletes, 1);
   });
 }
+
+test("saving a separate entry keeps Retry for an unconfirmed edit after a failed read", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 100, category: { kind: "income" }, payee: "First" });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  await page.route("**/api/transactions/*", async route => {
+    await route.fetch();
+    await route.fulfill({ status: 504, json: { message: "Gateway timeout" } });
+  }, { times: 1 });
+  await page.locator(".rrow").click();
+  const edit = page.locator("form.edit");
+  await edit.getByLabel("Payee").fill("Edited");
+  await edit.getByRole("button", { name: "Save", exact: true }).click();
+  const retry = page.getByRole("button", { name: "Retry" });
+  await page.route("**/months/*", route => route.abort(), { times: 1 });
+  await retry.click({ timeout: 3000 });
+  await page.getByText(/couldn’t refresh.*couldn’t confirm/i).waitFor();
+  await enterIncome(page.locator("form.entry"));
+  await page.locator(".rrow", { hasText: "Workshop" }).waitFor();
+  assert.equal(await edit.getByLabel("Payee").inputValue(), "Edited");
+  await retry.click({ timeout: 3000 });
+  await page.getByText(/Register refreshed/).waitFor();
+  await page.locator(".rrow", { hasText: "Edited" }).waitFor();
+});
+
+test("phone: another month's long transaction details fit beside Resume draft", async t => {
+  const { page, url } = await openApp(t, { touch: true, width: 320, height: 844 });
+  const { budgetId, checking } = await household(url);
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  await page.route("**/transactions?*", async route => {
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "New transaction" }).tap();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Amount").fill("1234567.89");
+  await sheet.getByLabel("Payee").fill("Supermarket".repeat(5));
+  await sheet.getByLabel("Category").tap();
+  await sheet.getByRole("option", { name: "Income" }).tap();
+  await sheet.getByLabel("Date").fill(iso(localDate(new Date().getDate())));
+  await sheet.getByLabel("Memo").fill("A long description of the transaction");
+  await sheet.getByRole("button", { name: "Save and close" }).tap();
+  await sheet.getByRole("button", { name: "Retry" }).tap();
+  const resume = page.getByRole("button", { name: "Resume draft" });
+  await resume.waitFor({ timeout: 3000 });
+  const notice = page.getByRole("status").filter({ has: resume });
+  assert.equal(await notice.locator(".money").innerText({ timeout: 3000 }), "$1,234,567.89");
+  await assertFullText(notice, "transaction details and Resume draft");
+  assert.ok(await noHorizontalScroll(page));
+  await resume.tap();
+  assert.equal(await sheet.getByLabel("Payee").inputValue(), "Supermarket".repeat(5));
+});
