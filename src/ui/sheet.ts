@@ -27,7 +27,7 @@ export function moneyInput(id: string, value: string): { wrap: HTMLDivElement; i
   return { wrap: el("div", { class: "input-wrap" }, el("span", { class: "prefix", "aria-hidden": "true" }, "$"), input), input };
 }
 
-export interface Segmented<T extends string> {
+interface Segmented<T extends string> {
   root: HTMLDivElement;
   value(): T;
   /** Selects a value without calling onChange. */
@@ -81,7 +81,7 @@ export class FieldError extends Error {
   }
 }
 
-export interface SheetOptions {
+interface SheetOptions {
   title: string;
   /** Shown before the title (the bucket dialog's colour dot). */
   titleStart?: Child;
@@ -224,14 +224,14 @@ export function openSheet(options: SheetOptions): Sheet {
   return sheet;
 }
 
-export interface DropdownOption {
+interface DropdownOption {
   value: string;
   label: string;
 }
 
-export type DropdownValue = { kind: "existing"; value: string } | { kind: "new"; name: string };
+type DropdownValue = { kind: "existing"; value: string } | { kind: "new"; name: string };
 
-export interface Dropdown {
+interface Dropdown {
   root: HTMLDivElement;
   value(): DropdownValue;
   /** The control to mark and focus for an error: the button, or the new-name field. */
@@ -406,7 +406,7 @@ export function dropdown(config: { label: string; options: readonly DropdownOpti
   };
 }
 
-export interface SwatchOption {
+interface SwatchOption {
   value: string;
   name: string;
 }

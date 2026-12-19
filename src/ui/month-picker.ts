@@ -2,7 +2,7 @@
 // and last month. The month header and the bucket dialog's goal month share it. It only reports the month picked.
 import { el, icon } from "./dom.js";
 
-export interface MonthPickerOptions {
+interface MonthPickerOptions {
   /** Opens and closes the picker, and gets focus back after a pick or Escape. */
   trigger: HTMLButtonElement;
   /** Holds the trigger, and the picker while it is open. A press outside it, or focus leaving it, closes the picker. */

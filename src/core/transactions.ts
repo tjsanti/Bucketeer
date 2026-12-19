@@ -7,7 +7,7 @@ export const MAX_PAYEE_LENGTH = 120;
 export const MAX_MEMO_LENGTH = 500;
 
 /** A transaction's fields after validation; date stays optional so the core can default it to today. */
-export interface TransactionFields {
+interface TransactionFields {
   date?: string;
   payee?: string;
   memo?: string;

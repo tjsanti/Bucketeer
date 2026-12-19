@@ -14,7 +14,7 @@ import { moneyInput, returnFocusOnClose, segmented, showSheet, uid } from "./she
 import { SplitError, splitLines } from "./split-lines.js";
 import type { SplitLines } from "./split-lines.js";
 
-export interface RegisterContext {
+interface RegisterContext {
   client: ReturnType<typeof createClient>;
   account: Account;
   snack(message: string, undo: () => Promise<void>): void;
@@ -32,7 +32,7 @@ export interface RegisterContext {
   today: string;
 }
 
-export interface RegisterData {
+interface RegisterData {
   account: Account;
   /** The month's transactions and the account's balance at its end. */
   register: AccountMonth;
