@@ -74,7 +74,7 @@ export function readGroupName(input: unknown): string {
 }
 
 /** A 0-based position. Out-of-range values are clamped by the caller. */
-export function readIndex(value: unknown): number {
+function readIndex(value: unknown): number {
   if (!Number.isSafeInteger(value)) invalid("Index must be a whole number.");
   return value as number;
 }
@@ -142,7 +142,7 @@ export function readBucketRevert(input: unknown): { fields: BucketFields; revert
   return { fields: readBucketEdit(rest), revertOf };
 }
 
-export interface BucketShape {
+interface BucketShape {
   type: BucketType;
   amount: number | null;
   goalMonth: string | null;

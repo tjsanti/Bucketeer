@@ -8,7 +8,7 @@
 //   empty group row   .bempty[data-group-id]      a drop target
 //   move buttons      .mv[data-kind][data-id][data-dir="-1"|"1"]
 
-export type MoveKind = "bucket" | "group";
+type MoveKind = "bucket" | "group";
 
 export interface MoveKey {
   kind: MoveKind;
@@ -38,7 +38,7 @@ export function locate(layout: Layout, key: MoveKey): { groupId?: string; index:
 }
 
 /** One place up or down. A bucket crosses into the neighbouring group at its group's edges. */
-export function stepTarget(layout: Layout, key: MoveKey, dir: -1 | 1): MoveTarget | null {
+function stepTarget(layout: Layout, key: MoveKey, dir: -1 | 1): MoveTarget | null {
   const { groups } = layout;
   if (key.kind === "group") {
     const next = groups.findIndex((group) => group.id === key.id) + dir;
@@ -58,7 +58,7 @@ export function stepTarget(layout: Layout, key: MoveKey, dir: -1 | 1): MoveTarge
   return next ? { groupId: next.id, index: 0 } : null;
 }
 
-export interface ReorderConfig {
+interface ReorderConfig {
   layout(): Layout;
   /** Saves a move. Only called when the target differs from where the item is. Direction is up (-1) or down (1) within one list. */
   move(key: MoveKey, target: MoveTarget, direction: -1 | 1): void;

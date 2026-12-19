@@ -5,7 +5,7 @@ import { addMonths } from "../core/months.js";
 import { el, icon } from "./dom.js";
 import { attachMonthPicker, longMonthLabel } from "./month-picker.js";
 
-export interface MonthHeaderOptions {
+interface MonthHeaderOptions {
   range: MonthRange;
   /** The month shown, "YYYY-MM", inside the range. */
   month: string;

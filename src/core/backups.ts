@@ -32,7 +32,7 @@ export interface BackupPreview extends Backup {
   lastTransaction: string | null;
 }
 
-export interface RecoveryArchive {
+interface RecoveryArchive {
   id: string;
   path: string;
   takenAt: string;

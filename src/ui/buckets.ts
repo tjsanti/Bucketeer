@@ -16,12 +16,12 @@ import { attachReorder, locate } from "./reorder.js";
 import type { Layout, MoveKey, MoveTarget } from "./reorder.js";
 
 /** Every bucket (for editing, ordering and the archived fold) and the month the page shows. */
-export interface BucketsData {
+interface BucketsData {
   table: BucketTable;
   month: BucketMonthView;
 }
 
-export interface BucketsContext {
+interface BucketsContext {
   client: ReturnType<typeof createClient>;
   budget: Budget;
   /** The month header, beside the page title. */

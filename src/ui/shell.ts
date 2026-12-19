@@ -4,7 +4,7 @@ import type { Account, Budget } from "../core/index.js";
 import { formatMoney } from "../core/money.js";
 import { byId, el, icon, messageOf } from "./dom.js";
 
-export interface ShellHandlers {
+interface ShellHandlers {
   navigate(path: string): void;
   newBudget(): void;
   renameBudget(): void;
