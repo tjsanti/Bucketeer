@@ -10,7 +10,7 @@ import type { Draft } from "./add-take.js";
 import { el, icon, reportFailure } from "./dom.js";
 import { uid } from "./sheet.js";
 
-export interface PillContext {
+interface PillContext {
   readyToAssign(): number;
   /** Applies a signed change; resolves to an error message if it was refused. */
   apply(bucket: BucketMonth, delta: number): Promise<string | null>;

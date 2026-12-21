@@ -8,7 +8,7 @@ import { formatMoney } from "../core/money.js";
 import { el, icon, withVars } from "./dom.js";
 import { openSheet } from "./sheet.js";
 
-export interface RainContext {
+interface RainContext {
   client: ReturnType<typeof createClient>;
   budget: Budget;
   month: string;

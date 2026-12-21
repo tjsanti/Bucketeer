@@ -7,7 +7,7 @@ import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
 import { field, moneyInput, openSheet, segmented, textInput, uid } from "./sheet.js";
 import { accountPath, routeLink } from "./shell.js";
 
-export interface AccountsContext {
+interface AccountsContext {
   client: ReturnType<typeof createClient>;
   budget: Budget;
   /** Re-reads the accounts and redraws the sidebar and this page. Never throws. */

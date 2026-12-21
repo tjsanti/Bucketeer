@@ -9,7 +9,7 @@ import { monthLabel } from "./bucket-dialog.js";
 import { el, icon, withVars } from "./dom.js";
 import { openSheet, segmented, uid } from "./sheet.js";
 
-export interface BucketSheetOptions {
+interface BucketSheetOptions {
   bucket: BucketMonth;
   readyToAssign: number;
   /** Applies a signed change; resolves to an error message if it was refused. */

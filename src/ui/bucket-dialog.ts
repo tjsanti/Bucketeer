@@ -14,7 +14,7 @@ import { attachMonthPicker, shortMonthLabel } from "./month-picker.js";
 import { dropdown, field, FieldError, moneyInput, openSheet, segmented, swatches, textInput, uid } from "./sheet.js";
 import type { Sheet } from "./sheet.js";
 
-export interface BucketDialogContext {
+interface BucketDialogContext {
   client: ReturnType<typeof createClient>;
   budget: Budget;
   /** The server's current month, "YYYY-MM": the earliest goal month on offer. */
@@ -263,7 +263,7 @@ function goalMonthField(initial: string, thisMonth: string): { root: HTMLDivElem
 
 const rowButton = (id: string) => document.querySelector<HTMLElement>(`.name-btn[data-bucket-id="${CSS.escape(id)}"]`);
 
-export function locateBucket(table: BucketTable, id: string): { groupId: string; index: number } | null {
+function locateBucket(table: BucketTable, id: string): { groupId: string; index: number } | null {
   const bucket = table.buckets.find((b) => b.id === id && !b.archived);
   if (!bucket?.groupId) return null;
   const index = table.buckets.filter((b) => !b.archived && b.groupId === bucket.groupId).findIndex((b) => b.id === id);
