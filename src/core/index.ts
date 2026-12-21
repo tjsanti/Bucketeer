@@ -11,7 +11,7 @@ import { bucketAvailable, nameKey, readBucketEdit, readBucketMove, readBucketRev
 import type { BucketFields, GroupChoice } from "./buckets.js";
 import { leastUsedColour } from "./colours.js";
 import { calendarIn, defaultTimeZone } from "./time.js";
-import { monthName, monthRangeOf, readMonth } from "./months.js";
+import { addMonths, monthName, monthRangeOf, readMonth } from "./months.js";
 import { monthlyShareOf, needOf, planRain, readRainRequest, samePlan } from "./rain.js";
 import type { Rain, RainPlan } from "./rain.js";
 import type { AccountMonth, MonthRange } from "./months.js";
@@ -238,6 +238,9 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
   const findTransaction = database.prepare("SELECT * FROM transactions WHERE id = ?");
   // Oldest first, so running balances can be summed forward; ties keep entry order.
   const transactionsOf = database.prepare("SELECT * FROM transactions WHERE account_id = ? ORDER BY date, created_at, rowid");
+  const activityBefore = database.prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM transactions WHERE account_id = ? AND date < ?");
+  const transactionsInMonth = database.prepare(`
+    SELECT * FROM transactions WHERE account_id = ? AND date >= ? AND date < ? ORDER BY date, created_at, rowid`);
   const insertTransaction = database.prepare(`
     INSERT INTO transactions (id, budget_id, account_id, date, payee, memo, amount, kind, bucket_id, transfer_account_id, transfer_id, created_at, updated_at, cleared)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -523,8 +526,12 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
 
   /** Every transaction of the account, oldest first, each with the balance just after it. */
   function registerOf(account: Account): RegisterTransaction[] {
-    let balance = account.startingBalance;
-    return transactionsOf.all(account.id).map((row) => {
+    return registerRows(transactionsOf.all(account.id), account.startingBalance);
+  }
+
+  function registerRows(rows: Row[], openingBalance: number): RegisterTransaction[] {
+    let balance = openingBalance;
+    return rows.map((row) => {
       const found = fromRow(row);
       balance += found.amount;
       return { ...found, runningBalance: balance };
@@ -540,11 +547,11 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
   }
 
   function accountMonthOf(account: Account, month: string): AccountMonth {
-    const upTo = registerOf(account).filter((row) => row.date.slice(0, 7) <= month);
-    return {
-      balance: upTo.at(-1)?.runningBalance ?? account.startingBalance,
-      transactions: upTo.filter((row) => row.date.startsWith(month)).reverse(),
-    };
+    const start = `${month}-01`;
+    const end = `${addMonths(month, 1)}-01`;
+    const opening = account.startingBalance + Number(activityBefore.get(account.id, start)!.total);
+    const transactions = registerRows(transactionsInMonth.all(account.id, start, end), opening);
+    return { balance: transactions.at(-1)?.runningBalance ?? opening, transactions: transactions.reverse() };
   }
 
   // Read inside the write transaction so a failed snapshot cannot leave a committed change behind.

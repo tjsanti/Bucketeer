@@ -53,6 +53,29 @@ test("an account month has the balance at the end of that month and only its tra
   }
 });
 
+test("a December snapshot and register keep same-day split order and exclude January", () => {
+  const { core, budget, checking } = household("2027-01-02T12:00:00.000Z");
+  try {
+    const food = core.createBucket(budget.id, { name: "Food", newGroupName: "Daily", type: "plain" });
+    const fuel = core.createBucket(budget.id, { name: "Fuel", groupId: food.groupId, type: "plain" });
+    const category = { kind: "split", lines: [
+      { bucketId: fuel.id, amount: -100, memo: "Gas" }, { bucketId: food.id, amount: -200, memo: "Snack" },
+    ] };
+    core.addTransaction(checking.id, { date: "2026-11-30", amount: -300, category });
+    const first = core.addTransaction(checking.id, { date: "2026-12-31", amount: 500, category: income });
+    core.addTransaction(checking.id, { date: "2027-01-01", amount: -300, category });
+    const { snapshot, ...last } = core.addTransaction(checking.id, { date: "2026-12-31", amount: -300, category }, "2026-12");
+    const december = { balance: 99_900, transactions: [
+      { ...last, runningBalance: 99_900 }, { ...first, runningBalance: 100_200 },
+    ] };
+    assert.deepEqual(snapshot?.register, december);
+    assert.deepEqual(core.accountMonth(checking.id, "2026-12"), december);
+    assert.deepEqual(core.listTransactions(checking.id).transactions.slice(1, 3), december.transactions);
+  } finally {
+    core.close();
+  }
+});
+
 test("an account month must be a YYYY-MM inside the month range", () => {
   const { core, checking } = household();
   try {
