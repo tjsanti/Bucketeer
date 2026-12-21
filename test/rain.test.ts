@@ -148,14 +148,16 @@ test("undo reverses the whole rain, or is refused with money_moved once a filled
 });
 
 test("undo is refused with money_moved when a later month would be left with less than the fill", () => {
-  const { core, budget, fuel, row } = household(16_000);
+  const { core, budget, fuel, vacation, row } = household(46_000);
   try {
     const rain = core.rain(budget.id, "2026-11");
-    // December takes Fuel's money back, so November still shows the fill but December holds none of it.
-    core.assign(fuel.id, { month: "2026-12", amount: -16_000 });
-    assert.equal(row("2026-11", fuel.id).available, 16_000);
+    // Only the second fill has moved, and only in December. Both November fills must survive.
+    core.assign(vacation.id, { month: "2026-12", amount: -30_000 });
+    assert.equal(row("2026-11", vacation.id).available, 30_000);
     assert.throws(() => core.undoRain(rain.rainId!), code("money_moved"));
-    assert.equal(row("2026-12", fuel.id).available, 0);
+    assert.equal(row("2026-11", fuel.id).assigned, 16_000);
+    assert.equal(row("2026-11", vacation.id).assigned, 30_000);
+    assert.equal(row("2026-12", vacation.id).available, 0);
   } finally {
     core.close();
   }

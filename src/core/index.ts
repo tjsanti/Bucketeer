@@ -747,10 +747,11 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
       transaction(() => {
         const entries = rainEntries.all(rainId);
         if (entries.length === 0) throw new BudgetError("not_found", "Rain not found.");
+        const activity = activityByBucket(String(entries[0]!.budget_id));
         for (const entry of entries) {
           // Removing the fill lowers its month and every later one, so each must still hold it.
           const bucket = openBucket(String(entry.bucket_id));
-          if (lowestAvailable(bucket, String(entry.month)) < Number(entry.amount)) {
+          if (lowestAvailableFrom(activity.get(bucket.id) ?? [], String(entry.month)) < Number(entry.amount)) {
             throw new BudgetError("money_moved", `Money has moved out of ${bucket.name} since it rained, so this rain can't be undone.`);
           }
         }
