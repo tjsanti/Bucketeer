@@ -156,8 +156,9 @@ export function createBucketsPage(ctx: BucketsContext) {
 
   let table: BucketTable = { groups: [], buckets: [] };
   let month: BucketMonthView = { summary: { month: "", readyToAssign: 0, income: 0, assigned: 0, spent: 0 }, groups: [], buckets: [] };
-  let reordering = false;
-  let renaming: { groupId: string; draft: string; error: string } | null = null;
+  type Rename = { kind: "renaming"; groupId: string; draft: string; error: string };
+  type Mode = { kind: "idle" } | { kind: "reordering" } | Rename;
+  let mode: Mode = { kind: "idle" };
   let archivedOpen = false;
   let movedKey: string | null = null;
   let busy = false;
@@ -172,7 +173,7 @@ export function createBucketsPage(ctx: BucketsContext) {
   const attr = (value: string) => CSS.escape(value);
 
   function focusKey(key: MoveKey, dir: -1 | 1 = -1): void {
-    if (reordering) {
+    if (mode.kind === "reordering") {
       const buttons = [...root.querySelectorAll<HTMLElement>(`.mv[data-kind="${key.kind}"][data-id="${attr(key.id)}"]`)];
       (buttons.find((button) => button.dataset.dir === String(dir) && button.getAttribute("aria-disabled") !== "true") ?? buttons.find((button) => button.getAttribute("aria-disabled") !== "true") ?? buttons[0])?.focus();
       return;
@@ -463,48 +464,52 @@ export function createBucketsPage(ctx: BucketsContext) {
 
   // ----- Rename in the row -----
   function startRename(group: BucketGroup): void {
-    renaming = { groupId: group.id, draft: group.name, error: "" };
-    render({ table, month });
+    render({ table, month }, { kind: "renaming", groupId: group.id, draft: group.name, error: "" });
     const input = find(".rn input") as HTMLInputElement | null;
     input?.focus();
     input?.select();
   }
 
   function cancelRename(): void {
-    const id = renaming?.groupId;
-    renaming = null;
-    render({ table, month });
-    if (id) focusKey({ kind: "group", id });
+    if (mode.kind !== "renaming") return;
+    const id = mode.groupId;
+    render({ table, month }, { kind: "idle" });
+    focusKey({ kind: "group", id });
+  }
+
+  function focusAfterRename(groupId: string): void {
+    if (mode.kind === "renaming") find(".rn input")?.focus();
+    else focusKey({ kind: "group", id: groupId });
   }
 
   async function commitRename(): Promise<void> {
-    if (!renaming || busy) return;
-    const { groupId, draft } = renaming;
+    if (mode.kind !== "renaming" || busy) return;
+    const submitted = mode;
+    const { groupId, draft } = submitted;
     const group = table.groups.find((g) => g.id === groupId);
     if (!group) return cancelRename();
     if (draft.trim() === group.name) return cancelRename();
     busy = true;
     try {
       const saved = await client.renameGroup(groupId, { name: draft });
-      renaming = null;
+      if (mode === submitted) mode = { kind: "idle" };
       // The rename saved either way; without a fresh table, show the saved name in the one we have.
       if (!(await refresh())) render({ table: { ...table, groups: table.groups.map((g) => (g.id === groupId ? saved : g)) }, month });
-      focusKey({ kind: "group", id: groupId });
+      focusAfterRename(groupId);
       ctx.snack(`Renamed ${group.name} to ${saved.name}.`, async () => {
         const current = (await ctx.reload()).table.groups.find((g) => g.id === groupId);
         if (!current) throw new Error("That group was deleted, so the rename was not undone.");
         if (current.name !== saved.name) throw new Error(`${saved.name} has been renamed since, so the rename was not undone.`);
         await client.renameGroup(groupId, { name: group.name });
         await refresh();
-        focusKey({ kind: "group", id: groupId });
+        focusAfterRename(groupId);
       });
     } catch (error) {
-      // With no rename open there is no field for the message. Once the rename has saved, a failure here is a bug.
-      if (!renaming) {
-        console.error(error);
+      if (mode !== submitted) {
+        setNote(note, messageOf(error));
         return;
       }
-      renaming.error = messageOf(error);
+      submitted.error = messageOf(error);
       render({ table, month });
       (find(".rn input") as HTMLInputElement | null)?.focus();
     } finally {
@@ -512,8 +517,7 @@ export function createBucketsPage(ctx: BucketsContext) {
     }
   }
 
-  function renameCell(): HTMLElement {
-    const state = renaming!;
+  function renameCell(state: Rename): HTMLElement {
     const input = textInput(uid("rn"), state.draft);
     const errorId = uid("rn-err");
     if (state.error) {
@@ -563,11 +567,11 @@ export function createBucketsPage(ctx: BucketsContext) {
 
   function groupRow(group: BucketGroup, totals: GroupMonth | undefined, index: number): HTMLElement {
     const buckets = activeIn(group.id);
-    const isRenaming = renaming?.groupId === group.id && !reordering;
-    const row = el("div", { class: `bgroup${isRenaming ? " renaming" : ""}${movedKey === `group:${group.id}` ? " moved" : ""}`, role: "row", "data-group-id": group.id });
-    if (isRenaming) row.append(renameCell());
+    const rename = mode.kind === "renaming" && mode.groupId === group.id ? mode : null;
+    const row = el("div", { class: `bgroup${rename ? " renaming" : ""}${movedKey === `group:${group.id}` ? " moved" : ""}`, role: "row", "data-group-id": group.id });
+    if (rename) row.append(renameCell(rename));
     else {
-      const more = reordering ? null : el("button", {
+      const more = mode.kind === "reordering" ? null : el("button", {
         class: "more-btn", type: "button", "data-group-id": group.id, "aria-haspopup": "menu", "aria-expanded": "false",
         "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown", "aria-label": `${group.name} group actions`,
       }, icon("more"));
@@ -582,7 +586,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       el("div", { class: "c num spent", role: "cell" }, formatMoney(totals?.spent ?? 0)),
       el("div", { class: "c take", role: "cell" }),
       el("div", { class: "c num avail", role: "cell" }, formatMoney(totals?.available ?? 0)),
-      reordering ? moveButtons("group", group.id, `${group.name} group`, index === 0, index === table.groups.length - 1) : null,
+      mode.kind === "reordering" ? moveButtons("group", group.id, `${group.name} group`, index === 0, index === table.groups.length - 1) : null,
       el("div", { class: "c go", "aria-hidden": "true" }));
     return row;
   }
@@ -604,7 +608,7 @@ export function createBucketsPage(ctx: BucketsContext) {
   function bucketRow(bucket: BucketMonth, first: boolean, last: boolean): HTMLElement {
     const row = el("div", { class: `${rowClass(bucket)}${movedKey === `bucket:${bucket.id}` ? " moved" : ""}`, role: "row", "data-bucket-id": bucket.id });
     let label: HTMLElement;
-    if (reordering) label = el("span", { class: "name" }, bucket.name);
+    if (mode.kind === "reordering") label = el("span", { class: "name" }, bucket.name);
     else {
       // On the compact table the row opens the bucket sheet's Add / take tab (Edit is in its head).
       const sheet = compact.matches;
@@ -619,9 +623,9 @@ export function createBucketsPage(ctx: BucketsContext) {
     }
     appendAll(row,
       el("div", { class: "c bname", role: "rowheader" }, grip(), dot(bucket.colour), label),
-      ...figures(bucket, reordering ? el("div", { class: "c take", role: "cell" }) : pills.cell(bucket)),
-      reordering ? moveButtons("bucket", bucket.id, bucket.name, first, last) : null,
-      el("div", { class: "c go", "aria-hidden": "true" }, reordering ? null : icon("right", "sm")));
+      ...figures(bucket, mode.kind === "reordering" ? el("div", { class: "c take", role: "cell" }) : pills.cell(bucket)),
+      mode.kind === "reordering" ? moveButtons("bucket", bucket.id, bucket.name, first, last) : null,
+      el("div", { class: "c go", "aria-hidden": "true" }, mode.kind === "reordering" ? null : icon("right", "sm")));
     return row;
   }
 
@@ -632,7 +636,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       el("div", { class: "c bname", role: "rowheader" }, el("span", { class: "grip-space", "aria-hidden": "true" }), dot(bucket.colour),
         el("span", { class: "name" }, bucket.name), el("span", { class: "tag" }, "Archived")),
       ...figures(bucket, el("div", { class: "c take", role: "cell" })),
-      reordering ? el("div", { class: "c ctl", role: "cell" }) : null,
+      mode.kind === "reordering" ? el("div", { class: "c ctl", role: "cell" }) : null,
       el("div", { class: "c go", "aria-hidden": "true" }));
     return row;
   }
@@ -648,7 +652,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       el("div", { class: "c num spent", role: "columnheader" }, "Spent"),
       el("div", { class: "c take", role: "columnheader" }, "Add / take"),
       el("div", { class: "c num avail", role: "columnheader" }, "Available"),
-      reordering ? el("div", { class: "c ctl", role: "columnheader" }, el("span", { class: "sr-only" }, "Move")) : null,
+      mode.kind === "reordering" ? el("div", { class: "c ctl", role: "columnheader" }, el("span", { class: "sr-only" }, "Move")) : null,
       el("div", { class: "c go", "aria-hidden": "true" }));
     const section = (...rows: HTMLElement[]) => el("div", { class: "bsection", role: "rowgroup" }, ...rows);
     const groups = table.groups;
@@ -665,7 +669,7 @@ export function createBucketsPage(ctx: BucketsContext) {
           el("div", { class: "c spent", role: "cell" }),
           el("div", { class: "c take", role: "cell" }),
           el("div", { class: "c avail", role: "cell" }),
-          reordering ? el("div", { class: "c ctl", role: "cell" }) : null,
+          mode.kind === "reordering" ? el("div", { class: "c ctl", role: "cell" }) : null,
           el("div", { class: "c go", "aria-hidden": "true" })));
       }
       rows.push(...buckets.map((bucket, index) => bucketRow(bucket,
@@ -676,10 +680,10 @@ export function createBucketsPage(ctx: BucketsContext) {
     });
     // An archived bucket whose group was deleted still shows its month, on a card after every group. Reorder
     // hides archived rows, so it leaves that card out.
-    const orphans = reordering ? [] : archivedIn(null);
+    const orphans = mode.kind === "reordering" ? [] : archivedIn(null);
     if (orphans.length) cards.push([section(...orphans.map(archivedRow))]);
     const [first = [], ...rest] = cards;
-    return el("div", { class: `btable${reordering ? " reordering" : ""}`, role: "table", "aria-label": "Buckets" },
+    return el("div", { class: `btable${mode.kind === "reordering" ? " reordering" : ""}`, role: "table", "aria-label": "Buckets" },
       ...[[section(head), ...first], ...rest].map((sections) => el("div", { class: "card bcard" }, ...sections)));
   }
 
@@ -702,7 +706,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       actions.replaceChildren();
       return;
     }
-    if (reordering) {
+    if (mode.kind === "reordering") {
       const done = el("button", { class: "btn btn-primary", type: "button", "aria-pressed": "true", "data-reorder": "" }, "Done");
       done.addEventListener("click", () => setReordering(false));
       actions.replaceChildren(done);
@@ -716,19 +720,15 @@ export function createBucketsPage(ctx: BucketsContext) {
   }
 
   function setReordering(on: boolean): void {
-    reordering = on;
-    renaming = null;
-    closeMenu(false);
     reorder.cancel();
-    render({ table, month });
+    render({ table, month }, { kind: on ? "reordering" : "idle" });
     find("[data-reorder]")?.focus();
   }
 
   phone.addEventListener("change", () => {
     reorder.cancel();
-    if (!phone.matches && reordering) {
-      reordering = false;
-      render({ table, month });
+    if (!phone.matches && mode.kind === "reordering") {
+      render({ table, month }, { kind: "idle" });
     }
   }, { signal });
   // The row's label and what a tap opens follow the layout.
@@ -748,23 +748,26 @@ export function createBucketsPage(ctx: BucketsContext) {
    * Draws `next`, all or nothing: if building the page throws, the page keeps showing what it showed, and the
    * data the rest of the page reads stays the data it shows.
    */
-  function render(next: BucketsData): void {
-    const shown = { table, month, reordering, archivedOpen };
+  function render(next: BucketsData, requested: Mode = mode): void {
+    const empty = !next.table.groups.length && next.table.buckets.every(bucket => bucket.archived);
+    // A refresh can empty the table or race the phone breakpoint event.
+    const exitReorder = requested.kind === "reordering" && (empty || !phone.matches);
+    draw(next, exitReorder ? { kind: "idle" } : requested, empty);
+  }
+
+  function draw(next: BucketsData, nextMode: Mode, empty: boolean): void {
+    const shown = { table, month, mode, archivedOpen };
     closeMenu(false);
-    let empty: boolean;
     let main: HTMLElement;
     let summary: HTMLElement;
     let archivedList: HTMLElement[];
     try {
       table = next.table;
       month = next.month;
-      if (!phone.matches) reordering = false;
-      const active = table.buckets.filter((bucket) => !bucket.archived);
+      mode = nextMode;
       const archived = table.buckets.filter((bucket) => bucket.archived)
         .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
       if (!archived.length) archivedOpen = false;
-      empty = table.groups.length === 0 && active.length === 0;
-      if (empty) reordering = false;
       if (empty) {
         const add = el("button", { class: "btn btn-primary", type: "button", "data-add": "" }, icon("plus"), "Add bucket");
         add.addEventListener("click", () => openAdd(undefined, add));
@@ -777,7 +780,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       summary = renderSummary(month.summary, month.summary.month >= ctx.thisMonth ? rainButton(openRain) : null);
       archivedList = archived.length ? [renderArchived(archived)] : [];
     } catch (error) {
-      ({ table, month, reordering, archivedOpen } = shown);
+      ({ table, month, mode, archivedOpen } = shown);
       throw error;
     }
     renderActions(empty);
