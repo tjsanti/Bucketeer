@@ -518,7 +518,7 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
   function partnerOf(transaction: Transaction): Transaction | null {
     if (transaction.category.kind !== "transfer") return null;
     const row = findPartner.get(transaction.category.transferId, transaction.id);
-    if (!row) throw changedTransaction();
+    if (!row) throw new BudgetError("invalid_input", "The other side of this transfer is missing. Check the budget or restore a backup.");
     return fromRow(row);
   }
 
@@ -574,7 +574,7 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
   }
 
   function changedTransaction() {
-    return new BudgetError("transaction_changed", "This transaction changed. Reload the register and review it again.");
+    return new BudgetError("transaction_changed", "This transaction changed. Review the register and try again.");
   }
 
   // Include both identities and every field: clocks can return the same millisecond twice.
@@ -837,11 +837,11 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
     undoDeletion(deletionId: string, registerMonth?: string): SavedTransaction {
       return transaction(() => {
         const receipt = consumeDeletion.get(deletionId);
-        if (!receipt) throw changedTransaction();
+        if (!receipt) throw new BudgetError("transaction_changed", "This deletion has already been undone or its Undo has expired.");
         return addRow(String(receipt.account_id), readNewTransaction(JSON.parse(String(receipt.fields))), registerMonth);
       });
     },
-    previewTransaction(id: string, input: unknown, undoVersion?: string): TransactionPreview {
+    previewTransaction(id: string, input: unknown): TransactionPreview {
       const edit = input === null ? null : readTransactionEdit(input);
       return transaction(() => {
         const { existing, partner } = checkedPair(id);
@@ -849,7 +849,7 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
         const both = !edit || edit.amount !== undefined || edit.date !== undefined;
         const removesPartner = edit?.category !== undefined && transferAccountOf(edit.category) !== partner?.accountId;
         const affected = (both && existing.cleared) || ((both || removesPartner) && !!partner?.cleared);
-        return { version, confirmCleared: affected && version !== undoVersion };
+        return { version, confirmCleared: affected };
       });
     },
     openTransaction,

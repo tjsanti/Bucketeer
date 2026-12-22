@@ -127,8 +127,8 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     addTransaction: (accountId: string, input: NewTransactionInput & RestorePartner, month?: string) =>
       request<SavedTransaction>(`${account(accountId)}/transactions${registerQuery(month)}`, send("POST", input)),
     openTransaction: (id: string) => request<Transaction>(transaction(id)),
-    previewTransaction: (id: string, input: TransactionEditInput | null, undoVersion?: string) =>
-      request<TransactionPreview>(transaction(id) + "/preview" + registerQuery(undefined, undoVersion), send("POST", input)),
+    previewTransaction: (id: string, input: TransactionEditInput | null) =>
+      request<TransactionPreview>(transaction(id) + "/preview", send("POST", input)),
     editTransaction: (id: string, input: TransactionEditInput & RestorePartner, month?: string, version?: string) =>
       request<SavedTransaction>(transaction(id) + registerQuery(month, version), send("PATCH", input)),
     deleteTransaction: (id: string, month?: string, version?: string) =>

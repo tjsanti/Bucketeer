@@ -358,7 +358,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     const version = searchParams.get("version") ?? undefined;
     const preview = /^\/api\/transactions\/([^/]+)\/preview$/.exec(pathname)?.[1];
     if (preview && request.method === "POST") {
-      json(response, 200, core.previewTransaction(decodeId(preview, "Transaction"), await readGuardedJson(), version));
+      json(response, 200, core.previewTransaction(decodeId(preview, "Transaction"), await readGuardedJson()));
       return;
     }
     const deletion = /^\/api\/deletions\/([^/]+)\/undo$/.exec(pathname)?.[1];

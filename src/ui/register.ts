@@ -19,7 +19,7 @@ interface RegisterContext {
   account: Account;
   snack(message: string, undo: () => Promise<void>): void;
   /** Show the write's balances immediately, then refresh the whole register. */
-  refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void): boolean;
+  refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void, conflict?: boolean): boolean;
   checkingSave(): void;
   /** The month header; the summary and the register show its month. */
   monthHeader: HTMLElement;
@@ -300,6 +300,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     el("div", {}, el("p", { class: "label" }, "Uncleared"), uncleared));
   const note = el("div", { class: "note", role: "alert" });
   let refreshNotice: ChildNode | null = null;
+  let conflictNotice: ChildNode | null = null;
   const payeeListId = uid("payees");
   const payeeList = el("datalist", { id: payeeListId });
 
@@ -675,12 +676,32 @@ export function createRegisterPage(ctx: RegisterContext) {
     return result;
   }
 
-  function snack(message: string, undo: () => Promise<void | false>): void {
+  // Close only the conflicting editor. Keep other drafts, including the next phone entry.
+  async function handleConflict(error: unknown, id?: string): Promise<boolean> {
+    if (!(error instanceof ApiError) || error.code !== "transaction_changed") return false;
+    if (editing && editing.id === id) {
+      editing.save.reset();
+      editing = null;
+      paint();
+    }
+    body.inert = true;
+    const refreshed = await new Promise<boolean>(resolve => ctx.refresh(undefined, resolve, true));
+    body.inert = false;
+    if (!refreshed && id) {
+      const stale = body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(id)}"]`);
+      if (stale) stale.inert = true;
+    }
+    setNote(note, refreshed ? error.message : "The register changed and couldn’t refresh. Reload before trying again.");
+    conflictNotice = note.lastChild;
+    return true;
+  }
+
+  function snack(message: string, undo: () => Promise<void>, id?: string): void {
     ctx.snack(message, () => write(async () => {
       try {
-        if (await undo() === false) snack(message, undo);
+        await undo();
       } catch (error) {
-        if (!uncertainChange(error, "Undo")) throw error;
+        if (!await handleConflict(error, id) && !uncertainChange(error, "Undo")) throw error;
       }
     }));
   }
@@ -695,18 +716,20 @@ export function createRegisterPage(ctx: RegisterContext) {
     return added;
   }
 
-  async function confirmedChange(id: string, changes: TransactionEditInput | null, undoVersion?: string) {
-    const preview = await client.previewTransaction(id, changes, undoVersion);
+  async function confirmedChange(id: string, changes: TransactionEditInput | null) {
+    const preview = await client.previewTransaction(id, changes).catch(error => {
+      if (uncertain(error)) throw new Error("Couldn’t check this transaction. Nothing changed. Try again.");
+      throw error;
+    });
     if (preview.confirmCleared && !window.confirm("This is cleared. Changing it changes your Cleared balance.")) return;
-    // Undo must still match the write that offered it, even after another preview.
-    return undoVersion ?? preview.version;
+    return preview.version;
   }
 
-  async function undoSave({ id, snapshot }: SavedTransaction): Promise<void | false> {
-    if (!snapshot) throw new Error("Reload the register to check this transaction.");
-    const version = await confirmedChange(id, snapshot.inverse, snapshot.version);
-    if (!version) return false;
-    if (snapshot.inverse) showEdit(await client.editTransaction(id, snapshot.inverse, ctx.month, version));
+  // The original write already authorized its inverse. Only that exact state can be undone.
+  async function undoSave({ id, snapshot }: SavedTransaction): Promise<void> {
+    if (!snapshot?.version) throw new Error("Reload the register to check this transaction.");
+    const { inverse, version } = snapshot;
+    if (inverse) showEdit(await client.editTransaction(id, inverse, ctx.month, version));
     else showDeletion(id, await client.deleteTransaction(id, ctx.month, version));
   }
 
@@ -767,7 +790,7 @@ export function createRegisterPage(ctx: RegisterContext) {
         entrySave.reset();
         entryDraft.load(null, true);
         entryDraft.payee.focus();
-        snack(`Added ${describe(added)}.`, () => undoSave(added));
+        snack(`Added ${describe(added)}.`, () => undoSave(added), added.id);
       } catch (error) {
         if (!unconfirmed(error, entrySave, values.date || ctx.today)) showError(entryDraft, error);
       }
@@ -849,8 +872,9 @@ export function createRegisterPage(ctx: RegisterContext) {
         if (editing?.save === save) editing = null;
         showEdit(saved);
         body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(saved.id)}"]`)?.focus();
-        snack(`Saved ${describe(saved)}.`, undo);
+        snack(`Saved ${describe(saved)}.`, undo, saved.id);
       } catch (error) {
+        if (await handleConflict(error, transaction.id)) return;
         if (editing?.save !== save || !unconfirmed(error, save, values.date, transaction)) showError(draft, error);
       }
     });
@@ -866,6 +890,7 @@ export function createRegisterPage(ctx: RegisterContext) {
         entryDraft.payee.focus();
         snack(`Deleted ${describe(transaction)}.`, undo);
       } catch (error) {
+        if (await handleConflict(error, transaction.id)) return;
         if (!uncertainChange(error, "the deletion")) setNote(note, messageOf(error));
       }
     });
@@ -963,6 +988,11 @@ export function createRegisterPage(ctx: RegisterContext) {
           draft.splits.root.querySelector(".snote")?.scrollIntoView({ block: "nearest" });
           return;
         }
+        if (await handleConflict(error, transaction?.id)) {
+          if (transaction) dialog.close();
+          else setStatus("err", messageOf(error));
+          return;
+        }
         if (action && uncertainChange(error, action === "undo" ? "Undo" : "the deletion")) {
           if (action === "undo") {
             status.className = "sstat";
@@ -994,7 +1024,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       lastSaved = describe(added);
       if (close) {
         dialog.close();
-        snack(`Added ${lastSaved}.`, () => undoSave(added));
+        snack(`Added ${lastSaved}.`, () => undoSave(added), added.id);
         return;
       }
       // Ready for the next one: the date, account and cleared state stay.
@@ -1002,7 +1032,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       draft.date.value = values.date;
       draft.cleared.checked = values.cleared;
       setStatus("ok", `Added ${lastSaved}.`, async () => {
-        if (await undoSave(added) === false) return;
+        await undoSave(added);
         setStatus("ok", `Undid ${lastSaved}.`);
         draft.amount.focus();
       });
@@ -1020,7 +1050,7 @@ export function createRegisterPage(ctx: RegisterContext) {
         const { saved, undo } = result;
         sheetSave.reset();
         showEdit(saved);
-        snack(`Saved ${describe(saved)}.`, undo);
+        snack(`Saved ${describe(saved)}.`, undo, saved.id);
       }
       dialog.close();
     }
@@ -1076,11 +1106,10 @@ export function createRegisterPage(ctx: RegisterContext) {
       tick.setAttribute("aria-disabled", "true");
       setNote(note, null);
       reportFailure(write(async () => {
-        const { version } = await client.previewTransaction(transaction.id, { cleared });
-        const saved = await client.editTransaction(transaction.id, { cleared }, ctx.month, version);
+        const saved = await client.editTransaction(transaction.id, { cleared }, ctx.month);
         pendingTicks.delete(transaction.id);
         showEdit(saved);
-        if (offerUndo) snack(`Cleared ${describe(transaction)}.`, () => undoSave(saved));
+        if (offerUndo) snack(`Cleared ${describe(transaction)}.`, () => undoSave(saved), saved.id);
       }).catch(error => {
         pendingTicks.delete(transaction.id);
         paint();
@@ -1099,6 +1128,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       if (account.closed) return;
       const current = transactions.find((item) => item.id === transaction.id);
       if (!current) return;
+      if (conflictNotice?.parentNode === note) setNote(note, null);
       if (phone.matches) openPhoneSheet(current);
       else startEdit(current);
     };

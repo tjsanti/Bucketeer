@@ -269,7 +269,6 @@ test("Undo checks the saved pair and a deletion receipt restores both sides only
     core.editTransaction(other().id, { payee: "Received", memo: "In", cleared: true });
     assert.throws(() => core.deleteTransaction(sent.id, month, sent.snapshot!.version), code("transaction_changed"));
     const changed = core.editTransaction(sent.id, { amount: -600 }, month).snapshot!;
-    assert.equal(core.previewTransaction(sent.id, changed.inverse, changed.version).confirmCleared, false);
     core.editTransaction(sent.id, changed.inverse, month, changed.version);
     assert.equal(other().amount, 500);
     core.editTransaction(other().id, { memo: "New" });

@@ -207,6 +207,10 @@ Everything the UI and CLI do goes through JSON routes under `/api`, plus `GET /h
 | Groups | `POST /api/budgets/:id/groups`; `PATCH`, `DELETE /api/groups/:id`; `POST /api/groups/:id/move` |
 | Buckets | `GET /api/budgets/:id/buckets` (groups and buckets together); `POST /api/budgets/:id/buckets`; `GET`, `PATCH /api/buckets/:id`; `POST /api/buckets/:id/move`, `/archive`, `/restore`, `/revert` |
 
+For a guarded change, send the proposed edit or JSON `null` (delete) to `POST /api/transactions/:id/preview`. Ask for confirmation when `confirmCleared` is true. Pass the returned `version` as `?version=...` on PATCH or DELETE. If either side changed, the server returns HTTP 409 with `transaction_changed`. Refresh the register before trying again.
+
+With `?registerMonth=YYYY-MM`, transaction POST and PATCH return a `snapshot` with the saved `version` and an `inverse`. To undo, PATCH the inverse or DELETE for a null inverse, using the saved version. A register DELETE returns a `deletionId` for `POST /api/deletions/:id/undo`. These single-use receipts cover the latest 100 register deletions and expire on restart or database replacement.
+
 Transfer Undo can include `restorePartner` on transaction POST or PATCH. The object contains the other side’s `cleared`, `payee` and `memo`. Both sides are saved together. On PATCH the category must change to a transfer to a different account or from a non-transfer to a transfer. Without this object a new counterpart starts uncleared.
 
 Errors have the shape `{ "error": { "code", "message" } }` with a matching HTTP status, plus a `field` when one input is to blame.
