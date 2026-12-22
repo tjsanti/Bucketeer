@@ -248,3 +248,52 @@ test(`moving a cleared partner to a bucket asks first and Undo restores its deta
   assert.deepEqual([restored.cleared, restored.payee, restored.memo], [true, "Other bank", "Paid"]);
   assert.equal(messages.length, 2);
 });
+
+for (const phone of [false, true]) {
+  test(`${phone ? "phone" : "desktop"}: a change after confirmation stops edit, delete and Undo without reading the partner register`, async t => {
+    const { page, url } = await openApp(t, phone ? { width: 390, height: 844, touch: true } : {});
+    const { budgetId, checking, savings } = await household(url);
+    const sent = await api(url, "POST", `/api/accounts/${checking.id}/transactions`, {
+      amount: -5000, payee: "Savings", category: { kind: "transfer", accountId: savings.id },
+    });
+    const other = async () => (await api(url, "GET", `/api/accounts/${savings.id}/transactions`)).transactions[0];
+    const partner = await other();
+    await api(url, "PATCH", `/api/transactions/${partner.id}`, { cleared: true });
+    const downloads: string[] = [];
+    page.on("request", request => {
+      if (new URL(request.url()).pathname === `/api/accounts/${savings.id}/transactions`) downloads.push(request.url());
+    });
+    const prompts = confirmations(page);
+    prompts.accept = true;
+    await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+    await ready(page);
+    const editor = phone ? page.getByRole("dialog") : page.locator("form.edit");
+    const save = editor.getByRole("button", { name: "Save", exact: true });
+    const conflict = page.getByText(/changed. Reload the register/);
+    const race = (id: string, memo: string) => page.route(`**/api/transactions/${sent.id}?*`, async route => {
+      await api(url, "PATCH", `/api/transactions/${id}`, { memo });
+      await route.continue();
+    }, { times: 1 });
+    await page.locator(".rrow").click();
+    await editor.getByLabel("Amount").fill("75");
+    await race(partner.id, "After confirmation");
+    await save.click();
+    await conflict.waitFor();
+    assert.deepEqual(prompts.messages, [warning]);
+    assert.deepEqual([(await other()).amount, (await other()).memo], [5000, "After confirmation"]);
+    await race(sent.id, "Before deletion");
+    const rejected = page.waitForResponse(response => response.request().method() === "DELETE" && response.status() === 409);
+    await editor.getByRole("button", { name: "Delete" }).click();
+    await rejected;
+    await conflict.waitFor();
+    assert.equal((await api(url, "GET", `/api/transactions/${sent.id}`)).memo, "Before deletion");
+    await save.click();
+    await editor.waitFor({ state: "hidden" });
+    assert.deepEqual(prompts.messages, [warning, warning, warning]);
+    await race(partner.id, "Before Undo");
+    await page.locator("#snack-undo").click();
+    await conflict.waitFor();
+    assert.deepEqual([(await other()).amount, (await other()).memo], [7500, "Before Undo"]);
+    assert.deepEqual(downloads, []);
+  });
+}

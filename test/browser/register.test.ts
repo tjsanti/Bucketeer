@@ -272,7 +272,7 @@ for (const action of ["Save", "Delete"]) {
       await failRefresh(page, months, failure);
       const writes: string[] = [];
       page.on("request", (request) => {
-        if (request.method() !== "GET") writes.push(request.method());
+        if (request.method() !== "GET" && !request.url().endsWith("/preview")) writes.push(request.method());
       });
       await page.locator(".rrow").click();
       const editor = page.locator("form.edit");
@@ -312,7 +312,7 @@ test("a saved edit updates balances before a slow refresh and retries only the r
   const blocked = new Promise<void>((resolve) => { release = resolve; });
   let reads = 0;
   let writes = 0;
-  page.on("request", (request) => { if (request.method() !== "GET") writes++; });
+  page.on("request", (request) => { if (request.method() !== "GET" && !request.url().endsWith("/preview")) writes++; });
   await page.route(`**${account}/months/*`, async (route) => {
     if (++reads === 1) {
       await blocked;
@@ -730,7 +730,7 @@ test("queued ticks survive a repaint while the second save is pending", async t 
   await ready(page);
   const ticks = page.locator(".rrow").getByRole("checkbox");
   const saves: (() => Promise<void>)[] = [];
-  await page.route("**/api/transactions/**", route => { saves.push(() => route.continue()); });
+  await page.route("**/api/transactions/*", route => { saves.push(() => route.continue()); });
   await ticks.first().click();
   await ticks.last().click();
   await eventually(() => assert.equal(saves.length, 1));

@@ -52,3 +52,48 @@ test("HTTP takes transfers and lists the budget's recent activity, honouring its
     core.close();
   }
 });
+
+test("HTTP checks the preview and Undo against both sides and rechecks closed accounts", async () => {
+  const core = openBucketeer(":memory:", { now: () => new Date("2026-11-20T12:00:00Z"), timeZone: "UTC" });
+  const server = createApi(core);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const client = createClient(`http://127.0.0.1:${address.port}`);
+  const month = "2026-11";
+  try {
+    const budget = core.createBudget({ name: "Household" });
+    const account = (name: string) => core.createAccount(budget.id, { name, type: "checking", startingBalance: 0, startingDate: "2026-11-01" });
+    const from = account("Checking");
+    const to = account("Savings");
+    const sent = await client.addTransaction(from.id, { amount: -500, category: { kind: "transfer", accountId: to.id } }, month);
+    const other = () => core.listTransactions(to.id).transactions[0]!;
+    const edit = { amount: -600 };
+    const preview = await client.previewTransaction(sent.id, edit);
+    await client.editTransaction(other().id, { cleared: true, payee: "Bank" });
+    const conflict = { code: "transaction_changed" };
+    await assert.rejects(client.editTransaction(sent.id, edit, month, preview.version), conflict);
+    const deletion = await client.previewTransaction(sent.id, null);
+    assert.ok(deletion.confirmCleared);
+    await client.editTransaction(sent.id, { memo: "Updated" });
+    await assert.rejects(client.deleteTransaction(sent.id, month, deletion.version), conflict);
+    assert.equal(other().amount, 500);
+    const fresh = await client.previewTransaction(sent.id, edit);
+    const saved = (await client.editTransaction(sent.id, edit, month, fresh.version)).snapshot!;
+    await client.editTransaction(other().id, { memo: "New" });
+    await assert.rejects(client.editTransaction(sent.id, saved.inverse!, month, saved.version), conflict);
+    assert.deepEqual([other().amount, other().memo], [600, "New"]);
+    const removed = await client.deleteTransaction(sent.id, month, (await client.previewTransaction(sent.id, null)).version);
+    core.closeAccount(to.id);
+    await assert.rejects(client.undoDeletion(removed!.deletionId, month), { code: "account_closed" });
+    assert.deepEqual(core.listTransactions(from.id).transactions, []);
+    core.reopenAccount(to.id);
+    const back = await client.undoDeletion(removed!.deletionId, month);
+    assert.deepEqual([back.memo, other().payee, other().memo, other().cleared], ["Updated", "Bank", "New", true]);
+    await assert.rejects(client.undoDeletion(removed!.deletionId, month), conflict);
+  } finally {
+    server.close();
+    core.close();
+  }
+});

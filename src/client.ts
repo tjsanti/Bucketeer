@@ -2,7 +2,7 @@ import type { StartupAction } from "./core/startup-actions.js";
 import type { Backup, BackupList, BackupPreview } from "./core/backups.js";
 import type { BackupSettings } from "./core/backup-settings.js";
 import type {
-  RegisterSnapshot, SavedTransaction, Account, AccountMonth, MonthRange, Rain, RainPlan, AccountEditInput, ArchiveResult, AssignInput, Bucket, BucketMonth, BucketMonthView, BucketEditInput, BucketGroup, BucketRevertInput, BucketMoveInput, BucketTable, Budget, BudgetNameInput,
+  TransactionPreview, DeletedTransaction, SavedTransaction, Account, AccountMonth, MonthRange, Rain, RainPlan, AccountEditInput, ArchiveResult, AssignInput, Bucket, BucketMonth, BucketMonthView, BucketEditInput, BucketGroup, BucketRevertInput, BucketMoveInput, BucketTable, Budget, BudgetNameInput,
   GroupNameInput, Health, MoveInput, NewAccountInput, NewBucketInput, NewTransactionInput, PayeeHistory, RegisterTransaction, Transaction, TransactionEditInput,
 } from "./core/index.js";
 
@@ -63,7 +63,12 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
   const budgetPath = (id: string) => `/api/budgets/${encodeURIComponent(id)}`;
   const group = (id: string) => `/api/groups/${encodeURIComponent(id)}`;
   const bucket = (id: string) => `/api/buckets/${encodeURIComponent(id)}`;
-  const registerQuery = (month?: string) => month === undefined ? "" : `?registerMonth=${encodeURIComponent(month)}`;
+  function registerQuery(month?: string, version?: string) {
+    const params = new URLSearchParams();
+    if (month !== undefined) params.set("registerMonth", month);
+    if (version !== undefined) params.set("version", version);
+    return params.size ? `?${params}` : "";
+  }
   const transaction = (id: string) => `/api/transactions/${encodeURIComponent(id)}`;
 
   return {
@@ -122,10 +127,14 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     addTransaction: (accountId: string, input: NewTransactionInput & RestorePartner, month?: string) =>
       request<SavedTransaction>(`${account(accountId)}/transactions${registerQuery(month)}`, send("POST", input)),
     openTransaction: (id: string) => request<Transaction>(transaction(id)),
-    editTransaction: (id: string, input: TransactionEditInput & RestorePartner, month?: string) =>
-      request<SavedTransaction>(transaction(id) + registerQuery(month), send("PATCH", input)),
-    deleteTransaction: (id: string, month?: string) =>
-      request<RegisterSnapshot | undefined>(transaction(id) + registerQuery(month), send("DELETE")),
+    previewTransaction: (id: string, input: TransactionEditInput | null, undoVersion?: string) =>
+      request<TransactionPreview>(transaction(id) + "/preview" + registerQuery(undefined, undoVersion), send("POST", input)),
+    editTransaction: (id: string, input: TransactionEditInput & RestorePartner, month?: string, version?: string) =>
+      request<SavedTransaction>(transaction(id) + registerQuery(month, version), send("PATCH", input)),
+    deleteTransaction: (id: string, month?: string, version?: string) =>
+      request<DeletedTransaction | undefined>(transaction(id) + registerQuery(month, version), send("DELETE")),
+    undoDeletion: (deletionId: string, month?: string) =>
+      request<SavedTransaction>(`/api/deletions/${encodeURIComponent(deletionId)}/undo` + registerQuery(month), send("POST")),
     /** The budget's month range and the server's today, "YYYY-MM-DD" (ADR-0007). */
     monthRange: (budgetId: string) => request<MonthRange & { today: string }>(`${budgetPath(budgetId)}/month-range`),
     accountBalances: (budgetId: string, month: string) =>

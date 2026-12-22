@@ -231,3 +231,57 @@ test("restoring a deleted transfer saves both sides together, with their own det
     core.close();
   }
 });
+
+test("the confirmed pair guards edits and deletes even when the clock never advances", () => {
+  const { core, checking, visa } = household();
+  try {
+    const sent = core.addTransaction(checking.id, { amount: -500, category: transfer(visa.id) });
+    const partner = core.listTransactions(visa.id).transactions[0]!;
+    core.editTransaction(partner.id, { cleared: true });
+    assert.equal(core.previewTransaction(sent.id, { memo: "Note" }).confirmCleared, false);
+    assert.equal(core.previewTransaction(sent.id, { date: "2026-11-02" }).confirmCleared, true);
+    for (const side of [sent, partner]) {
+      const edit = { amount: -600 };
+      const preview = core.previewTransaction(sent.id, edit);
+      const deletion = core.previewTransaction(sent.id, null);
+      assert.ok(preview.confirmCleared && deletion.confirmCleared);
+      core.editTransaction(side.id, { memo: "Other tab" });
+      const pair = () => [core.openTransaction(sent.id), core.openTransaction(partner.id)];
+      const before = pair();
+      assert.throws(() => core.editTransaction(sent.id, edit, undefined, preview.version), code("transaction_changed"));
+      assert.throws(() => core.deleteTransaction(sent.id, undefined, deletion.version), code("transaction_changed"));
+      assert.deepEqual(pair(), before);
+    }
+    const preview = core.previewTransaction(sent.id, null);
+    core.deleteTransaction(partner.id);
+    assert.throws(() => core.deleteTransaction(sent.id, undefined, preview.version), code("transaction_changed"));
+  } finally {
+    core.close();
+  }
+});
+
+test("Undo checks the saved pair and a deletion receipt restores both sides only once", () => {
+  const { core, checking, visa } = household();
+  const month = "2026-11";
+  try {
+    const sent = core.addTransaction(checking.id, { amount: -500, payee: "Sent", memo: "Out", category: transfer(visa.id) }, month);
+    const other = () => core.listTransactions(visa.id).transactions[0]!;
+    core.editTransaction(other().id, { payee: "Received", memo: "In", cleared: true });
+    assert.throws(() => core.deleteTransaction(sent.id, month, sent.snapshot!.version), code("transaction_changed"));
+    const changed = core.editTransaction(sent.id, { amount: -600 }, month).snapshot!;
+    assert.equal(core.previewTransaction(sent.id, changed.inverse, changed.version).confirmCleared, false);
+    core.editTransaction(sent.id, changed.inverse, month, changed.version);
+    assert.equal(other().amount, 500);
+    core.editTransaction(other().id, { memo: "New" });
+    assert.throws(() => core.editTransaction(sent.id, changed.inverse, month, changed.version), code("transaction_changed"));
+    const { deletionId } = core.deleteTransaction(sent.id, month, core.previewTransaction(sent.id, null).version)!;
+    assert.throws(() => core.undoDeletion(deletionId, "invalid"), code("invalid_input"));
+    const restored = core.undoDeletion(deletionId, month);
+    assert.deepEqual([restored.payee, restored.memo, restored.cleared], ["Sent", "Out", false]);
+    assert.deepEqual([other().payee, other().memo, other().cleared], ["Received", "New", true]);
+    assert.throws(() => core.undoDeletion(deletionId), code("transaction_changed"));
+    assert.equal(core.listTransactions(visa.id).transactions.length, 1);
+  } finally {
+    core.close();
+  }
+});
