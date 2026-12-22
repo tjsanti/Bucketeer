@@ -3,7 +3,7 @@
 // does both. Every add, edit and delete offers Undo.
 import type { createClient } from "../client.js";
 import { ApiError } from "../client.js";
-import type { Account, AccountMonth, BucketTable, CategoryInput, NewTransactionInput, PayeeHistory, RegisterSnapshot, RegisterTransaction, SavedTransaction, Transaction, TransactionEditInput } from "../core/index.js";
+import type { Account, AccountMonth, BucketTable, CategoryInput, NewTransactionInput, PayeeHistory, RegisterSnapshot, RegisterTransaction, SavedTransaction, TransactionEditInput } from "../core/index.js";
 import { formatMoney, parseMoney } from "../core/money.js";
 import { lastDayOf } from "../core/months.js";
 import { BudgetError } from "../core/types.js";
@@ -19,7 +19,7 @@ interface RegisterContext {
   account: Account;
   snack(message: string, undo: () => Promise<void>): void;
   /** Show the write's balances immediately, then refresh the whole register. */
-  refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void): boolean;
+  refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void, conflict?: boolean): boolean;
   checkingSave(): void;
   /** The month header; the summary and the register show its month. */
   monthHeader: HTMLElement;
@@ -57,11 +57,6 @@ const fieldOf = (error: unknown) => error instanceof ApiError || error instanceo
 
 /** What a snackbar calls a transaction: its payee, or its amount when it has none. */
 const describe = (transaction: { payee: string; amount: number }) => transaction.payee || formatMoney(transaction.amount, { symbol: true });
-
-/** The fields that re-create a deleted transaction. */
-const fieldsOf = (transaction: Transaction): NewTransactionInput => ({
-  cleared: transaction.cleared, date: transaction.date, payee: transaction.payee, memo: transaction.memo, amount: transaction.amount, category: transaction.category,
-});
 
 type Sign = -1 | 1;
 
@@ -265,21 +260,18 @@ function createDraft(config: {
   return draft;
 }
 
-/** The changed fields of an edit, and the old values that undo it. */
-function diff(before: RegisterTransaction, after: ReturnType<Draft["read"]>): { changes: TransactionEditInput; previous: TransactionEditInput } {
+/** Only send the fields changed in this draft. */
+function diff(before: RegisterTransaction, after: ReturnType<Draft["read"]>): TransactionEditInput {
   const changes: TransactionEditInput = {};
-  const previous: TransactionEditInput = {};
   for (const key of ["cleared", "date", "payee", "memo", "amount"] as const) {
     if (after[key] !== before[key]) {
       (changes as Record<string, unknown>)[key] = after[key];
-      (previous as Record<string, unknown>)[key] = before[key];
     }
   }
   if (!sameCategory(after.category, before.category)) {
     changes.category = after.category;
-    previous.category = before.category;
   }
-  return { changes, previous };
+  return changes;
 }
 
 export function createRegisterPage(ctx: RegisterContext) {
@@ -308,6 +300,7 @@ export function createRegisterPage(ctx: RegisterContext) {
     el("div", {}, el("p", { class: "label" }, "Uncleared"), uncleared));
   const note = el("div", { class: "note", role: "alert" });
   let refreshNotice: ChildNode | null = null;
+  let conflictNotice: ChildNode | null = null;
   const payeeListId = uid("payees");
   const payeeList = el("datalist", { id: payeeListId });
 
@@ -683,12 +676,32 @@ export function createRegisterPage(ctx: RegisterContext) {
     return result;
   }
 
-  function snack(message: string, undo: () => Promise<void | false>): void {
+  // Close only the conflicting editor. Keep other drafts, including the next phone entry.
+  async function handleConflict(error: unknown, id?: string): Promise<boolean> {
+    if (!(error instanceof ApiError) || error.code !== "transaction_changed") return false;
+    if (editing && editing.id === id) {
+      editing.save.reset();
+      editing = null;
+      paint();
+    }
+    body.inert = true;
+    const refreshed = await new Promise<boolean>(resolve => ctx.refresh(undefined, resolve, true));
+    body.inert = false;
+    if (!refreshed && id) {
+      const stale = body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(id)}"]`);
+      if (stale) stale.inert = true;
+    }
+    setNote(note, refreshed ? error.message : "The register changed and couldn’t refresh. Reload before trying again.");
+    conflictNotice = note.lastChild;
+    return true;
+  }
+
+  function snack(message: string, undo: () => Promise<void>, id?: string): void {
     ctx.snack(message, () => write(async () => {
       try {
-        if (await undo() === false) snack(message, undo);
+        await undo();
       } catch (error) {
-        if (!uncertainChange(error, "Undo")) throw error;
+        if (!await handleConflict(error, id) && !uncertainChange(error, "Undo")) throw error;
       }
     }));
   }
@@ -696,35 +709,28 @@ export function createRegisterPage(ctx: RegisterContext) {
   // Desktop forms share a submission guard, but never a draft or a Retry.
   const desktopSaving = () => entrySave.saving || editing?.save.saving;
 
-  async function add(values: NewTransactionInput): Promise<Transaction> {
+  async function add(values: NewTransactionInput): Promise<SavedTransaction> {
     const added = await client.addTransaction(account.id, values, ctx.month);
     highlight(added.id);
     ctx.refresh(added.snapshot);
     return added;
   }
 
-  async function undoAdd({ id, updatedAt }: Transaction): Promise<void | false> {
-    if (!await confirmedChange(id, undefined, updatedAt)) return false;
-    const snapshot = await client.deleteTransaction(id, ctx.month);
-    showDeletion(id, snapshot);
+  async function confirmedChange(id: string, changes: TransactionEditInput | null) {
+    const preview = await client.previewTransaction(id, changes).catch(error => {
+      if (uncertain(error)) throw new Error("Couldn’t check this transaction. Nothing changed. Try again.");
+      throw error;
+    });
+    if (preview.confirmCleared && !window.confirm("This is cleared. Changing it changes your Cleared balance.")) return;
+    return preview.version;
   }
 
-  // A tick in another tab may have changed either side since the editor opened.
-  async function confirmedChange(id: string, changes?: TransactionEditInput, confirmedAt?: string) {
-    const transaction = await client.openTransaction(id);
-    const { category } = transaction;
-    let partner;
-    if (category.kind === "transfer") {
-      const { transactions: rows } = await client.listTransactions(category.accountId);
-      partner = rows.find(row => row.category.kind === "transfer" && row.category.transferId === category.transferId);
-      if (!partner) throw new Error("The transfer changed. Reload and try again.");
-    }
-    const changesBoth = !changes || changes.amount !== undefined || changes.date !== undefined;
-    const removesPartner = partner && changes?.category && !sameCategory(category, changes.category);
-    const affected = (changesBoth && transaction.cleared) || ((changesBoth || removesPartner) && partner?.cleared);
-    const alreadyConfirmed = confirmedAt === transaction.updatedAt && (!partner || partner.updatedAt === confirmedAt);
-    if (affected && !alreadyConfirmed && !window.confirm("This is cleared. Changing it changes your Cleared balance.")) return;
-    return { transaction, partner };
+  // The original write already authorized its inverse. Only that exact state can be undone.
+  async function undoSave({ id, snapshot }: SavedTransaction): Promise<void> {
+    if (!snapshot?.version) throw new Error("Reload the register to check this transaction.");
+    const { inverse, version } = snapshot;
+    if (inverse) showEdit(await client.editTransaction(id, inverse, ctx.month, version));
+    else showDeletion(id, await client.deleteTransaction(id, ctx.month, version));
   }
 
   function showDeletion(id: string, snapshot: RegisterSnapshot | undefined): void {
@@ -733,39 +739,27 @@ export function createRegisterPage(ctx: RegisterContext) {
   }
 
   async function deleteWithUndo(row: RegisterTransaction): Promise<(() => Promise<void>) | undefined> {
-    const current = await confirmedChange(row.id);
-    if (!current) return;
-    const { transaction, partner } = current;
-    const snapshot = await client.deleteTransaction(transaction.id, ctx.month);
-    if (editing?.id === transaction.id) {
+    const version = await confirmedChange(row.id, null);
+    if (!version) return;
+    const snapshot = await client.deleteTransaction(row.id, ctx.month, version);
+    if (editing?.id === row.id) {
       editing.save.reset();
       editing = null;
     }
-    showDeletion(transaction.id, snapshot);
+    showDeletion(row.id, snapshot);
     return async () => {
-      const back = await client.addTransaction(transaction.accountId, { ...fieldsOf(transaction), ...restoreFields(partner) }, ctx.month);
+      if (!snapshot) throw new Error("Reload the register to check this transaction.");
+      const back = await client.undoDeletion(snapshot.deletionId, ctx.month);
       highlight(back.id);
       ctx.refresh(back.snapshot);
     };
   }
 
-  function restoreFields(partner?: Transaction) {
-    if (!partner) return {};
-    const { cleared, payee, memo } = partner;
-    return { restorePartner: { cleared, payee, memo } };
-  }
-
-  async function saveChanges(id: string, changes: TransactionEditInput, previous: TransactionEditInput) {
-    const needsCheck = changes.amount !== undefined || changes.date !== undefined || changes.category !== undefined;
-    const current = needsCheck ? await confirmedChange(id, changes) : { partner: undefined };
-    if (!current) return;
-    const partner = previous.category?.kind === "transfer" ? current.partner : undefined;
-    const saved = await client.editTransaction(id, changes, ctx.month);
-    const undo = async (): Promise<void | false> => {
-      if (needsCheck && !await confirmedChange(id, previous, saved.updatedAt)) return false;
-      showEdit(await client.editTransaction(id, { ...previous, ...restoreFields(partner) }, ctx.month));
-    };
-    return { saved, undo };
+  async function saveChanges(id: string, changes: TransactionEditInput) {
+    const version = await confirmedChange(id, changes);
+    if (!version) return;
+    const saved = await client.editTransaction(id, changes, ctx.month, version);
+    return { saved, undo: () => undoSave(saved) };
   }
 
   function showEdit({ snapshot, ...saved }: SavedTransaction): void {
@@ -796,7 +790,7 @@ export function createRegisterPage(ctx: RegisterContext) {
         entrySave.reset();
         entryDraft.load(null, true);
         entryDraft.payee.focus();
-        snack(`Added ${describe(added)}.`, () => undoAdd(added));
+        snack(`Added ${describe(added)}.`, () => undoSave(added), added.id);
       } catch (error) {
         if (!unconfirmed(error, entrySave, values.date || ctx.today)) showError(entryDraft, error);
       }
@@ -864,22 +858,23 @@ export function createRegisterPage(ctx: RegisterContext) {
       showError(draft, error);
       return;
     }
-    const { changes, previous } = diff(transaction, values);
+    const changes = diff(transaction, values);
     if (Object.keys(changes).length === 0) {
       stopEdit(true);
       return;
     }
     await save.submit(async () => {
       try {
-        const result = await saveChanges(transaction.id, changes, previous);
+        const result = await saveChanges(transaction.id, changes);
         if (!result) return;
         const { saved, undo } = result;
         save.reset();
         if (editing?.save === save) editing = null;
         showEdit(saved);
         body.querySelector<HTMLElement>(`.rrow[data-id="${CSS.escape(saved.id)}"]`)?.focus();
-        snack(`Saved ${describe(saved)}.`, undo);
+        snack(`Saved ${describe(saved)}.`, undo, saved.id);
       } catch (error) {
+        if (await handleConflict(error, transaction.id)) return;
         if (editing?.save !== save || !unconfirmed(error, save, values.date, transaction)) showError(draft, error);
       }
     });
@@ -895,6 +890,7 @@ export function createRegisterPage(ctx: RegisterContext) {
         entryDraft.payee.focus();
         snack(`Deleted ${describe(transaction)}.`, undo);
       } catch (error) {
+        if (await handleConflict(error, transaction.id)) return;
         if (!uncertainChange(error, "the deletion")) setNote(note, messageOf(error));
       }
     });
@@ -992,6 +988,11 @@ export function createRegisterPage(ctx: RegisterContext) {
           draft.splits.root.querySelector(".snote")?.scrollIntoView({ block: "nearest" });
           return;
         }
+        if (await handleConflict(error, transaction?.id)) {
+          if (transaction) dialog.close();
+          else setStatus("err", messageOf(error));
+          return;
+        }
         if (action && uncertainChange(error, action === "undo" ? "Undo" : "the deletion")) {
           if (action === "undo") {
             status.className = "sstat";
@@ -1023,7 +1024,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       lastSaved = describe(added);
       if (close) {
         dialog.close();
-        snack(`Added ${lastSaved}.`, () => undoAdd(added));
+        snack(`Added ${lastSaved}.`, () => undoSave(added), added.id);
         return;
       }
       // Ready for the next one: the date, account and cleared state stay.
@@ -1031,7 +1032,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       draft.date.value = values.date;
       draft.cleared.checked = values.cleared;
       setStatus("ok", `Added ${lastSaved}.`, async () => {
-        if (await undoAdd(added) === false) return;
+        await undoSave(added);
         setStatus("ok", `Undid ${lastSaved}.`);
         draft.amount.focus();
       });
@@ -1042,14 +1043,14 @@ export function createRegisterPage(ctx: RegisterContext) {
       draft.clearMarks();
       const values = draft.read();
       submittedDay = values.date;
-      const { changes, previous } = diff(existing, values);
+      const changes = diff(existing, values);
       if (Object.keys(changes).length) {
-        const result = await saveChanges(existing.id, changes, previous);
+        const result = await saveChanges(existing.id, changes);
         if (!result) return;
         const { saved, undo } = result;
         sheetSave.reset();
         showEdit(saved);
-        snack(`Saved ${describe(saved)}.`, undo);
+        snack(`Saved ${describe(saved)}.`, undo, saved.id);
       }
       dialog.close();
     }
@@ -1108,9 +1109,7 @@ export function createRegisterPage(ctx: RegisterContext) {
         const saved = await client.editTransaction(transaction.id, { cleared }, ctx.month);
         pendingTicks.delete(transaction.id);
         showEdit(saved);
-        if (offerUndo) snack(`Cleared ${describe(transaction)}.`, async () => {
-          showEdit(await client.editTransaction(transaction.id, { cleared: false }, ctx.month));
-        });
+        if (offerUndo) snack(`Cleared ${describe(transaction)}.`, () => undoSave(saved), saved.id);
       }).catch(error => {
         pendingTicks.delete(transaction.id);
         paint();
@@ -1129,6 +1128,7 @@ export function createRegisterPage(ctx: RegisterContext) {
       if (account.closed) return;
       const current = transactions.find((item) => item.id === transaction.id);
       if (!current) return;
+      if (conflictNotice?.parentNode === note) setNote(note, null);
       if (phone.matches) openPhoneSheet(current);
       else startEdit(current);
     };

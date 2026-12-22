@@ -67,7 +67,7 @@ class HttpError extends Error {
   }
 }
 
-const statuses = { invalid_input: 400, not_found: 404, name_taken: 409, balance_not_zero: 409, group_not_empty: 409, bucket_overspent: 409, bucket_changed: 409, account_closed: 409, bucket_archived: 409, bucket_has_future: 409, not_enough_ready: 409, not_enough_available: 409, money_moved: 409, rain_changed: 409 } as const;
+const statuses = { invalid_input: 400, not_found: 404, name_taken: 409, balance_not_zero: 409, group_not_empty: 409, bucket_overspent: 409, bucket_changed: 409, transaction_changed: 409, account_closed: 409, bucket_archived: 409, bucket_has_future: 409, not_enough_ready: 409, not_enough_available: 409, money_moved: 409, rain_changed: 409 } as const;
 
 function decodeId(segment: string, what: string): string {
   try {
@@ -355,13 +355,24 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       json(response, 201, created);
       return;
     }
+    const version = searchParams.get("version") ?? undefined;
+    const preview = /^\/api\/transactions\/([^/]+)\/preview$/.exec(pathname)?.[1];
+    if (preview && request.method === "POST") {
+      json(response, 200, core.previewTransaction(decodeId(preview, "Transaction"), await readGuardedJson()));
+      return;
+    }
+    const deletion = /^\/api\/deletions\/([^/]+)\/undo$/.exec(pathname)?.[1];
+    if (deletion && request.method === "POST") {
+      json(response, 200, core.undoDeletion(decodeId(deletion, "Deletion"), registerMonth));
+      return;
+    }
     const transactionRoute = /^\/api\/transactions\/([^/]+)$/.exec(pathname)?.[1];
     if (transactionRoute && ["GET", "PATCH", "DELETE"].includes(request.method ?? "")) {
       const id = decodeId(transactionRoute, "Transaction");
       if (request.method === "GET") json(response, 200, core.openTransaction(id));
-      else if (request.method === "PATCH") json(response, 200, core.editTransaction(id, await readGuardedJson(), registerMonth));
+      else if (request.method === "PATCH") json(response, 200, core.editTransaction(id, await readGuardedJson(), registerMonth, version));
       else {
-        const snapshot = core.deleteTransaction(id, registerMonth);
+        const snapshot = core.deleteTransaction(id, registerMonth, version);
         if (snapshot) {
           json(response, 200, snapshot);
           return;

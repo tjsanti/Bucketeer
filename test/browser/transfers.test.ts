@@ -171,7 +171,7 @@ test("a transfer cleared only in Checking asks from either register", async (t) 
 });
 
 for (const transfer of [false, true]) {
-  test(`Undo checks current cleared state for a ${transfer ? "transfer" : "regular transaction"} after add and edit`, async (t) => {
+  test(`Undo refuses stale changes without a Cleared prompt for a ${transfer ? "transfer" : "regular transaction"} after add and edit`, async (t) => {
     const { page, url } = await openApp(t);
     const { budgetId, checking, savings } = await household(url);
     await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
@@ -190,9 +190,10 @@ for (const transfer of [false, true]) {
     const prompts = confirmations(page);
     const { messages } = prompts;
     await undo.click();
-    await eventually(() => assert.deepEqual(messages, [warning]));
-    await eventually(async () => assert.equal(await undo.isVisible(), true));
-    messages.length = 0;
+    const conflict = page.getByText(/This transaction changed/);
+    await conflict.waitFor();
+    assert.deepEqual(messages, []);
+    assert.equal(await undo.isVisible(), false);
     assert.equal((await current()).amount, 1000);
     await page.locator(".rrow").click();
     const editor = page.locator("form.edit");
@@ -207,7 +208,8 @@ for (const transfer of [false, true]) {
       // A subsequent change on the other side invalidates the earlier confirmation.
       await api(url, "PATCH", `/api/transactions/${(await current()).id}`, { memo: "Changed elsewhere" });
       await undo.click();
-      await eventually(() => assert.deepEqual(messages, [warning]));
+      await conflict.waitFor();
+      assert.deepEqual(messages, []);
       assert.equal((await current()).amount, 2000);
     } else {
       await undo.click();
@@ -247,4 +249,106 @@ test(`moving a cleared partner to a bucket asks first and Undo restores its deta
   const restored = await other(savings.id);
   assert.deepEqual([restored.cleared, restored.payee, restored.memo], [true, "Other bank", "Paid"]);
   assert.equal(messages.length, 2);
+});
+
+for (const phone of [false, true]) {
+  test(`${phone ? "phone" : "desktop"}: a change after confirmation stops edit, delete and Undo without reading the partner register`, async t => {
+    const { page, url } = await openApp(t, phone ? { width: 390, height: 844, touch: true } : {});
+    const { budgetId, checking, savings } = await household(url);
+    const sent = await api(url, "POST", `/api/accounts/${checking.id}/transactions`, {
+      amount: -5000, payee: "Savings", category: { kind: "transfer", accountId: savings.id },
+    });
+    const other = async () => (await api(url, "GET", `/api/accounts/${savings.id}/transactions`)).transactions[0];
+    const partner = await other();
+    await api(url, "PATCH", `/api/transactions/${partner.id}`, { cleared: true });
+    const downloads: string[] = [];
+    page.on("request", request => {
+      if (new URL(request.url()).pathname === `/api/accounts/${savings.id}/transactions`) downloads.push(request.url());
+    });
+    const prompts = confirmations(page);
+    prompts.accept = true;
+    await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+    await ready(page);
+    const editor = phone ? page.getByRole("dialog") : page.locator("form.edit");
+    const save = editor.getByRole("button", { name: "Save", exact: true });
+    const conflict = page.getByText(/This transaction changed/);
+    const race = (id: string, memo: string) => page.route(`**/api/transactions/${sent.id}?*`, async route => {
+      await api(url, "PATCH", `/api/transactions/${id}`, { memo });
+      await route.continue();
+    }, { times: 1 });
+    await page.locator(".rrow").click();
+    await editor.getByLabel("Amount").fill("75");
+    await race(partner.id, "After confirmation");
+    await save.click();
+    await conflict.waitFor();
+    assert.deepEqual(prompts.messages, [warning]);
+    assert.deepEqual([(await other()).amount, (await other()).memo], [5000, "After confirmation"]);
+    assert.equal(await editor.isVisible(), false);
+    await page.locator(".rrow").click();
+    await race(sent.id, "Before deletion");
+    const rejected = page.waitForResponse(response => response.request().method() === "DELETE" && response.status() === 409);
+    await editor.getByRole("button", { name: "Delete" }).click();
+    await rejected;
+    await conflict.waitFor();
+    assert.equal((await api(url, "GET", `/api/transactions/${sent.id}`)).memo, "Before deletion");
+    assert.equal(await editor.isVisible(), false);
+    await page.locator(".rrow").click();
+    assert.equal(await editor.getByLabel("Memo").inputValue(), "Before deletion");
+    await editor.getByLabel("Amount").fill("75");
+    await save.click();
+    await editor.waitFor({ state: "hidden" });
+    assert.deepEqual(prompts.messages, [warning, warning, warning]);
+    await race(partner.id, "Before Undo");
+    await page.locator("#snack-undo").click();
+    await conflict.waitFor();
+    assert.deepEqual([(await other()).amount, (await other()).memo], [7500, "Before Undo"]);
+    assert.deepEqual(downloads, []);
+  });
+}
+
+test("Undo of a deletion refuses a newly closed partner account without restoring either side", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking, savings } = await household(url);
+  await api(url, "POST", `/api/accounts/${checking.id}/transactions`, {
+    amount: -5000, category: { kind: "transfer", accountId: savings.id },
+  });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  await page.locator(".rrow").click();
+  await page.getByRole("button", { name: "Delete" }).click();
+  await page.locator("#snack-undo").waitFor();
+  await api(url, "POST", `/api/accounts/${savings.id}/close`);
+  await page.locator("#snack-undo").click();
+  await page.getByText("Savings is closed. Reopen it first.").waitFor();
+  for (const side of [checking, savings]) {
+    assert.deepEqual((await api(url, "GET", `/api/accounts/${side.id}/transactions`)).transactions, []);
+  }
+});
+
+test("a failed preview keeps the draft and a failed conflict refresh prevents another stale edit", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking, savings } = await household(url);
+  const sent = await api(url, "POST", `/api/accounts/${checking.id}/transactions`, {
+    amount: -5000, category: { kind: "transfer", accountId: savings.id },
+  });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const editor = page.locator("form.edit");
+  const save = editor.getByRole("button", { name: "Save" });
+  await page.locator(".rrow").click();
+  await editor.getByLabel("Amount").fill("75");
+  await page.route("**/preview", route => route.abort(), { times: 1 });
+  await save.click();
+  await page.getByText(/Couldn’t check this transaction/).waitFor();
+  assert.equal(await editor.getByLabel("Amount").inputValue(), "75");
+  await page.route(`**/api/transactions/${sent.id}?*`, async route => {
+    await api(url, "PATCH", `/api/transactions/${sent.id}`, { amount: -6000 });
+    await route.continue();
+  }, { times: 1 });
+  await page.route("**/months/*", route => route.abort());
+  await save.click();
+  await page.getByText(/register changed and couldn’t refresh/).waitFor();
+  assert.equal(await editor.count(), 0);
+  assert.ok(await page.locator(".rrow").evaluate(row => row.hasAttribute("inert")));
+  assert.equal((await api(url, "GET", `/api/transactions/${sent.id}`)).amount, -6000);
 });

@@ -351,13 +351,14 @@ async function route(): Promise<void> {
         checkingSave: () => { if (!stale()) connection.remove(); },
       });
 
-      function refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void): boolean {
+      function refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void, conflict = false): boolean {
         if (stale()) {
           checked?.(false);
           return false;
         }
         // A manual read must not cancel the automatic retries for a confirmed write.
-        const version = checked ? revision : ++revision;
+        // A conflict invalidates any in-flight read that predates the other tab's change.
+        const version = checked && !conflict ? revision : ++revision;
         const superseded = () => stale() || version !== revision;
         let logged = false;
         function draw(accounts: Account[], next: typeof data): boolean {

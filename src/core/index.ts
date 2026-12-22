@@ -1,5 +1,5 @@
 import { createBackups, type DatabaseContext } from "./backups.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { SQLOutputValue } from "node:sqlite";
 import { openDatabase } from "./database.js";
 import { migrate, versionOf, LATEST_VERSION } from "./migrations.js";
@@ -20,7 +20,7 @@ import type { BucketColour } from "./colours.js";
 import { BudgetError } from "./types.js";
 import type {
   Account, AccountType, ArchiveResult, Bucket, BucketGroup, BucketMonth, BucketMonthView, BucketTable, BucketType, Budget, Category, CategoryInput, Health, MonthSummary, PayeeHistory,
-  RegisterTransaction, Transaction,
+  RegisterTransaction, Transaction, TransactionEditInput,
 } from "./types.js";
 
 export { BudgetError } from "./types.js";
@@ -39,7 +39,13 @@ export interface RegisterSnapshot {
   accounts: Account[];
 }
 
-export type SavedTransaction = Transaction & { snapshot?: RegisterSnapshot };
+type InverseEdit = TransactionEditInput & { restorePartner?: Pick<Transaction, "cleared" | "payee" | "memo"> };
+export type SavedTransaction = Transaction & { snapshot?: RegisterSnapshot & { version: string; inverse: InverseEdit | null } };
+export type DeletedTransaction = RegisterSnapshot & { deletionId: string };
+export interface TransactionPreview {
+  version: string;
+  confirmCleared: boolean;
+}
 
 export interface BucketeerOptions {
   backupDir?: string;
@@ -251,6 +257,12 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
   const findPartner = database.prepare("SELECT * FROM transactions WHERE transfer_id = ? AND id <> ?");
   // Every payee's transactions, latest first, so the first row per payee (ignoring case) is its latest.
   const payeeRows = database.prepare("SELECT id, payee, kind, bucket_id, transfer_account_id, transfer_id FROM transactions WHERE budget_id = ? AND payee <> '' ORDER BY date DESC, created_at DESC, rowid DESC");
+  // A delete has no surviving row to version. Keep single-use receipts for the latest
+  // register deletions on this connection only, outside the budget and its backups.
+  database.exec("CREATE TEMP TABLE deleted_transactions (id TEXT UNIQUE, account_id TEXT, fields TEXT)");
+  const rememberDeletion = database.prepare("INSERT INTO deleted_transactions VALUES (?, ?, ?)");
+  const forgetOlder = database.prepare("DELETE FROM deleted_transactions WHERE rowid <= (SELECT max(rowid) - 100 FROM deleted_transactions)");
+  const consumeDeletion = database.prepare("DELETE FROM deleted_transactions WHERE id = ? RETURNING account_id, fields");
   const deleteTransactionRow = database.prepare("DELETE FROM transactions WHERE id = ?");
   // Recent activity shows a transfer once, by its money-out side, so it reads "from → to".
   const recentOf = database.prepare(`
@@ -506,7 +518,8 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
   function partnerOf(transaction: Transaction): Transaction | null {
     if (transaction.category.kind !== "transfer") return null;
     const row = findPartner.get(transaction.category.transferId, transaction.id);
-    return row ? fromRow(row) : null;
+    if (!row) throw new BudgetError("invalid_input", "The other side of this transfer is missing. Check the budget or restore a backup.");
+    return fromRow(row);
   }
 
   function insertRow(id: string, account: Account, row: { cleared: boolean; date: string; payee: string; memo: string; amount: number; category: CategoryInput }, transferId: string | null, now: string): void {
@@ -560,9 +573,61 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
     return { register: accountMonthOf(account, chosen), accounts: listAccounts(account.budgetId) };
   }
 
-  function savedTransaction(id: string, account: Account, month?: string): SavedTransaction {
+  function changedTransaction() {
+    return new BudgetError("transaction_changed", "This transaction changed. Review the register and try again.");
+  }
+
+  // Include both identities and every field: clocks can return the same millisecond twice.
+  function versionOfPair(row: Transaction, partner: Transaction | null): string {
+    return createHash("sha256").update(JSON.stringify([row, partner])).digest("hex");
+  }
+
+  function checkedPair(id: string, expected?: string) {
+    const row = findTransaction.get(id);
+    if (!row) {
+      if (expected !== undefined) throw changedTransaction();
+      throw new BudgetError("not_found", "Transaction not found.");
+    }
+    const existing = fromRow(row);
+    const partner = partnerOf(existing);
+    if (expected !== undefined && expected !== versionOfPair(existing, partner)) throw changedTransaction();
+    return { existing, partner };
+  }
+
+  function inverseOf(row: Transaction, partner: Transaction | null, edit?: TransactionEditInput): InverseEdit {
+    const inverse: InverseEdit = {};
+    for (const key of ["date", "amount", "payee", "memo", "cleared", "category"] as const) {
+      if (!edit || key in edit) Object.assign(inverse, { [key]: row[key] });
+    }
+    if (partner && (!edit || (edit.category && transferAccountOf(edit.category) !== partner.accountId))) {
+      const { cleared, payee, memo } = partner;
+      inverse.restorePartner = { cleared, payee, memo };
+    }
+    return inverse;
+  }
+
+  function addRow(accountId: string, fields: ReturnType<typeof readNewTransaction>, registerMonth?: string): SavedTransaction {
+    const account = openAccount(accountId);
+    assertOpen(account);
+    const next = { cleared: fields.cleared ?? false, date: fields.date ?? calendar.dateOf(clock()), payee: fields.payee ?? "", memo: fields.memo ?? "", amount: fields.amount, category: fields.category };
+    assertConsistent(next);
+    assertDateAllowed(openBudget(account.budgetId), next.date);
+    assertCategoryAllowed(account.budgetId, next.category);
+    if (next.category.kind === "transfer") assertTransferTarget(account, next.category.accountId);
+    const now = timestamp();
+    const id = randomUUID();
+    const transferId = next.category.kind === "transfer" ? randomUUID() : null;
+    insertRow(id, account, next, transferId, now);
+    writeLines(id, next.category);
+    if (transferId) insertPartner(account, next, transferId, now, fields.restorePartner);
+    return savedTransaction(id, account, registerMonth);
+  }
+
+  function savedTransaction(id: string, account: Account, month?: string, inverse: InverseEdit | null = null): SavedTransaction {
     const saved = openTransaction(id);
-    return month === undefined ? saved : { ...saved, snapshot: registerSnapshot(account, month) };
+    if (month === undefined) return saved;
+    const version = versionOfPair(saved, partnerOf(saved));
+    return { ...saved, snapshot: { ...registerSnapshot(account, month), version, inverse } };
   }
 
   function readyToAssign(budgetId: string): number {
@@ -767,31 +832,34 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
     },
     addTransaction(accountId: string, input: unknown, registerMonth?: string): SavedTransaction {
       const fields = readNewTransaction(input);
+      return transaction(() => addRow(accountId, fields, registerMonth));
+    },
+    undoDeletion(deletionId: string, registerMonth?: string): SavedTransaction {
       return transaction(() => {
-        const account = openAccount(accountId);
-        assertOpen(account);
-        const next = { cleared: fields.cleared ?? false, date: fields.date ?? calendar.dateOf(clock()), payee: fields.payee ?? "", memo: fields.memo ?? "", amount: fields.amount, category: fields.category };
-        assertConsistent(next);
-        assertDateAllowed(openBudget(account.budgetId), next.date);
-        assertCategoryAllowed(account.budgetId, next.category);
-        if (next.category.kind === "transfer") assertTransferTarget(account, next.category.accountId);
-        const now = timestamp();
-        const id = randomUUID();
-        const transferId = next.category.kind === "transfer" ? randomUUID() : null;
-        insertRow(id, account, next, transferId, now);
-        writeLines(id, next.category);
-        if (transferId) insertPartner(account, next, transferId, now, fields.restorePartner);
-        return savedTransaction(id, account, registerMonth);
+        const receipt = consumeDeletion.get(deletionId);
+        if (!receipt) throw new BudgetError("transaction_changed", "This deletion has already been undone or its Undo has expired.");
+        return addRow(String(receipt.account_id), readNewTransaction(JSON.parse(String(receipt.fields))), registerMonth);
+      });
+    },
+    previewTransaction(id: string, input: unknown): TransactionPreview {
+      const edit = input === null ? null : readTransactionEdit(input);
+      return transaction(() => {
+        const { existing, partner } = checkedPair(id);
+        const version = versionOfPair(existing, partner);
+        const both = !edit || edit.amount !== undefined || edit.date !== undefined;
+        const removesPartner = edit?.category !== undefined && transferAccountOf(edit.category) !== partner?.accountId;
+        const affected = (both && existing.cleared) || ((both || removesPartner) && !!partner?.cleared);
+        return { version, confirmCleared: affected };
       });
     },
     openTransaction,
     // A closed account's balance stays 0, so its transactions' amounts can't change and none can be deleted.
     // A transfer edit carries the date and amount to the other side (whose account must then be open too);
     // the payee and memo stay this side's own. Refiling to or from a transfer creates or deletes the other side.
-    editTransaction(id: string, input: unknown, registerMonth?: string): SavedTransaction {
+    editTransaction(id: string, input: unknown, registerMonth?: string, expected?: string): SavedTransaction {
       const { restorePartner, ...edit } = readTransactionEdit(input);
       return transaction(() => {
-        const existing = openTransaction(id);
+        const { existing, partner } = checkedPair(id, expected);
         const account = openAccount(existing.accountId);
         const next = { ...existing, ...edit };
         if (next.amount !== existing.amount) assertOpen(account);
@@ -803,7 +871,6 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
         const sameTransfer = otherId !== null && transferAccountOf(existing.category) === otherId;
         if (sameTransfer && restorePartner) throw new BudgetError("invalid_input", "This transfer already has that other side.", "category");
         if (otherId && !sameTransfer) assertTransferTarget(account, otherId);
-        const partner = partnerOf(existing);
         // Money leaves the old other account when the pair's amount changes, it moves away, or it's removed.
         if (partner && (next.amount !== existing.amount || !sameTransfer)) assertOpen(openAccount(partner.accountId));
         const now = timestamp();
@@ -813,23 +880,26 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
         writeLines(id, next.category);
         if (transferId && (!partner || restorePartner)) insertPartner(account, next, transferId, now, restorePartner);
         else if (partner && otherId) updatePartner.run(otherId, Number(sameTransfer && partner.cleared), next.date, -next.amount, now, partner.id);
-        return savedTransaction(id, account, registerMonth);
+        return savedTransaction(id, account, registerMonth, inverseOf(existing, partner, edit));
       });
     },
     // Deleting either side of a transfer deletes both. A transaction holding money in an archived bucket stays.
-    deleteTransaction(id: string, registerMonth?: string): RegisterSnapshot | undefined {
+    deleteTransaction(id: string, registerMonth?: string, expected?: string): DeletedTransaction | undefined {
       return transaction(() => {
-        const existing = openTransaction(id);
+        const { existing, partner } = checkedPair(id, expected);
         const account = openAccount(existing.accountId);
         assertOpen(account);
         assertArchivedKept(existing, null);
-        const partner = partnerOf(existing);
         if (partner) {
           assertOpen(openAccount(partner.accountId));
           deleteTransactionRow.run(partner.id);
         }
         deleteTransactionRow.run(id);
-        return registerMonth === undefined ? undefined : registerSnapshot(account, registerMonth);
+        if (registerMonth === undefined) return undefined;
+        const deletionId = randomUUID();
+        rememberDeletion.run(deletionId, account.id, JSON.stringify(inverseOf(existing, partner)));
+        forgetOlder.run();
+        return { ...registerSnapshot(account, registerMonth), deletionId };
       });
     },
     /** The budget's latest transactions, newest first, at most `limit` (1 to 100); a transfer appears once. */
