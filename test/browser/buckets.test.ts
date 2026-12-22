@@ -1429,3 +1429,88 @@ for (const failure of ["read", "render"] as const) {
     }
   });
 }
+
+test("phone Reorder replaces a rename and ends when the viewport grows past 600px", async t => {
+  const app = await openApp(t, { width: 390, height: 844 });
+  const { page } = app;
+  const { budgetId } = await seed(app);
+  await openBuckets(app, budgetId);
+  await page.getByRole("button", { name: "Everyday group actions" }).click();
+  await page.getByRole("menuitem", { name: "Rename group" }).click();
+  const input = page.getByLabel("Group name", { exact: true });
+  await input.fill("Fixed");
+  await input.press("Enter");
+  await page.locator(".rn-err").waitFor();
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.locator(".pill-in").first().waitFor();
+  assert.equal(await input.inputValue(), "Fixed");
+  assert.equal(await input.getAttribute("aria-invalid"), "true");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const reorder = page.getByRole("button", { name: "Reorder" });
+  await reorder.click();
+  assert.equal(await input.count(), 0);
+  assert.equal(await page.locator("[data-reorder]:focus").innerText(), "Done");
+  await page.setViewportSize({ width: 650, height: 844 });
+  await page.getByRole("button", { name: "Everyday group actions" }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await reorder.waitFor();
+  assert.equal(await reorder.getAttribute("aria-pressed"), "false");
+  assert.equal(await input.count(), 0);
+});
+
+for (const refused of [false, true]) {
+  test(`a late rename ${refused ? "failure" : "success"} keeps the next draft focused and submits once`, async t => {
+    const app = await openApp(t);
+    const { page } = app;
+    const { budgetId } = await seed(app);
+    await openBuckets(app, budgetId);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let writes = 0;
+    await page.route("**/api/groups/*", async route => {
+      writes++;
+      await gate;
+      await route.continue();
+    });
+    const input = page.getByLabel("Group name", { exact: true });
+    await page.getByRole("button", { name: "Everyday group actions" }).click();
+    await page.getByRole("menuitem", { name: "Rename group" }).click();
+    await input.fill(refused ? "Goals" : "Daily");
+    await input.press("Enter");
+    await input.press("Enter");
+    await page.getByRole("button", { name: "Fixed group actions" }).click();
+    await page.getByRole("menuitem", { name: "Rename group" }).click();
+    await input.fill("Bills");
+    release();
+    if (refused) {
+      await pageNote(page).getByText(/already exists/).waitFor({ timeout: 3000 });
+      assert.equal(await input.getAttribute("aria-invalid"), null);
+    } else await waitForSnack(page, "Renamed Everyday to Daily.");
+    assert.ok(await input.evaluate(node => document.activeElement === node));
+    assert.equal(writes, 1);
+    assert.equal(await input.inputValue(), "Bills");
+  });
+}
+
+test("a refused phone move that finds an empty table exits Reorder", async t => {
+  const app = await openApp(t, { width: 390, height: 844 });
+  const { page } = app;
+  const budgetId = await seedBudget(app.url, "Household");
+  const groups = [];
+  for (const name of ["Fixed", "Everyday"]) {
+    groups.push(await api<Group>(app, "POST", `/api/budgets/${budgetId}/groups`, { name }));
+  }
+  await openBuckets(app, budgetId);
+  await page.getByRole("button", { name: "Reorder" }).click();
+  for (const group of groups) await api(app, "DELETE", `/api/groups/${group.id}`);
+  await page.getByRole("button", { name: "Move Fixed group down" }).click();
+  await page.getByText("No buckets yet").waitFor();
+  await page.getByRole("button", { name: "Add bucket" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).fill("Rent");
+  await dialog.getByLabel("New group name").fill("Bills");
+  await dialog.getByLabel("Amount per month").fill("100");
+  await dialog.getByRole("button", { name: "Add bucket" }).click();
+  await page.getByRole("button", { name: "Bills group actions" }).waitFor();
+  assert.equal(await page.locator("[data-reorder]").getAttribute("aria-pressed"), "false");
+});
