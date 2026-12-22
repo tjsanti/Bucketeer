@@ -1277,3 +1277,111 @@ test("phone: another month's long transaction details fit beside Resume draft", 
   await resume.tap();
   assert.equal(await sheet.getByLabel("Payee").inputValue(), "Supermarket".repeat(5));
 });
+
+test("an unconfirmed entry survives saving a separate edit and can be dismissed after inspection", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 100, category: { kind: "income" }, payee: "First" });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  let writes = 0;
+  await page.route("**/transactions?*", async route => {
+    writes++;
+    await route.abort();
+  });
+  const entry = page.locator("form.entry");
+  await enterIncome(entry);
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.waitFor();
+  await page.locator(".rrow").click();
+  const payee = page.locator("form.edit").getByLabel("Payee");
+  await payee.fill("Edited");
+  await payee.press("Enter");
+  await page.locator(".rrow", { hasText: "Edited" }).waitFor();
+  await retry.click();
+  await page.getByText(/Register refreshed/).waitFor();
+  assert.equal(await entry.getByLabel("Payee").inputValue(), "Workshop");
+  await entry.getByLabel("Amount").press("Escape");
+  assert.equal(await retry.count(), 0);
+  assert.equal(await page.getByText(/Register refreshed/).count(), 0);
+  assert.equal(writes, 1);
+});
+
+test("phone Retry after an unsent entry resumes it for a single explicit save", async t => {
+  const { page, url } = await openApp(t, { width: 390, height: 844, touch: true });
+  const { budgetId, checking } = await household(url);
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  let writes = 0;
+  await page.route("**/transactions?*", route => ++writes === 1 ? route.abort() : route.continue());
+  await page.getByRole("button", { name: "New transaction" }).tap();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Amount").fill("42");
+  await sheet.getByLabel("Payee").fill("Workshop");
+  await sheet.getByLabel("Category").tap();
+  await sheet.getByRole("option", { name: "Income" }).tap();
+  const save = sheet.getByRole("button", { name: "Save and close" });
+  await save.tap();
+  await sheet.getByRole("button", { name: "Retry" }).tap();
+  await page.getByRole("button", { name: "Resume draft" }).tap();
+  assert.equal(writes, 1);
+  assert.equal(await sheet.getByLabel("Payee").inputValue(), "Workshop");
+  await save.tap();
+  await page.locator(".rrow", { hasText: "Workshop" }).waitFor();
+  assert.equal(writes, 2);
+});
+
+test("Reconcile keeps a queued edit when an earlier Cleared tick filters out its row", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  for (const payee of ["First", "Second"]) {
+    await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 500, category: { kind: "income" }, payee });
+  }
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  const initial = page.waitForResponse("**/reconcile**");
+  await page.getByRole("button", { name: "Reconcile" }).click();
+  await initial;
+  const saves: (() => Promise<void>)[] = [];
+  await page.route("**/api/transactions/*", route => { saves.push(() => route.continue()); });
+  const first = page.locator(".rrow", { hasText: "First" });
+  await first.getByRole("checkbox").click();
+  await first.click();
+  const edit = page.locator("form.edit");
+  await edit.getByLabel("Memo").fill("Queued");
+  await edit.getByLabel("Memo").press("Enter");
+  await eventually(() => assert.equal(saves.length, 1));
+  await saves[0]!();
+  await eventually(() => assert.equal(saves.length, 2));
+  await page.locator(".rrow", { hasText: "Second" }).click();
+  assert.equal(await edit.getByLabel("Payee").inputValue(), "First");
+  assert.equal(await edit.getByLabel("Memo").inputValue(), "Queued");
+  await saves[1]!();
+  await edit.waitFor({ state: "hidden" });
+  await page.locator(".rrow", { hasText: "Second" }).click();
+  assert.equal(await edit.getByLabel("Payee").inputValue(), "Second");
+});
+
+test("a confirmed phone edit clears the previous uncertainty before closing", async t => {
+  const { page, url } = await openApp(t, { width: 390, height: 844, touch: true });
+  const { budgetId, checking } = await household(url);
+  await post(url, `/api/accounts/${checking.id}/transactions`, { amount: 500, category: { kind: "income" }, payee: "First" });
+  await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
+  await ready(page);
+  await page.route("**/api/transactions/*", route => route.abort(), { times: 1 });
+  await page.locator(".rrow").tap();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Payee").fill("Edited");
+  const save = sheet.getByRole("button", { name: "Save", exact: true });
+  await save.tap();
+  await sheet.getByRole("button", { name: "Retry" }).waitFor();
+  // Hold the follow-up read so it cannot clear a stale warning for us.
+  let release!: () => Promise<void>;
+  await page.route("**/months/*", route => { release = () => route.continue(); });
+  await save.tap();
+  await page.locator("dialog.tx-sheet").waitFor({ state: "detached" });
+  await page.locator(".rrow", { hasText: "Edited" }).waitFor();
+  await eventually(() => assert.ok(release));
+  assert.equal(await page.getByRole("button", { name: "Retry" }).count(), 0);
+  await release();
+});
