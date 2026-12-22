@@ -105,3 +105,34 @@ test("the overview's balances are each account's balance at the end of the month
     core.close();
   }
 });
+
+test("overview balances match each budget's registers across a year boundary", () => {
+  const { core, budget, checking } = household("2027-01-02T12:00:00.000Z");
+  try {
+    const other = core.createBudget({ name: "Other" });
+    assert.deepEqual(core.accountBalances(other.id, "2026-12"), {});
+    const account = (budgetId: string, name: string, startingBalance: number) =>
+      core.createAccount(budgetId, { name, type: "checking", startingBalance, startingDate: "2026-11-01" });
+    const savings = account(budget.id, "Savings", -500);
+    const unused = account(budget.id, "Unused", 700);
+    const separate = account(other.id, "Checking", 0);
+    const food = core.createBucket(budget.id, { name: "Food", newGroupName: "Daily", type: "plain" });
+    const fuel = core.createBucket(budget.id, { name: "Fuel", groupId: food.groupId, type: "plain" });
+    core.addTransaction(checking.id, { date: "2026-12-31", amount: -300, category: { kind: "split", lines: [
+      { bucketId: food.id, amount: -100, memo: "" }, { bucketId: fuel.id, amount: -200, memo: "" },
+    ] } });
+    core.addTransaction(checking.id, { date: "2027-01-01", amount: -500, category: { kind: "transfer", accountId: savings.id } });
+    core.closeAccount(savings.id);
+    core.addTransaction(separate.id, { date: "2026-12-01", amount: 800, category: income });
+
+    for (const month of ["2026-10", "2026-12", "2027-01", "2027-02"]) {
+      const balance = (id: string) => core.accountMonth(id, month).balance;
+      assert.deepEqual(core.accountBalances(budget.id, month), {
+        [checking.id]: balance(checking.id), [savings.id]: balance(savings.id), [unused.id]: balance(unused.id),
+      }, month);
+      assert.deepEqual(core.accountBalances(other.id, month), { [separate.id]: balance(separate.id) }, month);
+    }
+  } finally {
+    core.close();
+  }
+});

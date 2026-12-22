@@ -203,6 +203,11 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
     FROM accounts`;
   const findAccount = database.prepare(`${withActivity} WHERE id = ?`);
   const accountsOf = database.prepare(`${withActivity} WHERE budget_id = ? ORDER BY sort_order, created_at, id`);
+  const balancesBefore = database.prepare(`
+    SELECT id, starting_balance + (
+      SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE account_id = accounts.id AND date < ?
+    ) AS balance
+    FROM accounts WHERE budget_id = ?`);
   const insertAccount = database.prepare(`
     INSERT INTO accounts (id, budget_id, name, type, starting_balance, starting_date, sort_order, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM accounts WHERE budget_id = ?), ?, ?)`);
@@ -942,7 +947,8 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
     /** Each account's balance at the end of the month, by account ID; closed accounts included. */
     accountBalances(budgetId: string, month: string): Record<string, number> {
       const chosen = readMonth(month, monthRange(budgetId));
-      return Object.fromEntries(listAccounts(budgetId).map((account) => [account.id, accountMonthOf(account, chosen).balance]));
+      const end = `${addMonths(chosen, 1)}-01`;
+      return Object.fromEntries(balancesBefore.all(end, budgetId).map(row => [String(row.id), Number(row.balance)]));
     },
     /**
      * The account in one month: its balance at the end of the month (today's, for the current month, since
