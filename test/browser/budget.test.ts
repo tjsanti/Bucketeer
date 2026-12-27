@@ -343,25 +343,38 @@ async function openAhead(page: Page, url: string, id: string): Promise<void> {
   await ready(page);
 }
 
-test("a page in use is not redrawn by the read behind it, even after a refused save, until Retry", async t => {
+for (const answered of ["before", "after"]) test(`a page in use waits for Retry when the read behind it is answered ${answered} a save is refused`, async t => {
   const { url, page, pageErrors } = await openApp(t);
   const id = await seedBudget(url, "Home");
   const client = createClient(url);
   await client.createGroup(id, { name: "Bills" });
   await client.createGroup(id, { name: "Fun" });
   await openAhead(page, url, id);
+  await client.createGroup(id, { name: "Travel" });
   const resume = await stall(page);
+  let refuse = () => {};
+  const refused = new Promise<void>(resolve => { refuse = resolve; });
+  await page.route("**/api/groups/*", async route => {
+    await refused;
+    await route.continue();
+  });
   await page.locator("#nav-buckets").click();
   await page.locator(".more-btn").first().click();
   await page.getByRole("menuitem", { name: "Rename group" }).click();
   const name = page.getByRole("textbox", { name: "Group name" });
   await name.fill("Fun");
+  const sent = page.waitForRequest("**/api/groups/*");
   await name.press("Enter");
+  await sent;
+  const retry = page.getByRole("button", { name: "Retry" });
+  if (answered === "before") {
+    resume();
+    await page.getByText("This page may be out of date.").waitFor({ timeout: 3_000 });
+  }
+  refuse();
   await page.locator(".rn-err").waitFor();
-  await client.createGroup(id, { name: "Travel" });
   await name.fill("Bil");
   resume();
-  const retry = page.getByRole("button", { name: "Retry" });
   await retry.waitFor();
   await page.keyboard.type("ls 2");
   assert.equal(await name.inputValue(), "Bills 2");
@@ -411,4 +424,26 @@ test("a page shown from memory moves to the new month when midnight passed since
   await page.locator("#nav-buckets").click();
   await page.getByText("January 2099").first().waitFor();
   assert.equal(await page.locator("#budget-label").innerText(), "House");
+});
+
+test("a read behind the page that fails after a save went through says nothing", async t => {
+  const { url, page } = await openApp(t);
+  const id = await seedBudget(url, "Home");
+  await createClient(url).createGroup(id, { name: "Bills" });
+  await openAhead(page, url, id);
+  let abort = () => {};
+  await page.route("**/api/page/**", async route => {
+    await new Promise<void>(resolve => { abort = resolve; });
+    await route.abort();
+  }, { times: 1 });
+  await page.locator("#nav-buckets").click();
+  await page.locator(".more-btn").first().click();
+  await page.getByRole("menuitem", { name: "Rename group" }).click();
+  const name = page.getByRole("textbox", { name: "Group name" });
+  await name.fill("House");
+  await name.press("Enter");
+  await page.locator(".bgroup", { hasText: "House" }).waitFor();
+  abort();
+  await ready(page);
+  assert.equal(await page.getByRole("button", { name: "Retry" }).count(), 0);
 });

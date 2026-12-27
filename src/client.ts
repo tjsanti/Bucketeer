@@ -31,11 +31,11 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
   }
 
   // Budget pages already read, to show at once while they are read again. Any write starts an empty map when it is sent
-  // and again when it is answered, so a read that overlaps one is kept only in a map nothing uses. A refused write
-  // changed nothing, so it puts the pages back.
-  type Kept = { at: number; order: number; page?: Page };
-  let pages = new Map<string, Kept>();
+  // and again when it is answered, so a read that overlaps one is kept only in a map nothing uses.
+  let pages = new Map<string, { at: number; order: number; page?: Page }>();
   let reads = 0;
+  // Writes that went through, or may have.
+  let written = 0;
   const kept = (path: string) => {
     const entry = pages.get(path);
     return entry && Date.now() - entry.at < 600_000 ? entry : undefined;
@@ -56,7 +56,8 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
       throw new ApiError("unreachable", "Cannot reach the Bucketeer server. Check its address and whether it is running.");
     }
     const sent = marker;
-    const before = pages, during = init?.method ? pages = new Map<string, Kept>() : undefined;
+    const writes = init?.method && !path.endsWith("/preview");
+    if (writes) pages = new Map();
     let response: Response | undefined;
     try {
       const headers = new Headers(init?.headers);
@@ -65,7 +66,10 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     } catch {
       unreachable();
     } finally {
-      if (during) pages = pages === during && response && !response.ok ? before : new Map<string, Kept>();
+      if (writes) {
+        pages = new Map();
+        if (!response || response.ok) written++;
+      }
     }
     checkRestored(sent, restoring);
     const received = response.headers.get("x-bucketeer-restore");
@@ -172,7 +176,8 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     status: () => request<Health | { status: "upgrade_waiting" | "recovery"; reason: string }>("/health"),
     /** Everything the UI's page at `path` shows. */
     page: (path: string, unwanted?: () => boolean) => readPage(path, unwanted),
-    /** The page as last read here, unless something was saved since. */
+    written: () => written,
+    /** The page as last read here, unless a write was sent since. */
     keptPage: (path: string) => kept(path)?.page,
     keepPage: (path: string, page: Page) => { pages.set(path, { at: Date.now(), order: ++reads, page }); },
     forgetPage: (path: string) => { pages.delete(path); },

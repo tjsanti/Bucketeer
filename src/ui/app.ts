@@ -226,13 +226,18 @@ main.addEventListener("input", () => { typed = true; });
 
 /** Reads a page shown from memory again. If the answer differs it redraws the page, or offers to when the page is in use. */
 async function confirmPage(path: string, shown: Page, stale: () => boolean): Promise<void> {
+  const written = client.written();
+  // A save made meanwhile refreshes the page itself.
+  const done = () => stale() || client.written() !== written;
   try {
-    const next = await client.page(path, stale);
-    // A save made meanwhile has already refreshed the page.
-    if (stale() || client.keptPage(path) !== next || JSON.stringify(next) === JSON.stringify(shown)) return;
+    let next: Page;
+    // One still on its way, or refused, doesn't.
+    do next = await client.page(path, done);
+    while (!done() && client.keptPage(path) !== next);
+    if (done() || JSON.stringify(next) === JSON.stringify(shown)) return;
     if (!typed && !document.querySelector("dialog[open]") && !main.querySelector(":focus")) return await route();
   } catch (error) {
-    if (stale()) return;
+    if (done()) return;
     const code = error instanceof ApiError ? error.code : "";
     if (code === "recovery" || code === "upgrade_waiting") {
       client.forgetPage(path);
