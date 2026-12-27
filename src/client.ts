@@ -14,6 +14,11 @@ export class ApiError extends Error {
   }
 }
 
+export type Refreshed<K extends Page["kind"]> = Extract<Page, { kind: K }> | null;
+type Client = ReturnType<typeof createClient>;
+export type BucketUpdates = ReturnType<Client["bucketUpdates"]>;
+export type AccountUpdates = ReturnType<Client["accountUpdates"]>;
+
 type RestorePartner = { restorePartner?: Pick<Transaction, "cleared" | "payee" | "memo"> };
 
 export function createClient(baseUrl: string, onReload?: (restored: boolean) => void, onDisconnect?: (health: boolean) => void, marker: string | null = null) {
@@ -63,27 +68,64 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
   const budgetPath = (id: string) => `/api/budgets/${encodeURIComponent(id)}`;
   const group = (id: string) => `/api/groups/${encodeURIComponent(id)}`;
   const bucket = (id: string) => `/api/buckets/${encodeURIComponent(id)}`;
-  function registerQuery(month?: string, version?: string) {
+  function registerQuery(month?: string, version?: string, reconcileDate?: string) {
     const params = new URLSearchParams();
     if (month !== undefined) params.set("registerMonth", month);
     if (version !== undefined) params.set("version", version);
+    if (reconcileDate !== undefined) params.set("reconcileDate", reconcileDate);
     return params.size ? `?${params}` : "";
   }
   const transaction = (id: string) => `/api/transactions/${encodeURIComponent(id)}`;
 
+  function updates<P = undefined>(path?: string) {
+    function write<T>(url: string, init: RequestInit, restoring = false) {
+      const headers = new Headers(init.headers);
+      if (path) headers.set("x-bucketeer-page", path);
+      type Result = [P] extends [undefined] ? T : (T extends void ? object : T) & { page: P };
+      return request<Result>(url, { ...init, headers }, restoring);
+    }
+    return {
+      updateBackupSettings: (changes: Partial<BackupSettings>) => write<BackupSettings>("/api/backups/settings", send("PATCH", changes)),
+      deleteBackup: (id: string) => write<void>(`/api/backups/${encodeURIComponent(id)}`, send("DELETE")),
+      takeBackup: () => write<Backup>("/api/backups", { ...send("POST", {}), signal: AbortSignal.timeout(120_000) }),
+      restoreBackup: (id: string) => write<Backup>(`/api/backups/${encodeURIComponent(id)}/restore`, {
+        ...send("POST", {}), signal: AbortSignal.timeout(120_000),
+      }, true),
+      createAccount: (budgetId: string, input: NewAccountInput) => write<Account>(`/api/budgets/${encodeURIComponent(budgetId)}/accounts`, send("POST", input)),
+      editAccount: (id: string, input: AccountEditInput) => write<Account>(account(id), send("PATCH", input)),
+      closeAccount: (id: string) => write<Account>(`${account(id)}/close`, send("POST")),
+      reopenAccount: (id: string) => write<Account>(`${account(id)}/reopen`, send("POST")),
+      createGroup: (budgetId: string, input: GroupNameInput) => write<BucketGroup>(`${budgetPath(budgetId)}/groups`, send("POST", input)),
+      renameGroup: (id: string, input: GroupRenameInput) => write<BucketGroup>(group(id), send("PATCH", input)),
+      moveGroup: (id: string, input: MoveInput) => write<BucketGroup>(`${group(id)}/move`, send("POST", input)),
+      deleteGroup: (id: string) => write<void>(group(id), send("DELETE")),
+      createBucket: (budgetId: string, input: NewBucketInput) => write<Bucket>(`${budgetPath(budgetId)}/buckets`, send("POST", input)),
+      editBucket: (id: string, input: BucketEditInput) => write<Bucket>(bucket(id), send("PATCH", input)),
+      revertBucket: (id: string, input: BucketRevertInput) => write<Bucket>(`${bucket(id)}/revert`, send("POST", input)),
+      moveBucket: (id: string, input: BucketMoveInput) => write<Bucket>(`${bucket(id)}/move`, send("POST", input)),
+      archiveBucket: (id: string) => write<ArchiveResult>(`${bucket(id)}/archive`, send("POST")),
+      restoreBucket: (id: string) => write<Bucket>(`${bucket(id)}/restore`, send("POST")),
+      planRain: (budgetId: string, month: string) => request<RainPlan>(`${budgetPath(budgetId)}/months/${encodeURIComponent(month)}/rain`),
+      bucketMonth: (budgetId: string, month: string) => request<BucketMonthView>(`${budgetPath(budgetId)}/months/${encodeURIComponent(month)}`),
+      assign: (bucketId: string, input: AssignInput) => write<BucketMonth>(`${bucket(bucketId)}/assign`, send("POST", input)),
+      /** With `expect`, the preview being confirmed, the server refuses with rain_changed if the plan differs now. */
+      rain: (budgetId: string, month: string, expect?: RainPlan) =>
+        write<Rain>(`${budgetPath(budgetId)}/months/${encodeURIComponent(month)}/rain`, send("POST", expect === undefined ? undefined : { expect })),
+      undoRain: (rainId: string) => write<void>(`/api/rains/${encodeURIComponent(rainId)}/undo`, send("POST")),
+    };
+  }
+
   return {
+    ...updates(),
+    bucketUpdates: (path: string) => updates<Refreshed<"buckets">>(path),
+    accountUpdates: (path: string) => updates<Refreshed<"accounts">>(path),
+    backupUpdates: updates<Refreshed<"settings">>("/settings"),
     recoveryBackups: () => request<BackupList>("/startup/backups"),
     recoveryPreview: (id: string) => request<BackupPreview>(`/startup/backups/${encodeURIComponent(id)}`),
     resume: (action: StartupAction, input = {}) =>
       request(`/startup/${action}`, { ...send("POST", input), signal: AbortSignal.timeout(120_000) }, true),
     backupSettings: () => request<BackupSettings>("/api/backups/settings"),
-    updateBackupSettings: (changes: Partial<BackupSettings>) => request<BackupSettings>("/api/backups/settings", send("PATCH", changes)),
-    deleteBackup: (id: string) => request<void>(`/api/backups/${encodeURIComponent(id)}`, send("DELETE")),
-    takeBackup: () => request<Backup>("/api/backups", { ...send("POST", {}), signal: AbortSignal.timeout(120_000) }),
     previewBackup: (id: string) => request<BackupPreview>(`/api/backups/${encodeURIComponent(id)}`),
-    restoreBackup: (id: string) => request<Backup>(`/api/backups/${encodeURIComponent(id)}/restore`, {
-      ...send("POST", {}), signal: AbortSignal.timeout(120_000),
-    }, true),
     listBackups: () => request<BackupList>("/api/backups"),
     status: () => request<Health | { status: "upgrade_waiting" | "recovery"; reason: string }>("/health"),
     /** Everything the UI's page at `path` shows. */
@@ -101,23 +143,9 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
       body: JSON.stringify(input),
     }),
     listAccounts: (budgetId: string) => request<Account[]>(`/api/budgets/${encodeURIComponent(budgetId)}/accounts`),
-    createAccount: (budgetId: string, input: NewAccountInput) => request<Account>(`/api/budgets/${encodeURIComponent(budgetId)}/accounts`, send("POST", input)),
     openAccount: (id: string) => request<Account>(account(id)),
-    editAccount: (id: string, input: AccountEditInput) => request<Account>(account(id), send("PATCH", input)),
-    closeAccount: (id: string) => request<Account>(`${account(id)}/close`, send("POST")),
-    reopenAccount: (id: string) => request<Account>(`${account(id)}/reopen`, send("POST")),
     listBucketTable: (budgetId: string) => request<BucketTable>(`${budgetPath(budgetId)}/buckets`),
-    createGroup: (budgetId: string, input: GroupNameInput) => request<BucketGroup>(`${budgetPath(budgetId)}/groups`, send("POST", input)),
-    renameGroup: (id: string, input: GroupRenameInput) => request<BucketGroup>(group(id), send("PATCH", input)),
-    moveGroup: (id: string, input: MoveInput) => request<BucketGroup>(`${group(id)}/move`, send("POST", input)),
-    deleteGroup: (id: string) => request<void>(group(id), send("DELETE")),
-    createBucket: (budgetId: string, input: NewBucketInput) => request<Bucket>(`${budgetPath(budgetId)}/buckets`, send("POST", input)),
     openBucket: (id: string) => request<Bucket>(bucket(id)),
-    editBucket: (id: string, input: BucketEditInput) => request<Bucket>(bucket(id), send("PATCH", input)),
-    revertBucket: (id: string, input: BucketRevertInput) => request<Bucket>(`${bucket(id)}/revert`, send("POST", input)),
-    moveBucket: (id: string, input: BucketMoveInput) => request<Bucket>(`${bucket(id)}/move`, send("POST", input)),
-    archiveBucket: (id: string) => request<ArchiveResult>(`${bucket(id)}/archive`, send("POST")),
-    restoreBucket: (id: string) => request<Bucket>(`${bucket(id)}/restore`, send("POST")),
     payees: (budgetId: string) => request<PayeeHistory[]>(`${budgetPath(budgetId)}/payees`),
     readyToAssign: (budgetId: string) => request<{ readyToAssign: number }>(`${budgetPath(budgetId)}/ready-to-assign`),
     recentTransactions: (budgetId: string, limit: number) => request<Transaction[]>(`${budgetPath(budgetId)}/transactions?limit=${limit}`),
@@ -131,8 +159,8 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     openTransaction: (id: string) => request<Transaction>(transaction(id)),
     previewTransaction: (id: string, input: TransactionEditInput | null) =>
       request<TransactionPreview>(transaction(id) + "/preview", send("POST", input)),
-    editTransaction: (id: string, input: TransactionEditInput & RestorePartner, month?: string, version?: string) =>
-      request<SavedTransaction>(transaction(id) + registerQuery(month, version), send("PATCH", input)),
+    editTransaction: (id: string, input: TransactionEditInput & RestorePartner, month?: string, version?: string, reconcileDate?: string) =>
+      request<SavedTransaction>(transaction(id) + registerQuery(month, version, reconcileDate), send("PATCH", input)),
     deleteTransaction: (id: string, month?: string, version?: string) =>
       request<DeletedTransaction | undefined>(transaction(id) + registerQuery(month, version), send("DELETE")),
     undoDeletion: (deletionId: string, month?: string) =>
@@ -141,13 +169,6 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     monthRange: (budgetId: string) => request<MonthRange & { today: string }>(`${budgetPath(budgetId)}/month-range`),
     accountBalances: (budgetId: string, month: string) =>
       request<Record<string, number>>(`${budgetPath(budgetId)}/account-balances?month=${encodeURIComponent(month)}`),
-    bucketMonth: (budgetId: string, month: string) => request<BucketMonthView>(`${budgetPath(budgetId)}/months/${encodeURIComponent(month)}`),
-    assign: (bucketId: string, input: AssignInput) => request<BucketMonth>(`${bucket(bucketId)}/assign`, send("POST", input)),
-    planRain: (budgetId: string, month: string) => request<RainPlan>(`${budgetPath(budgetId)}/months/${encodeURIComponent(month)}/rain`),
-    /** With `expect`, the preview being confirmed, the server refuses with rain_changed if the plan differs now. */
-    rain: (budgetId: string, month: string, expect?: RainPlan) =>
-      request<Rain>(`${budgetPath(budgetId)}/months/${encodeURIComponent(month)}/rain`, send("POST", expect === undefined ? undefined : { expect })),
-    undoRain: (rainId: string) => request<void>(`/api/rains/${encodeURIComponent(rainId)}/undo`, send("POST")),
     accountMonth: (accountId: string, month: string) => request<AccountMonth>(`${account(accountId)}/months/${encodeURIComponent(month)}`),
   };
 }

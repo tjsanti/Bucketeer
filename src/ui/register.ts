@@ -729,7 +729,9 @@ export function createRegisterPage(ctx: RegisterContext) {
   async function undoSave({ id, snapshot }: SavedTransaction): Promise<void> {
     if (!snapshot?.version) throw new Error("Reload the register to check this transaction.");
     const { inverse, version } = snapshot;
-    if (inverse) showEdit(await client.editTransaction(id, inverse, ctx.month, version));
+    // An undone tick reappears in a cross-month list, which the register month alone cannot supply.
+    const through = !reconcile.hidden && date.value && date.validity.valid ? date.value : undefined;
+    if (inverse) showEdit(await client.editTransaction(id, inverse, ctx.month, version, through));
     else showDeletion(id, await client.deleteTransaction(id, ctx.month, version));
   }
 
@@ -764,11 +766,16 @@ export function createRegisterPage(ctx: RegisterContext) {
 
   function showEdit({ snapshot, ...saved }: SavedTransaction): void {
     highlight(saved.id);
-    // A month snapshot cannot replace the cross-month list. Apply the confirmed edit before the next read.
-    const visible = reconcile.hidden ? saved.date.startsWith(ctx.month) : !saved.cleared && saved.date <= date.value;
-    transactions = visible
-      ? transactions.map(row => row.id === saved.id ? { ...row, ...saved } : row)
-      : transactions.filter(row => row.id !== saved.id);
+    if (!reconcile.hidden && snapshot?.reconcile?.date === date.value) {
+      transactions = snapshot.reconcile.transactions;
+      ++listVersion;
+    } else {
+      // A month snapshot cannot replace the cross-month list. Apply the confirmed edit before the next read.
+      const visible = reconcile.hidden ? saved.date.startsWith(ctx.month) : !saved.cleared && saved.date <= date.value;
+      transactions = visible
+        ? transactions.map(row => row.id === saved.id ? { ...row, ...saved } : row)
+        : transactions.filter(row => row.id !== saved.id);
+    }
     if (!ctx.refresh(snapshot)) paint();
   }
 

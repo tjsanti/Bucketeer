@@ -28,6 +28,10 @@ test("HTTP exposes the month range with today, account months and month-end bala
     const uncleared = await client.reconcileTransactions(checking.id, "2026-11-20");
     await assert.rejects(client.reconcileTransactions(checking.id, "2026-10-31"), { code: "invalid_input", field: "date" });
     assert.deepEqual(uncleared.transactions.map(row => row.id), [october.id]);
+    const tick = await client.editTransaction(october.id, { cleared: true }, "2026-11");
+    const undo = await client.editTransaction(october.id, { cleared: false }, "2026-11", tick.snapshot!.version, "2026-11-20");
+    assert.deepEqual(undo.snapshot?.reconcile, { date: "2026-11-20", ...uncleared });
+    assert.equal(undo.snapshot?.register.transactions.some(row => row.id === october.id), false);
     await assert.rejects(client.finishReconcile(checking.id, { date: "2026-11-21", bankBalance: 105_000 }), { code: "invalid_input", field: "date" });
     const match = await client.finishReconcile(checking.id, { date: "2026-11-20", bankBalance: 105_000 });
     assert.equal(match.account.lastReconciledDate, "2026-11-20");
@@ -71,6 +75,14 @@ test("HTTP serves a month of buckets and assigns into a month", async () => {
     await assert.rejects(client.bucketMonth(budget.id, "2030-01"), { code: "invalid_input" });
     const status = await fetch(`http://127.0.0.1:${address.port}/api/buckets/${rent.id}/assign`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ month: "2026-11", amount: 999_999_999 }) });
     assert.equal(status.status, 409);
+
+    const path = `/budgets/${budget.id}/buckets?month=2026-12`;
+    const saved = await client.bucketUpdates(path).assign(rent.id, { month: "2026-12", amount: -500 });
+    assert.deepEqual(saved.page, await client.page(path));
+    assert.equal(saved.page?.view.summary.readyToAssign, 35_500);
+    const missing = await client.bucketUpdates("/bad-path").assign(rent.id, { month: "2026-12", amount: 500 });
+    assert.equal(missing.page, null);
+    assert.equal(core.readyToAssign(budget.id), 35_000, "A bad refresh path leaves the save intact.");
   } finally {
     server.close();
     core.close();

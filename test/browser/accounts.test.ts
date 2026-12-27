@@ -238,17 +238,14 @@ test("a change that saved is not lost when the list cannot refresh", { timeout: 
   const app = await openApp(t);
   const { page } = app;
   const budgetId = await openAccounts(app);
-  let failList = false;
-  await page.route("**/api/page/**", async (route) => {
-    if (failList && route.request().method() === "GET") await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Down." } } });
-    else await route.continue();
-  });
-  failList = true;
+  await page.route("**/api/budgets/*/accounts", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), page: null } });
+  }, { times: 1 });
   await addAccount(page, { name: "Checking", type: "Checking", amount: "5" });
   assert.match(await page.locator(".page > .note").innerText(), /saved, but the accounts could not refresh/);
   const stored = (await (await fetch(`${app.url}/api/budgets/${budgetId}/accounts`)).json()) as unknown[];
   assert.equal(stored.length, 1);
-  failList = false;
   await page.reload();
   await ready(page);
   assert.equal(await page.locator("tbody tr").count(), 1);
@@ -259,12 +256,10 @@ test("a change that saved says so when the list it read cannot be drawn, and the
   const app = await openApp(t);
   const { page } = app;
   const budgetId = await openAccounts(app);
-  let undrawable = false;
-  await page.route("**/api/page/**", async (route) => {
-    if (undrawable && route.request().method() === "GET") await route.fulfill({ status: 200, json: {} });
-    else await route.continue();
-  });
-  undrawable = true;
+  await page.route("**/api/budgets/*/accounts", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), page: {} } });
+  }, { times: 1 });
   await addAccount(page, { name: "Checking", type: "Checking", amount: "5" });
   assert.equal(compact(await page.locator(".page > .note").innerText()), "Your change was saved, but the accounts could not refresh. Reload to see it.");
   const stored = (await (await fetch(`${app.url}/api/budgets/${budgetId}/accounts`)).json()) as unknown[];
