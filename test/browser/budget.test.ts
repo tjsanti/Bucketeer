@@ -144,6 +144,22 @@ test("an unknown budget shows an error with the picker still usable", { timeout:
   assert.deepEqual(pageErrors, []);
 });
 
+test("a first load without its data asks for it, shows a failure and can try again", { timeout: 30_000 }, async (t) => {
+  const { url, page, pageErrors } = await openApp(t);
+  await page.route(`${url}/`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    await route.fulfill({ response, body: body.replace(/(id="page-data">).*(?=<\/script>)/s, "$1") });
+  });
+  await page.route("**/api/page/**", (route) => route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Budgets are temporarily unavailable." } } }));
+  await page.goto(url);
+  await page.getByRole("alert").filter({ hasText: "Budgets are temporarily unavailable." }).waitFor();
+  await page.unroute("**/api/page/**");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("heading", { level: 1, name: "Start a budget" }).waitFor();
+  assert.deepEqual(pageErrors, []);
+});
+
 test("a failed load shows an error and can try again", { timeout: 30_000 }, async (t) => {
   const { url, page, pageErrors } = await openApp(t);
   await page.goto(url);

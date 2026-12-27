@@ -524,4 +524,51 @@ test("a save answered after a restore offers no Undo against the restored data",
   await saved;
   await page.waitForTimeout(200);
   assert.equal(await snack(page).isVisible(), false);
+  assert.equal(await page.getByText("Pre-restore", { exact: true }).isVisible(), true);
+});
+
+test("two saves answered out of order both stay on screen", async t => {
+  const { page, url, pageErrors } = await openApp(t);
+  const { budgetId } = await household(url);
+  await openBuckets(page, url, budgetId);
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  let commit = () => {};
+  const committed = new Promise<void>(resolve => { commit = resolve; });
+  await page.route("**/assign", async route => {
+    const response = await route.fetch();
+    commit();
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await pill(page, "Gifts").fill("10");
+  await pill(page, "Gifts").press("Enter");
+  await committed;
+  await pill(page, "Fuel").fill("20");
+  await pill(page, "Fuel").press("Enter");
+  await eventually(async () => assert.equal(await avail(page, "Fuel"), "20.00"));
+  const reread = page.waitForResponse("**/api/page/**");
+  answer();
+  await (await reread).finished();
+  await page.waitForTimeout(200);
+  assert.equal(await avail(page, "Gifts"), "110.00");
+  assert.equal(await avail(page, "Fuel"), "20.00");
+  assert.match(await readyText(page), /370\.00/);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("Cmd/Ctrl+Z does nothing once the Buckets page is left", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId } = await household(url);
+  await openBuckets(page, url, budgetId);
+  await pill(page, "Fuel").fill("20");
+  await pill(page, "Fuel").press("Enter");
+  await eventually(async () => assert.equal(await avail(page, "Fuel"), "20.00"));
+  await page.locator("#settings").click();
+  await page.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+  let writes = 0;
+  page.on("request", request => { if (request.method() === "POST") writes++; });
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.waitForTimeout(200);
+  assert.equal(writes, 0);
 });

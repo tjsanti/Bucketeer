@@ -281,7 +281,7 @@ export function createBucketsPage(ctx: BucketsContext) {
 
   // Cmd/Ctrl+Z undoes the latest add or take: outside fields (where it is the field's own undo), or in an empty pill.
   document.addEventListener("keydown", (event) => {
-    if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
+    if (!root.isConnected || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     const emptyPill = target instanceof HTMLInputElement && target.classList.contains("pill-in") && target.value === "";
     if (target?.closest("input, textarea, select, [contenteditable]") && !emptyPill) return;

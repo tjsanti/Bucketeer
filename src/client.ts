@@ -40,7 +40,10 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
       unreachable();
     }
     // A restore in this tab replaced the data this answer describes, so neither it nor an Undo made from it applies now.
-    if (sent && sent !== marker) throw new ApiError("restore_conflict", "Bucketeer was restored from a backup before this finished.");
+    function checkRestored() {
+      if (!restoring && sent && sent !== marker) throw new ApiError("restore_conflict", "Bucketeer was restored from a backup before this finished.");
+    }
+    checkRestored();
     const received = response.headers.get("x-bucketeer-restore");
     const changed = received && marker && received !== marker && !(restoring && response.ok);
     if (changed) onReload?.(received.startsWith("restore-") && marker !== "upgrade_waiting");
@@ -54,6 +57,7 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
       if (response.status === 503) unreachable();
       throw new ApiError("invalid_response", "Server returned an invalid JSON response.");
     }
+    checkRestored();
     if (!response.ok) {
       const error = (body as { error?: { code?: string; message?: string; field?: string } } | null)?.error;
       // A gateway can return JSON too. Keep Bucketeer's own structured startup errors.
@@ -80,12 +84,25 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
   }
   const transaction = (id: string) => `/api/transactions/${encodeURIComponent(id)}`;
 
+  let saves = 0;
   function updates<P = undefined>(path?: string) {
-    function write<T>(url: string, init: RequestInit, restoring = false) {
+    async function write<T>(url: string, init: RequestInit, restoring = false) {
       const headers = new Headers(init.headers);
       if (path) headers.set("x-bucketeer-page", path);
       type Result = [P] extends [undefined] ? T : (T extends void ? object : T) & { page: P };
-      return request<Result>(url, { ...init, headers }, restoring);
+      const before = saves;
+      const result = await request<Result>(url, { ...init, headers }, restoring);
+      if (!path) return result;
+      // Answers to overlapping saves can arrive out of order, so only a fresh read is sure to show them all.
+      let page: unknown;
+      for (let seen = before + 1, now = ++saves; now !== seen; now = saves) {
+        seen = now;
+        page = await request(`/api/page${path}`).catch((error: unknown) => {
+          if (error instanceof ApiError && error.code === "restore_conflict") throw error;
+          return null;
+        });
+      }
+      return page === undefined ? result : { ...result, page };
     }
     return {
       updateBackupSettings: (changes: Partial<BackupSettings>) => write<BackupSettings>("/api/backups/settings", send("PATCH", changes)),

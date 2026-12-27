@@ -10,7 +10,7 @@ import { accountPath, routeLink } from "./shell.js";
 interface AccountsContext {
   client: AccountUpdates;
   budget: Budget;
-  /** Re-reads the accounts and redraws the sidebar and this page. Never throws. */
+  /** Redraws the sidebar and this page from what a save returned. Never throws. */
   refresh(page: Refreshed<"accounts">): void;
   /** Shows a snackbar with an Undo button. */
   snack(message: string, undo: () => Promise<void>): void;

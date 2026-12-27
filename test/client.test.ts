@@ -17,3 +17,23 @@ for (const [status, body, expected] of [
     assert.equal(disconnect.mock.callCount(), expected === "unreachable" ? 1 : 0);
   });
 }
+
+test("an answer whose body arrives after a restore is refused", async t => {
+  let finish = () => {};
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      finish = () => { stream.enqueue(new TextEncoder().encode("[]")); stream.close(); };
+    },
+  });
+  const answers = [
+    new Response(body, { headers: { "x-bucketeer-restore": "restore-1" } }),
+    Response.json({}, { headers: { "x-bucketeer-restore": "restore-2" } }),
+  ];
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(answers.shift()));
+  const client = createClient("https://example.test", undefined, undefined, "restore-1");
+  const slow = assert.rejects(client.listBudgets(), { code: "restore_conflict" });
+  await new Promise(resolve => setImmediate(resolve));
+  await client.restoreBackup("copy");
+  finish();
+  await slow;
+});
