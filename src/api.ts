@@ -1,38 +1,31 @@
 import type { Socket } from "node:net";
 import { setImmediate } from "node:timers/promises";
 import { BackupError } from "./core/backups.js";
-import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname } from "node:path";
-import { constants, crc32, deflateRawSync, gzipSync } from "node:zlib";
+import { gzipSync } from "node:zlib";
 import { CoreHolder } from "./core-holder.js";
 import { BudgetError } from "./core/index.js";
 import type { Bucketeer } from "./core/index.js";
 import { pagePath, readPage } from "./page.js";
 
 const types: Record<string, string> = {
-  ".html": "text/html; charset=utf-8", ".png": "image/png", ".txt": "text/plain; charset=utf-8",
+  ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".png": "image/png", ".txt": "text/plain; charset=utf-8",
   ".webmanifest": "application/manifest+json", ".woff2": "font/woff2",
 };
 
-// The files the build leaves in dist/ui. Font names carry a content hash, so they can be cached forever.
+// The files the build leaves in dist/ui. Scripts, styles and fonts have a content hash in their names, so they can be cached forever.
 const assets = new Map<string, { content: Buffer; type: string; cache: string }>();
 const ui = new URL("./ui/", import.meta.url);
 for (const name of readdirSync(ui, { recursive: true, encoding: "utf8" })) {
   const type = types[extname(name)];
-  if (type) assets.set(`/ui/${name}`, { content: readFileSync(new URL(name, ui)), type, cache: type === "font/woff2" ? "public, max-age=31536000, immutable" : "no-cache" });
+  if (type) assets.set(`/ui/${name}`, { content: readFileSync(new URL(name, ui)), type, cache: /\.[0-9A-Z]{8}\.\w+$/.test(name) ? "public, max-age=31536000, immutable" : "no-cache" });
 }
 
-// The page's own scripts and styles are inline, so the policy names each by its hash and lets no other run.
-const html = assets.get("/ui/index.html")?.content ?? Buffer.alloc(0);
-const hashes = (tag: string) => [...html.toString().matchAll(new RegExp(`<${tag}[^>]*>([^]*?)</${tag}>`, "g"))]
-  .map((match) => ` 'sha256-${createHash("sha256").update(match[1]!).digest("base64")}'`).join("");
-const contentPolicy = `default-src 'self'; script-src${hashes("script")}; style-src${hashes("style")}; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
-// Compressed once and left open: each response ends the gzip stream with its own data.
-const openGzip = gzipSync(html, { finishFlush: constants.Z_SYNC_FLUSH });
-const htmlCrc = crc32(html);
+const html = assets.get("/ui/index.html")?.content.toString() ?? "";
 
 class HttpError extends Error {
   constructor(public readonly status: number, public readonly code: string, message: string) {
@@ -50,10 +43,8 @@ function decodeId(segment: string, what: string): string {
   }
 }
 
-const acceptsGzip = (response: ServerResponse) => /\bgzip\b/.test(String(response.req.headers["accept-encoding"]));
-
 function send(response: ServerResponse, status: number, type: string, cache: string, body: string | Buffer): void {
-  const gzip = body.length > 1_000 && /^(?:text|application)\//.test(type) && acceptsGzip(response);
+  const gzip = body.length > 1_000 && /^(?:text|application)\//.test(type) && /\bgzip\b/.test(String(response.req.headers["accept-encoding"]));
   response.writeHead(status, { "content-type": type, "cache-control": cache, vary: "accept-encoding", ...(gzip && { "content-encoding": "gzip" }) });
   response.end(response.req.method === "HEAD" ? undefined : gzip ? gzipSync(body) : body);
 }
@@ -128,7 +119,7 @@ export function createApi(source: Bucketeer | CoreHolder) {
 
 async function handle(cores: CoreHolder, restore: RestoreGate, request: IncomingMessage, response: ServerResponse): Promise<void> {
   response.setHeader("x-content-type-options", "nosniff");
-  response.setHeader("content-security-policy", contentPolicy);
+  response.setHeader("content-security-policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   const core = cores.current;
   const connectedDuringRestore = restore.pending.delete(request.socket);
   function currentMarker() {
@@ -164,12 +155,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     if (page?.[2] && core.status === "ok" && core.listBudgets().some(({ id }) => id === page[2])) {
       response.setHeader("set-cookie", `bucketeer-budget=${page[2]}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly`);
     }
-    if (page && !pathname.startsWith("/api/") && html.length && read) {
-      const gzip = acceptsGzip(response);
-      response.writeHead(200, { "content-type": types[".html"], "cache-control": "no-store", vary: "accept-encoding", ...(gzip && { "content-encoding": "gzip" }) });
-      // The code and styles set off while the data is read.
-      response.write(gzip ? openGzip : html);
-      await setImmediate();
+    if (page && !pathname.startsWith("/api/") && html && read) {
       let data = "";
       try {
         // Without data, as in Recovery, the page asks for it and shows the answer. A "<" could end the script early.
@@ -177,11 +163,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       } catch (error) {
         console.error(error);
       }
-      const rest = Buffer.from(`<script type="application/json" id="page-data">${data}</script>`);
-      const trailer = Buffer.alloc(8);
-      trailer.writeUInt32LE(crc32(rest, htmlCrc));
-      trailer.writeUInt32LE(html.length + rest.length, 4);
-      response.end(gzip ? Buffer.concat([deflateRawSync(rest), trailer]) : rest);
+      send(response, 200, types[".html"]!, "no-store", `${html}<script type="application/json" id="page-data">${data}</script>`);
       return;
     }
     if (core.status !== "ok") {

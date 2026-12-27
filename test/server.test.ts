@@ -699,7 +699,15 @@ test("installing from a budget and month launches the same standalone app as ins
     assert.equal(page.headers.get("cache-control"), "no-store", "The page carries data, and a deployment shows on the next load.");
     assert.doesNotMatch(page.headers.get("content-security-policy") ?? "", /unsafe/);
     const html = await page.text();
-    assert.doesNotMatch(html, /<script[^>]* src=|<link rel="stylesheet"/, "The page arrives whole.");
+    // Named by content, so a page only ever gets the files it was built with.
+    const files = [...html.matchAll(/(?:src|rel="stylesheet" href)="(\/ui\/[^"]+)"/g)].map((match) => match[1]!);
+    assert.deepEqual(files.map((file) => file.replace(/\.[0-9A-Z]{8}\./, ".")), ["/ui/styles.css", "/ui/main.js"]);
+    for (const file of files) {
+      const response = await fetch(origin + file);
+      assert.match(response.headers.get("content-type") ?? "", /^text\/(css|javascript)/);
+      assert.equal(response.headers.get("cache-control"), "public, max-age=31536000, immutable");
+      assert.equal((await fetch(origin + file.replace(/\.[0-9A-Z]{8}\./, ".00000000."))).status, 404, "Another build's file is refused.");
+    }
     const href = /<link rel="manifest" href="([^"]+)"/.exec(html)?.[1];
     assert.ok(href, "page links to its manifest");
     const response = await fetch(new URL(href, page.url));

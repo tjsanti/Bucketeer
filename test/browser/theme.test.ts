@@ -40,7 +40,7 @@ test("the theme follows the system, a saved choice overrides it, and fonts come 
   const loaded = await page.evaluate(() => [...document.fonts].filter((font) => font.status === "loaded").map((font) => font.family.replaceAll('"', "")));
   assert.ok(loaded.includes("Nunito"), `Nunito should load: ${loaded.join(", ")}`);
   assert.ok(loaded.includes("Figtree"), `Figtree should load: ${loaded.join(", ")}`);
-  const css = await (await page.request.get(url)).text();
+  const css = await (await page.request.get(await page.locator('link[rel="stylesheet"]').evaluate((link: HTMLLinkElement) => link.href))).text();
   const fontUrls = [...css.matchAll(/url\("(\/ui\/fonts\/[^"]+)"\)/g)].map((match) => match[1]);
   assert.equal(fontUrls.length, 4, "Both families should ship Latin and Latin Extended files.");
   for (const fontUrl of fontUrls) {

@@ -446,4 +446,4 @@ window.addEventListener("popstate", () => {
   for (const sheet of document.querySelectorAll<HTMLDialogElement>("dialog.sheet[open]")) sheet.close();
   reportFailure(route(), showProblem);
 });
-await route();
+reportFailure(route(), showProblem);

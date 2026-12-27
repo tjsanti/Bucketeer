@@ -407,9 +407,12 @@ try {
     const bucketsPage = await fetch('http://localhost:${port}/budgets/${saved.id}/buckets');
     assert.equal(bucketsPage.status, 200);
     const html = await bucketsPage.text();
-    const fonts = [...html.matchAll(/url\\("(\\/ui\\/fonts\\/[^"]+\\.woff2)"\\)/g)].map((match) => match[1]);
-    assert.equal(fonts.length, 4, 'bundled font URLs in the page');
-    for (const path of fonts) {
+    const files = [...html.matchAll(/"(\\/ui\\/[^"]+\\.(?:css|js))"/g)].map((match) => match[1]);
+    assert.equal(files.length, 2, 'stylesheet and script in the page');
+    const css = await (await fetch('http://localhost:${port}' + files[0])).text();
+    const fonts = [...css.matchAll(/url\\("(\\/ui\\/fonts\\/[^"]+\\.woff2)"\\)/g)].map((match) => match[1]);
+    assert.equal(fonts.length, 4, 'bundled font URLs in the stylesheet');
+    for (const path of [...files, ...fonts]) {
       const response = await fetch('http://localhost:${port}' + path);
       assert.equal(response.status, 200, path);
       assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable', path);

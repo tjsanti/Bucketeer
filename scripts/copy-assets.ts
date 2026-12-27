@@ -30,18 +30,19 @@ function withSystemDarkTheme(css: string): string {
 await rm(output, { recursive: true, force: true });
 await mkdir(new URL("fonts/", output), { recursive: true });
 
-// The page arrives whole: its scripts and styles are bundled into index.html. Fonts are bundled too (the app runs
-// behind a VPN), as Fontsource variable woff2 files with content-hashed names, so the server can cache them as immutable.
+// One script, one stylesheet and the fonts (Fontsource variable woff2 files, bundled because the app runs behind a VPN).
+// Their names carry a content hash, so they are cached as immutable and index.html only ever gets the files it was built with.
 const { outputFiles } = await build({
   absWorkingDir: root,
-  entryPoints: ["src/ui/app.ts", "src/ui/theme.ts", "src/ui/styles.css"],
+  entryPoints: ["src/ui/main.ts", "src/ui/styles.css"],
   outdir: "dist/ui",
   publicPath: "/ui",
+  entryNames: "[name].[hash]",
   assetNames: "fonts/[name].[hash]",
   loader: { ".woff2": "file" },
   bundle: true,
   minify: true,
-  format: "esm",
+  format: "iife",
   write: false,
   plugins: [{
     name: "system-dark-theme",
@@ -51,15 +52,13 @@ const { outputFiles } = await build({
   }],
 });
 let html = await readFile(new URL("index.html", source), "utf8");
-function replace(plain: string, built: string): void {
-  if (!html.includes(plain)) throw new Error(`index.html does not contain ${plain}.`);
-  html = html.replace(plain, () => built);
-}
-for (const { path, contents, text } of outputFiles) {
+for (const { path, contents } of outputFiles) {
+  await writeFile(path, contents);
   const url = `/${relative(`${root}dist`, path)}`;
-  if (url.endsWith(".css")) replace(`<link rel="stylesheet" href="${url}">`, `<style>${text}</style>`);
-  else if (url.endsWith(".js")) replace(` src="${url}">`, `>${text}`);
-  else await writeFile(path, contents);
+  if (url.startsWith("/ui/fonts/")) continue;
+  const plain = `"${url.replace(/\.[^.]+(?=\.\w+$)/, "")}"`;
+  if (!html.includes(plain)) throw new Error(`index.html does not contain ${plain}.`);
+  html = html.replace(plain, `"${url}"`);
 }
 await writeFile(new URL("index.html", output), html);
 
