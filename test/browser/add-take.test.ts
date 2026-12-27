@@ -498,3 +498,30 @@ test("Retry preserves a refused amount and an unfinished amount on another bucke
   assert.equal(await pill(page, "Rent").inputValue(), "35");
   assert.equal(writes, 1);
 });
+
+test("a save answered after a restore offers no Undo against the restored data", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId } = await household(url);
+  await page.goto(`${url}/settings`);
+  await page.getByRole("button", { name: "Back up now" }).click();
+  await page.getByText("Manual", { exact: true }).waitFor();
+  await openBuckets(page, url, budgetId);
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  await page.route("**/assign", async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  const saved = page.waitForResponse("**/assign");
+  await pill(page, "Fuel").fill("20");
+  await pill(page, "Fuel").press("Enter");
+  await page.locator("#settings").click();
+  await page.getByRole("button", { name: "Preview" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Restore" }).click();
+  await page.getByText("Pre-restore", { exact: true }).waitFor();
+  answer();
+  await saved;
+  await page.waitForTimeout(200);
+  assert.equal(await snack(page).isVisible(), false);
+});

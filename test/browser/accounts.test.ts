@@ -477,3 +477,42 @@ for (const section of ["accounts", "buckets"]) {
     await page.getByRole("table", { name: "Recent activity" }).getByText("New deposit").waitFor({ timeout: 3000 });
   });
 }
+
+for (const section of ["accounts", "buckets"]) {
+  test(`a slow Retry on ${section} cannot replace a newer save`, async t => {
+    const { page, url } = await openApp(t);
+    const id = await seedBudget(url, "Household");
+    await page.goto(`${url}/budgets/${id}/${section}`);
+    await ready(page);
+    let answer = () => {};
+    const held = new Promise<void>(resolve => { answer = resolve; });
+    let read = () => {};
+    const stale = new Promise<void>(resolve => { read = resolve; });
+    await page.route("**/api/page/**", async route => {
+      const response = await route.fetch();
+      read();
+      await held;
+      await route.fulfill({ response });
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    const retried = page.waitForResponse("**/api/page/**");
+    await page.getByRole("button", { name: "Retry" }).click();
+    await stale;
+    if (section === "accounts") await addAccount(page, { name: "Checking", amount: "10" });
+    else {
+      await page.locator("#main").getByRole("button", { name: "Add bucket", exact: true }).first().click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("Name", { exact: true }).fill("Checking");
+      await dialog.getByLabel("New group name").fill("Everyday");
+      await dialog.getByRole("radio", { name: "Plain" }).click();
+      await dialog.getByRole("button", { name: "Add bucket" }).click();
+      await dialog.waitFor({ state: "detached" });
+    }
+    const saved = page.locator("#main").getByText("Checking", { exact: true }).first();
+    await saved.waitFor();
+    answer();
+    await (await retried).finished();
+    await page.waitForTimeout(200);
+    assert.ok(await saved.isVisible());
+  });
+}
