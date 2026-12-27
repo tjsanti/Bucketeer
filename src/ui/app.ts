@@ -224,11 +224,13 @@ window.addEventListener("focus", refreshBackupWarning);
 let typed = false;
 main.addEventListener("input", () => { typed = true; });
 
-/** Reads a page again once the saves in `before`, sent from an earlier page, have settled. If the answer differs it redraws the page, or offers to when the page is in use. */
-async function confirmPage(path: string, shown: Page, stale: () => boolean, before?: Promise<unknown>): Promise<void> {
-  await before;
+// Reads the page shown again. A page left behind calls it when a save or Undo of its own lands late.
+let recheck = () => {};
+
+/** Reads a page again behind the one shown. If the answer differs it redraws the page, or offers to when the page is in use. */
+async function confirmPage(path: string, shown: Page, stale: () => boolean): Promise<void> {
   const written = client.written();
-  // A save made from this page meanwhile refreshes the page itself.
+  // A save made meanwhile refreshes the page itself, or calls recheck.
   const done = () => stale() || client.written() !== written;
   try {
     let next: Page;
@@ -236,7 +238,7 @@ async function confirmPage(path: string, shown: Page, stale: () => boolean, befo
     do next = await client.page(path, done);
     while (!done() && client.keptPage(path) !== next);
     if (done() || JSON.stringify(next) === JSON.stringify(shown)) return;
-    if (!typed && !document.querySelector("dialog[open]") && !main.querySelector(":focus")) return await route();
+    if (!typed && !document.querySelector("dialog[open]") && !main.querySelector(":focus")) return await route(undefined, next);
   } catch (error) {
     if (done()) return;
     const code = error instanceof ApiError ? error.code : "";
@@ -252,24 +254,25 @@ async function confirmPage(path: string, shown: Page, stale: () => boolean, befo
   connectionMessage.textContent = "This page may be out of date. Retry to refresh it.";
 }
 
-async function route(restored?: Shown<"settings"> | null): Promise<void> {
+/** Draws the page at the URL: `redraw`, when it was just read, or one shown from memory and read again behind, or else a new read. */
+async function route(restored?: Shown<"settings"> | null, redraw?: Page): Promise<void> {
   connection.remove();
   refreshInPlace = undefined;
   const seq = ++routeSeq;
   const stale = () => seq !== routeSeq;
   const here = window.location.pathname + window.location.search;
-  const kept = restored === undefined && !first ? client.keptPage(here) : undefined;
-  // A save still on its way from the page before can change this one.
-  const before = client.writing();
-  let again = kept && { path: here, page: kept };
+  const kept = restored === undefined && !first && !redraw ? client.keptPage(here) : undefined;
+  let drawn = kept && { path: here, page: kept };
+  let missed = !!kept;
+  recheck = () => { missed = true; };
   let ahead: string[] = [];
   main.setAttribute("aria-busy", "true");
   main.classList.toggle("waiting", !kept);
-  shell.hideSnack();
+  if (!redraw) shell.hideSnack();
   try {
     if (restored === null) return showMessage("Backup restored", "Settings could not refresh. Reload to see the restored data.");
     const initial = first?.page;
-    const page = restored ?? initial ?? kept ?? await client.page(here, stale);
+    const page = restored ?? initial ?? redraw ?? kept ?? await client.page(here, stale);
     first = undefined;
     if (stale()) return;
     typed = false;
@@ -304,7 +307,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
     const url = path + monthQuery(month);
     if (url !== here) window.history.replaceState(null, "", url);
     if (page === initial) client.keepPage(url, page);
-    if (before) again = { path: url, page };
+    drawn = { path: url, page };
     // The other tab and the other budgets, so opening one doesn't wait for the network.
     ahead = [sectionPath(budget.id, "buckets"), sectionPath(budget.id, "accounts"),
       ...budgets.filter(({ id }) => id !== budget.id).map(({ id }) => sectionPath(id, page.section))].map(next => next + monthQuery(month));
@@ -331,6 +334,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
 
       function refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void, conflict = false): boolean {
         if (stale()) {
+          recheck();
           checked?.(false);
           return false;
         }
@@ -406,6 +410,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
         async reload(reconnecting, saved) {
           const version = saved === undefined ? revision : ++revision;
           const next = saved === undefined ? await reread<"buckets">() : saved;
+          if (stale()) recheck();
           if (!next || stale() || version !== revision) throw new Error("This page has changed.");
           try {
             shell.setAccounts(next.accounts);
@@ -437,8 +442,9 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
       navigate: (target) => reportFailure(navigate(target), showProblem),
       refresh(next) {
         revision++;
-        if (refreshAccounts(next)) connection.remove();
-        else if (!stale()) accounts.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
+        if (stale()) recheck();
+        else if (refreshAccounts(next)) connection.remove();
+        else accounts.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
       },
     });
     function refreshAccounts(next: Shown<"accounts"> | null): boolean {
@@ -484,7 +490,11 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
     if (!stale()) {
       main.classList.remove("waiting");
       if (!kept) main.removeAttribute("aria-busy");
-      if (again) reportFailure(confirmPage(again.path, again.page, stale, before), showProblem);
+      const shown = drawn;
+      if (shown) {
+        recheck = () => reportFailure(confirmPage(shown.path, shown.page, stale), showProblem);
+        if (missed) recheck();
+      }
       refreshBackupWarning();
       for (const path of ahead) client.readAhead(path);
     }
