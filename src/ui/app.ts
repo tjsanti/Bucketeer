@@ -220,7 +220,7 @@ function refreshBackupWarning() { reportFailure(readBackupWarning(), showProblem
 window.setInterval(refreshBackupWarning, 60000);
 window.addEventListener("focus", refreshBackupWarning);
 
-async function route(): Promise<void> {
+async function route(restored?: Shown<"settings"> | null): Promise<void> {
   connection.remove();
   refreshInPlace = undefined;
   const seq = ++routeSeq;
@@ -228,7 +228,8 @@ async function route(): Promise<void> {
   main.setAttribute("aria-busy", "true");
   shell.hideSnack();
   try {
-    const page = first?.page ?? await client.page(window.location.pathname + window.location.search);
+    if (restored === null) return showMessage("Backup restored", "Settings could not refresh. Reload to see the restored data.");
+    const page = restored ?? first?.page ?? await client.page(window.location.pathname + window.location.search);
     first = undefined;
     if (stale()) return;
     const { budgets } = page;
@@ -262,7 +263,8 @@ async function route(): Promise<void> {
     const url = path + monthQuery(month);
     if (url !== window.location.pathname + window.location.search) window.history.replaceState(null, "", url);
     // A refresh reads the same month, even if the current month has changed since.
-    const reread = <K extends Page["kind"]>() => client.page(`${path}?month=${month}`) as Promise<Shown<K>>;
+    const target = `${path}?month=${month}`;
+    const reread = <K extends Page["kind"]>() => client.page(target) as Promise<Shown<K>>;
     const header = monthHeader(range, month);
 
     if (page.kind === "register") {
@@ -347,15 +349,15 @@ async function route(): Promise<void> {
 
     if (page.kind === "buckets") {
       const buckets = createBucketsPage({
-        client,
+        client: client.bucketUpdates(target),
         budget,
         monthHeader: header.root,
         thisMonth: range.current,
         snack: shell.showSnack,
         announce: shell.announce,
-        async reload(reconnecting) {
-          const next = await reread<"buckets">();
-          if (stale()) throw new Error("This page has changed.");
+        async reload(reconnecting, saved) {
+          const next = saved === undefined ? await reread<"buckets">() : saved;
+          if (!next || stale()) throw new Error("This page has changed.");
           try {
             shell.setAccounts(next.accounts);
             showRecent(buckets.root, next);
@@ -378,19 +380,18 @@ async function route(): Promise<void> {
     }
 
     const accounts = createAccountsPage({
-      client,
+      client: client.accountUpdates(target),
       budget,
       monthHeader: header.root,
       today: range.today,
       snack: shell.showSnack,
       navigate: (target) => reportFailure(navigate(target), showProblem),
-      async refresh() {
-        if (await refreshAccounts()) connection.remove();
+      refresh(next) {
+        if (refreshAccounts(next)) connection.remove();
         else if (!stale()) accounts.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
       },
     });
-    async function refreshAccounts(): Promise<boolean> {
-      const next = await reread<"accounts">().catch(() => null);
+    function refreshAccounts(next: Shown<"accounts"> | null): boolean {
       if (!next || stale()) return false;
       try {
         shell.setAccounts(next.accounts);
@@ -404,7 +405,7 @@ async function route(): Promise<void> {
       }
     }
     accounts.render(page.accounts, page.balances);
-    refreshInPlace = checked => reportFailure(refreshAccounts().then(checked), () => checked(false));
+    refreshInPlace = checked => reportFailure(reread<"accounts">().then(refreshAccounts).then(checked), () => checked(false));
     showRecent(accounts.root, page);
     main.replaceChildren(accounts.root);
     restoreMonthFocus(header);
@@ -412,6 +413,10 @@ async function route(): Promise<void> {
   } catch (error) {
     if (stale()) return;
     shell.setAccounts(null);
+    if (restored) {
+      console.error(error);
+      return showMessage("Backup restored", "Settings could not refresh. Reload to see the restored data.");
+    }
     if (error instanceof ApiError && (error.code === "recovery" || error.code === "upgrade_waiting")) {
       startupScreen(client, main, error.code, error.message);
       return;

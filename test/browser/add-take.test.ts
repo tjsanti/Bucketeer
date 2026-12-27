@@ -402,17 +402,12 @@ test("a pill change that saved but cannot be drawn says it was saved, so nobody 
   const { budgetId } = await household(app.url);
   await openBuckets(page, app.url, budgetId);
 
-  // Once the change is saved, the page's redraw gets a month it can't draw, so drawing throws. The flag is set
-  // before the page sees the save's response, so the redraw's request always finds it.
+  // Keep the successful save and give the redraw a page it can't draw.
   let saves = 0;
   await page.route("**/api/buckets/*/assign", async (route) => {
     const response = await route.fetch();
     saves += 1;
-    await route.fulfill({ response });
-  });
-  await page.route("**/api/page/**", async (route) => {
-    if (saves > 0) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
-    else await route.continue();
+    await route.fulfill({ response, json: { ...await response.json(), page: {} } });
   });
   await pill(page, "Fuel").fill("20");
   await pill(page, "Fuel").press("Enter");

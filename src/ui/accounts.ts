@@ -1,6 +1,6 @@
 // The Accounts page: the table, the closed list, and the Add and Edit dialogs.
 // Amounts come from the server in cents; parsing and formatting live in core/money.
-import type { createClient } from "../client.js";
+import type { AccountUpdates, Refreshed } from "../client.js";
 import type { Account, AccountType, Budget } from "../core/index.js";
 import { formatMoney, parseMoney } from "../core/money.js";
 import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
@@ -8,10 +8,10 @@ import { field, moneyInput, openSheet, segmented, textInput, uid } from "./sheet
 import { accountPath, routeLink } from "./shell.js";
 
 interface AccountsContext {
-  client: ReturnType<typeof createClient>;
+  client: AccountUpdates;
   budget: Budget;
   /** Re-reads the accounts and redraws the sidebar and this page. Never throws. */
-  refresh(): Promise<void>;
+  refresh(page: Refreshed<"accounts">): void;
   /** Shows a snackbar with an Undo button. */
   snack(message: string, undo: () => Promise<void>): void;
   /** Routes to another page of the app. */
@@ -83,8 +83,7 @@ export function createAccountsPage(ctx: AccountsContext) {
       submit: async () => {
         const startingBalance = f.cents();
         const startingDate = f.dateValue();
-        await client.createAccount(budget.id, { name: f.nameInput.value, type: f.type.value(), startingBalance, startingDate });
-        await ctx.refresh();
+        ctx.refresh((await client.createAccount(budget.id, { name: f.nameInput.value, type: f.type.value(), startingBalance, startingDate })).page);
       },
     });
   }
@@ -108,11 +107,9 @@ export function createAccountsPage(ctx: AccountsContext) {
         if (account.balance === 0) {
           const close = el("button", { class: "btn btn-danger", type: "button" }, `Close ${account.name}`);
           close.addEventListener("click", () => sheet.run(async () => {
-            await client.closeAccount(account.id);
-            await ctx.refresh();
+            ctx.refresh((await client.closeAccount(account.id)).page);
             ctx.snack(`Closed ${account.name}.`, async () => {
-              await client.reopenAccount(account.id);
-              await ctx.refresh();
+              ctx.refresh((await client.reopenAccount(account.id)).page);
               editButton(account.id)?.focus();
             });
           }));
@@ -133,8 +130,7 @@ export function createAccountsPage(ctx: AccountsContext) {
         if (startingBalance !== account.startingBalance) changes.startingBalance = startingBalance;
         if (startingDate !== account.startingDate) changes.startingDate = startingDate;
         if (Object.keys(changes).length === 0) return;
-        await client.editAccount(account.id, changes);
-        await ctx.refresh();
+        ctx.refresh((await client.editAccount(account.id, changes)).page);
       },
     });
   }
@@ -145,8 +141,7 @@ export function createAccountsPage(ctx: AccountsContext) {
     button.disabled = true;
     setNote(note, null);
     try {
-      await client.reopenAccount(account.id);
-      await ctx.refresh();
+      ctx.refresh((await client.reopenAccount(account.id)).page);
       editButton(account.id)?.focus();
     } catch (error) {
       button.disabled = false;

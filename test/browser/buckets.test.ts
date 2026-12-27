@@ -1004,11 +1004,13 @@ test("at 390px: no horizontal scroll, Reorder mode with 44px move buttons and gr
 const savedNote = /^Your change was saved, but the buckets could not refresh\. Reload to see it\.$/;
 const pageNote = (page: Page) => page.locator(".page > .note");
 
-/** Makes the page's table reads fail while `on()` is true; writes still reach the server. */
+/** Fail just the read that accompanies a successful write. */
 async function failTableReads(page: Page, on: () => boolean): Promise<void> {
-  await page.route("**/api/page/**", async (route) => {
-    if (on() && route.request().method() === "GET") await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Down." } } });
-    else await route.continue();
+  await page.route("**/api/**", async route => {
+    if (!on() || !route.request().headers()["x-bucketeer-page"]) return route.continue();
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    await route.fulfill({ response, json: { ...await response.json(), page: null } });
   });
 }
 
@@ -1139,15 +1141,9 @@ test("a rename that saved but cannot be drawn says so, keeps its Undo and leaves
   const { budgetId, groups } = await seed(app);
   await openBuckets(app, budgetId);
   // Once the rename is saved, the redraw gets a month it can't draw.
-  let renamed = false;
-  await page.route("**/api/groups/*", async (route) => {
+  await page.route("**/api/groups/*", async route => {
     const response = await route.fetch();
-    if (route.request().method() === "PATCH") renamed = true;
-    await route.fulfill({ response });
-  });
-  await page.route("**/api/page/**", async (route) => {
-    if (renamed) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
-    else await route.continue();
+    await route.fulfill({ response, json: { ...await response.json(), page: {} } });
   });
 
   await page.getByRole("button", { name: "Everyday group actions" }).click();

@@ -226,9 +226,27 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       json(response, 200, readPage(core, page, searchParams.get("month"), last));
       return;
     }
+    // The UI asks for its refreshed page with the write. A failed read must never turn a committed save into an error.
+    function saved(status: number, result?: object) {
+      const target = request.headers["x-bucketeer-page"];
+      if (typeof target !== "string") {
+        if (status === 204) response.writeHead(204, { "cache-control": "no-store" }).end();
+        else json(response, status, result);
+        return;
+      }
+      let next = null;
+      try {
+        const url = new URL(target, "http://localhost");
+        const match = pagePath.exec(url.pathname);
+        if (match && core.status === "ok") next = readPage(core, match, url.searchParams.get("month"), last);
+      } catch (error) {
+        console.error(error);
+      }
+      json(response, status === 204 ? 200 : status, { ...result, page: next });
+    }
     if (request.method === "DELETE" && pathname.startsWith("/api/backups/")) {
       core.deleteBackup(pathname.slice("/api/backups/".length));
-      response.writeHead(204, { "cache-control": "no-store" }).end();
+      saved(204);
       return;
     }
     if (pathname === "/api/backups/settings" && request.method === "GET") {
@@ -236,7 +254,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       return;
     }
     if (pathname === "/api/backups/settings" && request.method === "PATCH") {
-      json(response, 200, core.updateBackupSettings(await readGuardedJson()));
+      saved(200, core.updateBackupSettings(await readGuardedJson()));
       return;
     }
     const backupRoute = /^\/api\/backups\/([^/]+)(\/restore)?$/.exec(pathname);
@@ -249,7 +267,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       const id = decodeId(backupRoute[1], "Backup");
       const undo = await restore.run(() => core.restoreBackup(id));
       response.setHeader("x-bucketeer-restore", currentMarker());
-      json(response, 200, undo);
+      saved(200, undo);
       return;
     }
     if (pathname === "/api/backups" && request.method === "GET") {
@@ -258,7 +276,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     }
     if (pathname === "/api/backups" && request.method === "POST") {
       await readGuardedJson();
-      json(response, 201, core.takeBackup());
+      saved(201, core.takeBackup());
       return;
     }
     if (pathname === "/api/budgets" && request.method === "GET") {
@@ -279,7 +297,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     if (budgetAccounts && request.method === "POST") {
       const account = core.createAccount(decodeId(budgetAccounts, "Budget"), await readGuardedJson());
       response.setHeader("location", `/api/accounts/${encodeURIComponent(account.id)}`);
-      json(response, 201, account);
+      saved(201, account);
       return;
     }
     const budgetReady = /^\/api\/budgets\/([^/]+)\/ready-to-assign$/.exec(pathname)?.[1];
@@ -322,14 +340,14 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       if (request.method === "POST") {
         // The body, { expect: plan }, is optional: without one the server rains whatever the plan is now.
         const body = request.headers["content-type"] === undefined ? undefined : await readGuardedJson();
-        json(response, 201, core.rain(budgetId, month, body));
+        saved(201, core.rain(budgetId, month, body));
         return;
       }
     }
     const rainUndo = /^\/api\/rains\/([^/]+)\/undo$/.exec(pathname)?.[1];
     if (rainUndo && request.method === "POST") {
       core.undoRain(decodeId(rainUndo, "Rain"));
-      response.writeHead(204, { "cache-control": "no-store" }).end();
+      saved(204);
       return;
     }
     const budgetMonth = /^\/api\/budgets\/([^/]+)\/months\/([^/]+)$/.exec(pathname);
@@ -379,7 +397,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     if (transactionRoute && ["GET", "PATCH", "DELETE"].includes(request.method ?? "")) {
       const id = decodeId(transactionRoute, "Transaction");
       if (request.method === "GET") json(response, 200, core.openTransaction(id));
-      else if (request.method === "PATCH") json(response, 200, core.editTransaction(id, await readGuardedJson(), registerMonth, version));
+      else if (request.method === "PATCH") json(response, 200, core.editTransaction(id, await readGuardedJson(), registerMonth, version, searchParams.get("reconcileDate") ?? undefined));
       else {
         const snapshot = core.deleteTransaction(id, registerMonth, version);
         if (snapshot) {
@@ -400,11 +418,11 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
         return;
       }
       if (!action && request.method === "PATCH") {
-        json(response, 200, core.editAccount(id, await readGuardedJson()));
+        saved(200, core.editAccount(id, await readGuardedJson()));
         return;
       }
       if (action && request.method === "POST") {
-        json(response, 200, action === "close" ? core.closeAccount(id) : core.reopenAccount(id));
+        saved(200, action === "close" ? core.closeAccount(id) : core.reopenAccount(id));
         return;
       }
     }
@@ -418,13 +436,13 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       if (budgetBuckets[2] === "buckets" && request.method === "POST") {
         const bucket = core.createBucket(budgetId, await readGuardedJson());
         response.setHeader("location", `/api/buckets/${encodeURIComponent(bucket.id)}`);
-        json(response, 201, bucket);
+        saved(201, bucket);
         return;
       }
       if (budgetBuckets[2] === "groups" && request.method === "POST") {
         const group = core.createGroup(budgetId, await readGuardedJson());
         response.setHeader("location", `/api/groups/${encodeURIComponent(group.id)}`);
-        json(response, 201, group);
+        saved(201, group);
         return;
       }
     }
@@ -432,23 +450,22 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     if (groupRoute?.[1]) {
       const id = decodeId(groupRoute[1], "Group");
       if (!groupRoute[2] && request.method === "PATCH") {
-        json(response, 200, core.renameGroup(id, await readGuardedJson()));
+        saved(200, core.renameGroup(id, await readGuardedJson()));
         return;
       }
       if (!groupRoute[2] && request.method === "DELETE") {
         core.deleteGroup(id);
-        response.writeHead(204, { "cache-control": "no-store" });
-        response.end();
+        saved(204);
         return;
       }
       if (groupRoute[2] && request.method === "POST") {
-        json(response, 200, core.moveGroup(id, await readGuardedJson()));
+        saved(200, core.moveGroup(id, await readGuardedJson()));
         return;
       }
     }
     const bucketAssign = /^\/api\/buckets\/([^/]+)\/assign$/.exec(pathname)?.[1];
     if (bucketAssign && request.method === "POST") {
-      json(response, 200, core.assign(decodeId(bucketAssign, "Bucket"), await readGuardedJson()));
+      saved(200, core.assign(decodeId(bucketAssign, "Bucket"), await readGuardedJson()));
       return;
     }
     const bucketRoute = /^\/api\/buckets\/([^/]+)(?:\/(move|archive|restore|revert))?$/.exec(pathname);
@@ -460,11 +477,11 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
         return;
       }
       if (!action && request.method === "PATCH") {
-        json(response, 200, core.editBucket(id, await readGuardedJson()));
+        saved(200, core.editBucket(id, await readGuardedJson()));
         return;
       }
       if (action && request.method === "POST") {
-        json(response, 200, action === "move" ? core.moveBucket(id, await readGuardedJson())
+        saved(200, action === "move" ? core.moveBucket(id, await readGuardedJson())
           : action === "revert" ? core.revertBucket(id, await readGuardedJson())
           : action === "archive" ? core.archiveBucket(id) : core.restoreBucket(id));
         return;

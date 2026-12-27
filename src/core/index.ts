@@ -36,6 +36,7 @@ export type {
 /** One month's register and the current balances of all accounts, including transfer partners. */
 export interface RegisterSnapshot {
   register: AccountMonth;
+  reconcile?: { date: string; transactions: RegisterTransaction[] };
   accounts: Account[];
 }
 
@@ -564,6 +565,11 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
     return date;
   }
 
+  function unclearedThrough(account: Account, date: string) {
+    const through = reconcileDate(account, date);
+    return registerOf(account).filter(row => !row.cleared && row.date <= through);
+  }
+
   function accountMonthOf(account: Account, month: string): AccountMonth {
     const start = `${month}-01`;
     const end = `${addMonths(month, 1)}-01`;
@@ -853,7 +859,7 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
     // A closed account's balance stays 0, so its transactions' amounts can't change and none can be deleted.
     // A transfer edit carries the date and amount to the other side (whose account must then be open too);
     // the payee and memo stay this side's own. Refiling to or from a transfer creates or deletes the other side.
-    editTransaction(id: string, input: unknown, registerMonth?: string, expected?: string): SavedTransaction {
+    editTransaction(id: string, input: unknown, registerMonth?: string, expected?: string, reconcileDate?: string): SavedTransaction {
       const { restorePartner, ...edit } = readTransactionEdit(input);
       return transaction(() => {
         const { existing, partner } = checkedPair(id, expected);
@@ -877,7 +883,11 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
         writeLines(id, next.category);
         if (transferId && (!partner || restorePartner)) insertPartner(account, next, transferId, now, restorePartner);
         else if (partner && otherId) updatePartner.run(otherId, Number(sameTransfer && partner.cleared), next.date, -next.amount, now, partner.id);
-        return savedTransaction(id, account, registerMonth, inverseOf(existing, partner, edit));
+        const saved = savedTransaction(id, account, registerMonth, inverseOf(existing, partner, edit));
+        if (saved.snapshot && reconcileDate !== undefined) {
+          saved.snapshot.reconcile = { date: reconcileDate, transactions: unclearedThrough(account, reconcileDate) };
+        }
+        return saved;
       });
     },
     // Deleting either side of a transfer deletes both. A transaction holding money in an archived bucket stays.
@@ -928,9 +938,7 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
       });
     },
     reconcileTransactions(accountId: string, date: string): { transactions: RegisterTransaction[] } {
-      const account = openAccount(accountId);
-      const through = reconcileDate(account, date);
-      return { transactions: registerOf(account).filter(row => !row.cleared && row.date <= through) };
+      return { transactions: unclearedThrough(openAccount(accountId), date) };
     },
     /** The account's register, newest first, each with the balance just after it. */
     listTransactions(accountId: string): { transactions: RegisterTransaction[] } {
