@@ -1006,7 +1006,7 @@ const pageNote = (page: Page) => page.locator(".page > .note");
 
 /** Makes the page's table reads fail while `on()` is true; writes still reach the server. */
 async function failTableReads(page: Page, on: () => boolean): Promise<void> {
-  await page.route("**/api/budgets/*/buckets", async (route) => {
+  await page.route("**/api/page/**", async (route) => {
     if (on() && route.request().method() === "GET") await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Down." } } });
     else await route.continue();
   });
@@ -1145,7 +1145,7 @@ test("a rename that saved but cannot be drawn says so, keeps its Undo and leaves
     if (route.request().method() === "PATCH") renamed = true;
     await route.fulfill({ response });
   });
-  await page.route("**/api/budgets/*/months/*", async (route) => {
+  await page.route("**/api/page/**", async (route) => {
     if (renamed) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
     else await route.continue();
   });
@@ -1415,7 +1415,7 @@ for (const failure of ["read", "render"] as const) {
     const { budgetId, groups } = await seed(app, { kids: true });
     await openBuckets(app, budgetId);
     await api(app, "DELETE", `/api/groups/${groups.Kids}`);
-    await failRefresh(page, "**/api/budgets/*/months/*", failure);
+    await failRefresh(page, "**/api/page/**", failure);
     await page.getByRole("button", { name: "Edit Vacation" }).press("Alt+ArrowDown");
     await pageNote(page).filter({ hasText: /./ }).waitFor();
     assert.equal(compact(await pageNote(page).innerText()), "Group not found.");

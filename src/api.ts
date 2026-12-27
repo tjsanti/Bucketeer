@@ -1,65 +1,38 @@
 import type { Socket } from "node:net";
 import { setImmediate } from "node:timers/promises";
 import { BackupError } from "./core/backups.js";
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { extname } from "node:path";
+import { constants, crc32, deflateRawSync, gzipSync } from "node:zlib";
 import { CoreHolder } from "./core-holder.js";
 import { BudgetError } from "./core/index.js";
 import type { Bucketeer } from "./core/index.js";
+import { pagePath, readPage } from "./page.js";
 
-interface Asset {
-  readonly file: string;
-  readonly type: string;
-  readonly cache: string;
+const types: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".png": "image/png", ".txt": "text/plain; charset=utf-8",
+  ".webmanifest": "application/manifest+json", ".woff2": "font/woff2",
+};
+
+// The files the build leaves in dist/ui. Font names carry a content hash, so they can be cached forever.
+const assets = new Map<string, { content: Buffer; type: string; cache: string }>();
+const ui = new URL("./ui/", import.meta.url);
+for (const name of readdirSync(ui, { recursive: true, encoding: "utf8" })) {
+  const type = types[extname(name)];
+  if (type) assets.set(`/ui/${name}`, { content: readFileSync(new URL(name, ui)), type, cache: type === "font/woff2" ? "public, max-age=31536000, immutable" : "no-cache" });
 }
 
-const revalidate = "no-cache";
-const assets = new Map<string, Asset>([
-  ["/", { file: "./ui/index.html", type: "text/html; charset=utf-8", cache: revalidate }],
-  ["/ui/manifest.webmanifest", { file: "./ui/manifest.webmanifest", type: "application/manifest+json", cache: revalidate }],
-  ["/ui/icon-180.png", { file: "./ui/icon-180.png", type: "image/png", cache: revalidate }],
-  ["/ui/icon-192.png", { file: "./ui/icon-192.png", type: "image/png", cache: revalidate }],
-  ["/ui/icon-512.png", { file: "./ui/icon-512.png", type: "image/png", cache: revalidate }],
-  ["/ui/styles.css", { file: "./ui/styles.css", type: "text/css; charset=utf-8", cache: revalidate }],
-  ["/client.js", { file: "./client.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-  // Shared with the browser: money.js imports types.js at runtime.
-  ["/core/money.js", { file: "./core/money.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-  ["/core/types.js", { file: "./core/types.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-  // Core's wording for a refused add or take, shown by the pill and the phone sheet while typing.
-  ["/core/refusals.js", { file: "./core/refusals.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-  // Month arithmetic for the month header, shared like money.js.
-  ["/core/months.js", { file: "./core/months.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-  // Palette order and the least-used colour rule, shared with the browser like money.js.
-  ["/core/colours.js", { file: "./core/colours.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-]);
-
-// Bundled fonts and their licences, copied into dist/ui/fonts by the build.
-// Font names carry a content hash, so a changed font gets a new URL and can be cached forever.
-function findAsset(pathname: string): Asset | undefined {
-  const known = assets.get(pathname);
-  if (known) return known;
-  if (pathname === "/settings" || pathname === "/settings/") return assets.get("/");
-  // Path-routed pages: the UI reads the budget ID from the URL.
-  if (/^\/budgets\/[^/]+\/(?:accounts|buckets|accounts\/[^/]+)\/?$/.test(pathname)) return assets.get("/");
-  // Compiled UI modules (app.js, theme.js, accounts.js, ...) live flat in dist/ui.
-  const script = /^\/ui\/([a-z][a-z0-9-]*\.js)$/.exec(pathname)?.[1];
-  if (script) return { file: `./ui/${script}`, type: "text/javascript; charset=utf-8", cache: revalidate };
-  const font = /^\/ui\/fonts\/([a-z0-9-]+\.[0-9a-f]{8}\.woff2)$/.exec(pathname)?.[1];
-  if (font) return { file: `./ui/fonts/${font}`, type: "font/woff2", cache: "public, max-age=31536000, immutable" };
-  const licence = /^\/ui\/fonts\/([A-Za-z0-9-]+\.txt)$/.exec(pathname)?.[1];
-  if (licence) return { file: `./ui/fonts/${licence}`, type: "text/plain; charset=utf-8", cache: revalidate };
-  return undefined;
-}
-
-async function readAsset(path: string): Promise<Buffer> {
-  try {
-    return await readFile(new URL(path, import.meta.url));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HttpError(404, "not_found", "Route not found.");
-    throw error;
-  }
-}
+// The page's own scripts and styles are inline, so the policy names each by its hash and lets no other run.
+const html = assets.get("/ui/index.html")?.content ?? Buffer.alloc(0);
+const hashes = (tag: string) => [...html.toString().matchAll(new RegExp(`<${tag}[^>]*>([^]*?)</${tag}>`, "g"))]
+  .map((match) => ` 'sha256-${createHash("sha256").update(match[1]!).digest("base64")}'`).join("");
+const contentPolicy = `default-src 'self'; script-src${hashes("script")}; style-src${hashes("style")}; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
+// Compressed once and left open: each response ends the gzip stream with its own data.
+const openGzip = gzipSync(html, { finishFlush: constants.Z_SYNC_FLUSH });
+const htmlCrc = crc32(html);
 
 class HttpError extends Error {
   constructor(public readonly status: number, public readonly code: string, message: string) {
@@ -67,7 +40,7 @@ class HttpError extends Error {
   }
 }
 
-const statuses = { invalid_input: 400, not_found: 404, name_taken: 409, balance_not_zero: 409, group_not_empty: 409, bucket_overspent: 409, bucket_changed: 409, transaction_changed: 409, account_closed: 409, bucket_archived: 409, bucket_has_future: 409, not_enough_ready: 409, not_enough_available: 409, money_moved: 409, rain_changed: 409 } as const;
+const statuses = { invalid_input: 400, not_found: 404, name_taken: 409, balance_not_zero: 409, group_not_empty: 409, bucket_overspent: 409, bucket_changed: 409, group_changed: 409, transaction_changed: 409, account_closed: 409, bucket_archived: 409, bucket_has_future: 409, not_enough_ready: 409, not_enough_available: 409, money_moved: 409, rain_changed: 409 } as const;
 
 function decodeId(segment: string, what: string): string {
   try {
@@ -77,9 +50,16 @@ function decodeId(segment: string, what: string): string {
   }
 }
 
+const acceptsGzip = (response: ServerResponse) => /\bgzip\b/.test(String(response.req.headers["accept-encoding"]));
+
+function send(response: ServerResponse, status: number, type: string, cache: string, body: string | Buffer): void {
+  const gzip = body.length > 1_000 && /^(?:text|application)\//.test(type) && acceptsGzip(response);
+  response.writeHead(status, { "content-type": type, "cache-control": cache, vary: "accept-encoding", ...(gzip && { "content-encoding": "gzip" }) });
+  response.end(response.req.method === "HEAD" ? undefined : gzip ? gzipSync(body) : body);
+}
+
 function json(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-  response.end(JSON.stringify(body));
+  send(response, status, "application/json; charset=utf-8", "no-store", JSON.stringify(body));
 }
 
 function internalError(response: ServerResponse): void {
@@ -148,7 +128,7 @@ export function createApi(source: Bucketeer | CoreHolder) {
 
 async function handle(cores: CoreHolder, restore: RestoreGate, request: IncomingMessage, response: ServerResponse): Promise<void> {
   response.setHeader("x-content-type-options", "nosniff");
-  response.setHeader("content-security-policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  response.setHeader("content-security-policy", contentPolicy);
   const core = cores.current;
   const connectedDuringRestore = restore.pending.delete(request.socket);
   function currentMarker() {
@@ -172,11 +152,36 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
   }
   try {
     const { pathname, searchParams } = new URL(request.url ?? "/", "http://localhost");
-    const asset = findAsset(pathname);
-    if (asset && (request.method === "GET" || request.method === "HEAD")) {
-      const content = await readAsset(asset.file);
-      response.writeHead(200, { "content-type": asset.type, "cache-control": asset.cache });
-      response.end(request.method === "HEAD" ? undefined : content);
+    const read = request.method === "GET" || request.method === "HEAD";
+    const asset = assets.get(pathname);
+    if (asset && read) {
+      send(response, 200, asset.type, asset.cache, asset.content);
+      return;
+    }
+    const last = /(?:^|; )bucketeer-budget=([^;]+)/.exec(request.headers.cookie ?? "")?.[1];
+    const page = pagePath.exec(pathname.replace(/^\/api\/page(?=\/)/, ""));
+    // "/" opens the last budget shown.
+    if (page?.[2] && core.status === "ok" && core.listBudgets().some(({ id }) => id === page[2])) {
+      response.setHeader("set-cookie", `bucketeer-budget=${page[2]}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly`);
+    }
+    if (page && !pathname.startsWith("/api/") && html.length && read) {
+      const gzip = acceptsGzip(response);
+      response.writeHead(200, { "content-type": types[".html"], "cache-control": "no-store", vary: "accept-encoding", ...(gzip && { "content-encoding": "gzip" }) });
+      // The code and styles set off while the data is read.
+      response.write(gzip ? openGzip : html);
+      await setImmediate();
+      let data = "";
+      try {
+        // Without data, as in Recovery, the page asks for it and shows the answer. A "<" could end the script early.
+        if (core.status === "ok") data = JSON.stringify({ marker, page: readPage(core, page, searchParams.get("month"), last) }).replaceAll("<", "\\u003c");
+      } catch (error) {
+        console.error(error);
+      }
+      const rest = Buffer.from(`<script type="application/json" id="page-data">${data}</script>`);
+      const trailer = Buffer.alloc(8);
+      trailer.writeUInt32LE(crc32(rest, htmlCrc));
+      trailer.writeUInt32LE(html.length + rest.length, 4);
+      response.end(gzip ? Buffer.concat([deflateRawSync(rest), trailer]) : rest);
       return;
     }
     if (core.status !== "ok") {
@@ -215,6 +220,10 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       } catch {
         json(response, 503, { error: { code: "unhealthy", message: "Database is unavailable." } });
       }
+      return;
+    }
+    if (page && request.method === "GET") {
+      json(response, 200, readPage(core, page, searchParams.get("month"), last));
       return;
     }
     if (request.method === "DELETE" && pathname.startsWith("/api/backups/")) {

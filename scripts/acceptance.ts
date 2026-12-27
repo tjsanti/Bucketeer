@@ -398,28 +398,17 @@ try {
   }, "Missing budgets must produce a nonzero exit code.");
   compose("exec", "-T", "bucketeer", "node", "--input-type=module", "-e", `
     import assert from 'node:assert/strict';
-    for (const path of ['/', '/ui/app.js', '/ui/theme.js', '/ui/dom.js', '/ui/sheet.js', '/ui/shell.js', '/ui/accounts.js', '/ui/buckets.js', '/ui/bucket-dialog.js', '/ui/reorder.js', '/ui/register.js', '/ui/split-lines.js', '/ui/category-picker.js', '/ui/styles.css', '/client.js', '/core/money.js', '/core/types.js', '/core/colours.js', '/core/refusals.js']) {
-      const response = await fetch('http://localhost:${port}' + path);
-      assert.equal(response.status, 200, path);
-      assert.ok((await response.text()).length > 0, path);
-    }
-    const money = await (await fetch('http://localhost:${port}/core/money.js')).text();
-    assert.match(money, /export function parseMoney/);
-    assert.match(money, /export function formatMoney/);
-    const colours = await (await fetch('http://localhost:${port}/core/colours.js')).text();
-    assert.match(colours, /export function leastUsedColour/);
     const accountsPage = await fetch('http://localhost:${port}/budgets/${saved.id}/accounts');
     assert.equal(accountsPage.status, 200);
-    assert.equal(await accountsPage.text(), await (await fetch('http://localhost:${port}/')).text());
+    assert.match(await accountsPage.text(), /<html/);
     const accountPage = await fetch('http://localhost:${port}/budgets/${saved.id}/accounts/${checking.id}');
     assert.equal(accountPage.status, 200);
-    assert.equal(await accountPage.text(), await (await fetch('http://localhost:${port}/')).text());
+    assert.match(await accountPage.text(), /<html/);
     const bucketsPage = await fetch('http://localhost:${port}/budgets/${saved.id}/buckets');
     assert.equal(bucketsPage.status, 200);
-    assert.equal(await bucketsPage.text(), await (await fetch('http://localhost:${port}/')).text());
-    const css = await (await fetch('http://localhost:${port}/ui/styles.css')).text();
-    const fonts = [...css.matchAll(/url\\("(\\/ui\\/fonts\\/[^"]+\\.woff2)"\\)/g)].map((match) => match[1]);
-    assert.equal(fonts.length, 4, 'bundled font URLs in styles.css');
+    const html = await bucketsPage.text();
+    const fonts = [...html.matchAll(/url\\("(\\/ui\\/fonts\\/[^"]+\\.woff2)"\\)/g)].map((match) => match[1]);
+    assert.equal(fonts.length, 4, 'bundled font URLs in the page');
     for (const path of fonts) {
       const response = await fetch('http://localhost:${port}' + path);
       assert.equal(response.status, 200, path);

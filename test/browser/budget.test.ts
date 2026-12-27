@@ -146,17 +146,14 @@ test("an unknown budget shows an error with the picker still usable", { timeout:
 
 test("a failed load shows an error and can try again", { timeout: 30_000 }, async (t) => {
   const { url, page, pageErrors } = await openApp(t);
-  let fail = true;
-  await page.route("**/api/budgets", async (route) => {
-    if (fail) await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Budgets are temporarily unavailable." } } });
-    else await route.continue();
-  });
   await page.goto(url);
   await ready(page);
-  assert.equal(await page.getByRole("alert").innerText(), "Budgets are temporarily unavailable.");
-  fail = false;
+  await page.route("**/api/page/**", (route) => route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Budgets are temporarily unavailable." } } }));
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("alert").filter({ hasText: "Budgets are temporarily unavailable." }).waitFor();
+  await page.unroute("**/api/page/**");
   await page.getByRole("button", { name: "Try again" }).click();
-  await page.getByRole("heading", { level: 1, name: "Start a budget" }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
   assert.deepEqual(pageErrors, []);
 });
 
@@ -172,12 +169,12 @@ test("a separate browser or a missing remembered budget falls back to the first 
   await ready(other);
   assert.equal(other.url(), `${url}/budgets/${first}/buckets`);
 
+  await page.goto(url);
+  await ready(page);
+  assert.equal(page.url(), `${url}/budgets/${second}/buckets`);
+
   // A restore can leave the remembered budget absent from the server's list.
-  await page.route("**/api/budgets", async (route) => {
-    const response = await route.fetch();
-    const budgets = await response.json() as { id: string }[];
-    await route.fulfill({ response, json: budgets.filter((budget) => budget.id !== second) });
-  });
+  await page.context().addCookies([{ name: "bucketeer-budget", value: "missing", url }]);
   await page.goto(url);
   await ready(page);
   assert.equal(page.url(), `${url}/budgets/${first}/buckets`);
@@ -213,10 +210,27 @@ test("a gateway error during the read after a rename leaves Retry outside the cl
   await page.getByRole("button", { name: "Rename budget" }).click();
   const sheet = page.getByRole("dialog");
   await sheet.getByLabel("Name").fill("Renamed");
-  await page.route("**/api/budgets", route => route.fulfill({ status: 502, contentType: "text/html", body: "Bad gateway" }), { times: 1 });
+  await page.route("**/api/page/**", route => route.fulfill({ status: 502, contentType: "text/html", body: "Bad gateway" }), { times: 1 });
   await sheet.getByRole("button", { name: "Save" }).click();
   await sheet.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Retry" }).click();
   await ready(page);
   assert.equal(await page.locator("#budget-label").innerText(), "Renamed");
+});
+
+test("the HTML carries the page's data, names and all, and a later page needs one request", async t => {
+  const { url, page, pageErrors } = await openApp(t);
+  const name = "</script><script>alert(1)</script><!--";
+  const id = await seedBudget(url, name);
+  const reads: string[] = [];
+  page.on("request", request => { if (request.url().includes("/api/")) reads.push(new URL(request.url()).pathname); });
+  await page.goto(`${url}/budgets/${id}/accounts?month=1999-01`);
+  await ready(page);
+  assert.equal(await page.locator("#budget-label").innerText(), name);
+  assert.equal(page.url(), `${url}/budgets/${id}/accounts`, "A month outside the range leaves the URL.");
+  assert.deepEqual(reads, []);
+  await page.locator("#nav-buckets").click();
+  await page.getByRole("heading", { level: 1, name: "Buckets" }).waitFor();
+  assert.deepEqual(reads, [`/api/page/budgets/${id}/buckets`]);
+  assert.deepEqual(pageErrors, []);
 });

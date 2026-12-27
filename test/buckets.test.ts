@@ -355,10 +355,23 @@ test("moving buckets and groups appends, clamps, and renumbers", () => {
     assert.deepEqual(core.listBucketTable(budget.id).groups.map((group) => `${group.order}:${group.name}`), ["1:Everyday", "2:Fixed", "3:Empty"]);
     assert.deepEqual(layout(), ["Everyday:1:Rent", "Everyday:2:Fuel", "Everyday:3:Phone", "Fixed:1:Power", "Empty:1:Food"]);
 
-    for (const input of [null, {}, { index: 1.5 }, { index: "1" }, { index: 1, extra: true }]) {
+    // An Undo names the place or name it takes back, and is refused once that has changed.
+    const undone = { groupId: everyday.id, index: 1 };
+    assert.throws(() => core.moveBucket(power!.id, { ...undone, from: { groupId: fixed.id, index: 1 } }), code("bucket_changed", /^Power has moved since/));
+    assert.throws(() => core.moveBucket(power!.id, { ...undone, from: undone }), code("bucket_changed"));
+    assert.throws(() => core.moveGroup(fixed.id, { index: 0, from: 0 }), code("group_changed", /^Fixed has moved since/));
+    assert.throws(() => core.renameGroup(fixed.id, { name: "Bills", from: "Old" }), code("group_changed", /^Old has been renamed since/));
+    assert.deepEqual(layout(), ["Everyday:1:Rent", "Everyday:2:Fuel", "Everyday:3:Phone", "Fixed:1:Power", "Empty:1:Food"]);
+    core.moveBucket(power!.id, { ...undone, from: { groupId: fixed.id, index: 0 } });
+    core.moveBucket(power!.id, { groupId: fixed.id, index: 0, from: undone });
+    assert.equal(core.moveGroup(fixed.id, { index: 0, from: 1 }).order, 1);
+    assert.equal(core.moveGroup(fixed.id, { index: 1, from: 0 }).order, 2);
+    assert.equal(core.renameGroup(fixed.id, { name: "Fixed", from: "Fixed" }).name, "Fixed");
+
+    for (const input of [null, {}, { index: 1.5 }, { index: "1" }, { index: 1, from: "0" }, { index: 1, extra: true }]) {
       assert.throws(() => core.moveGroup(fixed.id, input), code("invalid_input"), JSON.stringify(input));
     }
-    for (const input of [null, { index: 0 }, { groupId: fixed.id }, { groupId: fixed.id, index: Number.NaN }, { groupId: 5, index: 0 }]) {
+    for (const input of [null, { index: 0 }, { groupId: fixed.id }, { groupId: fixed.id, index: Number.NaN }, { groupId: 5, index: 0 }, { groupId: fixed.id, index: 0, from: 0 }]) {
       assert.throws(() => core.moveBucket(power!.id, input), code("invalid_input"), JSON.stringify(input));
     }
     assert.throws(() => core.moveBucket(power!.id, { groupId: "missing", index: 0 }), code("not_found"));

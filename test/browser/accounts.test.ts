@@ -239,7 +239,7 @@ test("a change that saved is not lost when the list cannot refresh", { timeout: 
   const { page } = app;
   const budgetId = await openAccounts(app);
   let failList = false;
-  await page.route("**/api/budgets/*/accounts", async (route) => {
+  await page.route("**/api/page/**", async (route) => {
     if (failList && route.request().method() === "GET") await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Down." } } });
     else await route.continue();
   });
@@ -260,7 +260,7 @@ test("a change that saved says so when the list it read cannot be drawn, and the
   const { page } = app;
   const budgetId = await openAccounts(app);
   let undrawable = false;
-  await page.route("**/api/budgets/*/accounts", async (route) => {
+  await page.route("**/api/page/**", async (route) => {
     if (undrawable && route.request().method() === "GET") await route.fulfill({ status: 200, json: {} });
     else await route.continue();
   });

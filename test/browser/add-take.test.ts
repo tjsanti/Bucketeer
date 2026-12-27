@@ -410,7 +410,7 @@ test("a pill change that saved but cannot be drawn says it was saved, so nobody 
     saves += 1;
     await route.fulfill({ response });
   });
-  await page.route(`**/api/budgets/${budgetId}/months/*`, async (route) => {
+  await page.route("**/api/page/**", async (route) => {
     if (saves > 0) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
     else await route.continue();
   });

@@ -1,9 +1,10 @@
+import type { Page } from "./page.js";
 import type { StartupAction } from "./core/startup-actions.js";
 import type { Backup, BackupList, BackupPreview } from "./core/backups.js";
 import type { BackupSettings } from "./core/backup-settings.js";
 import type {
   TransactionPreview, DeletedTransaction, SavedTransaction, Account, AccountMonth, MonthRange, Rain, RainPlan, AccountEditInput, ArchiveResult, AssignInput, Bucket, BucketMonth, BucketMonthView, BucketEditInput, BucketGroup, BucketRevertInput, BucketMoveInput, BucketTable, Budget, BudgetNameInput,
-  GroupNameInput, Health, MoveInput, NewAccountInput, NewBucketInput, NewTransactionInput, PayeeHistory, RegisterTransaction, Transaction, TransactionEditInput,
+  GroupNameInput, GroupRenameInput, Health, MoveInput, NewAccountInput, NewBucketInput, NewTransactionInput, PayeeHistory, RegisterTransaction, Transaction, TransactionEditInput,
 } from "./core/index.js";
 
 export class ApiError extends Error {
@@ -15,11 +16,10 @@ export class ApiError extends Error {
 
 type RestorePartner = { restorePartner?: Pick<Transaction, "cleared" | "payee" | "memo"> };
 
-export function createClient(baseUrl: string, onReload?: (restored: boolean) => void, onDisconnect?: (health: boolean) => void) {
+export function createClient(baseUrl: string, onReload?: (restored: boolean) => void, onDisconnect?: (health: boolean) => void, marker: string | null = null) {
   const base = new URL(baseUrl);
   if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error("Server URL must use HTTP or HTTPS.");
 
-  let marker: string | null = null;
   async function request<T>(path: string, init?: RequestInit, restoring = false): Promise<T> {
     function unreachable(): never {
       onDisconnect?.(path === "/health");
@@ -86,6 +86,8 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     }, true),
     listBackups: () => request<BackupList>("/api/backups"),
     status: () => request<Health | { status: "upgrade_waiting" | "recovery"; reason: string }>("/health"),
+    /** Everything the UI's page at `path` shows. */
+    page: (path: string) => request<Page>(`/api/page${path}`),
     listBudgets: () => request<Budget[]>("/api/budgets"),
     openBudget: (id: string) => request<Budget>(`/api/budgets/${encodeURIComponent(id)}`),
     createBudget: (input: BudgetNameInput) => request<Budget>("/api/budgets", {
@@ -106,7 +108,7 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     reopenAccount: (id: string) => request<Account>(`${account(id)}/reopen`, send("POST")),
     listBucketTable: (budgetId: string) => request<BucketTable>(`${budgetPath(budgetId)}/buckets`),
     createGroup: (budgetId: string, input: GroupNameInput) => request<BucketGroup>(`${budgetPath(budgetId)}/groups`, send("POST", input)),
-    renameGroup: (id: string, input: GroupNameInput) => request<BucketGroup>(group(id), send("PATCH", input)),
+    renameGroup: (id: string, input: GroupRenameInput) => request<BucketGroup>(group(id), send("PATCH", input)),
     moveGroup: (id: string, input: MoveInput) => request<BucketGroup>(`${group(id)}/move`, send("POST", input)),
     deleteGroup: (id: string) => request<void>(group(id), send("DELETE")),
     createBucket: (budgetId: string, input: NewBucketInput) => request<Bucket>(`${budgetPath(budgetId)}/buckets`, send("POST", input)),

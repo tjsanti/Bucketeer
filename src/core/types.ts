@@ -168,6 +168,11 @@ export interface GroupNameInput {
   name: string;
 }
 
+export interface GroupRenameInput extends GroupNameInput {
+  /** An Undo's: the name it takes back. Refused if the group has another by now. */
+  from?: string;
+}
+
 export interface NewBucketInput {
   name: string;
   groupId?: string;
@@ -180,13 +185,16 @@ export interface NewBucketInput {
 
 export type BucketEditInput = Partial<NewBucketInput>;
 
+/** A move's `from` is an Undo's: the place it takes back. Refused if the group or bucket is elsewhere by now. */
 export interface MoveInput {
   index: number;
+  from?: number;
 }
 
 export interface BucketMoveInput {
   groupId: string;
   index: number;
+  from?: { groupId: string; index: number };
 }
 
 export interface ArchiveResult {
@@ -259,7 +267,7 @@ export interface PayeeHistory {
   category: Category;
 }
 
-export type BudgetErrorCode = "invalid_input" | "not_found" | "name_taken" | "balance_not_zero" | "group_not_empty" | "bucket_overspent" | "bucket_changed" | "transaction_changed" | "account_closed" | "bucket_archived" | "bucket_has_future" | "not_enough_ready" | "not_enough_available" | "money_moved" | "rain_changed";
+export type BudgetErrorCode = "invalid_input" | "not_found" | "name_taken" | "balance_not_zero" | "group_not_empty" | "bucket_overspent" | "bucket_changed" | "group_changed" | "transaction_changed" | "account_closed" | "bucket_archived" | "bucket_has_future" | "not_enough_ready" | "not_enough_available" | "money_moved" | "rain_changed";
 
 /** The input a validation error belongs to, so clients can mark the right field without reading the message. */
 export type BudgetErrorField = "name" | "group" | "colour" | "type" | "amount" | "month" | "date" | "payee" | "memo" | "cleared" | "category";

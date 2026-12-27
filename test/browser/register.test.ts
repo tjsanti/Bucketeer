@@ -130,7 +130,7 @@ test("a transaction that saved says so when the register cannot re-read or draw 
   await page.goto(`${app.url}/budgets/${budgetId}/accounts/${checking.id}`);
   await ready(page);
   let reply: "server" | "down" | "undrawable" = "server";
-  await page.route(`**/api/accounts/${checking.id}/months/*`, async (route) => {
+  await page.route("**/api/page/**", async (route) => {
     if (reply === "down") await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Down." } } });
     else if (reply === "undrawable") await route.fulfill({ status: 200, json: {} });
     else await route.continue();
@@ -268,7 +268,7 @@ for (const action of ["Save", "Delete"]) {
       await post(url, `${account}/transactions`, { date: today(), payee: "Original", amount: 500, category: { kind: "income" } });
       await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
       await ready(page);
-      const months = `**${account}/months/*`;
+      const months = "**/api/page/**";
       await failRefresh(page, months, failure);
       const writes: string[] = [];
       page.on("request", (request) => {
@@ -313,7 +313,7 @@ test("a saved edit updates balances before a slow refresh and retries only the r
   let reads = 0;
   let writes = 0;
   page.on("request", (request) => { if (request.method() !== "GET" && !request.url().endsWith("/preview")) writes++; });
-  await page.route(`**${account}/months/*`, async (route) => {
+  await page.route("**/api/page/**", async (route) => {
     if (++reads === 1) {
       await blocked;
       await route.fulfill({ status: 503, json: {} });
@@ -356,7 +356,7 @@ test("a deleted transaction cannot be submitted again if neither response can be
     await route.fulfill({ response, json: { ...await response.json(), register: {} } });
   });
   let reads = 0;
-  await page.route(`**${account}/months/*`, (route) => {
+  await page.route("**/api/page/**", (route) => {
     reads++;
     return route.fulfill({ json: {} });
   });
@@ -377,7 +377,7 @@ test("a delayed register read cannot put a deleted row back out of sync after Un
   await post(url, `${account}/transactions`, { date: today(), payee: "Wages", amount: 500, category: { kind: "income" } });
   await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
   await ready(page);
-  const months = `**${account}/months/*`;
+  const months = "**/api/page/**";
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => { release = resolve; });
   let reads = 0;
@@ -417,7 +417,7 @@ test("a saved edit keeps the confirmed payee when both register responses are un
     const saved = await response.json();
     await route.fulfill({ response, json: { ...saved, snapshot: { ...saved.snapshot, register: {} } } });
   });
-  await failRefresh(page, `**${account}/months/*`, "render");
+  await failRefresh(page, "**/api/page/**", "render");
   await page.locator(".rrow").click();
   await page.locator("form.edit").getByLabel("Payee").fill("Changed");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -785,7 +785,7 @@ test("phone: an unconfirmed save survives a failed refresh and reveals the commi
     await route.fetch();
     await route.abort();
   });
-  await page.route("**/months/*", route => route.abort(), { times: 1 });
+  await page.route("**/api/page/**", route => route.abort(), { times: 1 });
   await page.getByRole("button", { name: "New transaction" }).tap();
   const sheet = page.getByRole("dialog");
   await sheet.getByLabel("Amount").fill("42");
@@ -882,7 +882,7 @@ test("connection Retry after a confirmed save clears the stale refresh warning",
   const { budgetId, checking } = await household(url);
   await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
   await ready(page);
-  await page.route("**/months/*", route => route.abort(), { times: 1 });
+  await page.route("**/api/page/**", route => route.abort(), { times: 1 });
   const entry = page.locator("form.entry");
   await entry.getByLabel("Payee").fill("Workshop");
   await entry.getByLabel("Category").fill("Inc");
@@ -970,7 +970,7 @@ test("invalid resubmission keeps uncertainty and keyboard Retry through a failed
   await page.goto(`${url}/budgets/${budgetId}/accounts/${checking.id}`);
   await ready(page);
   await page.route("**/transactions?*", route => route.abort());
-  await page.route("**/months/*", route => route.abort(), { times: 1 });
+  await page.route("**/api/page/**", route => route.abort(), { times: 1 });
   const entry = page.locator("form.entry");
   await enterIncome(entry);
   const retry = page.getByRole("button", { name: "Retry" });
@@ -1238,7 +1238,7 @@ test("saving a separate entry keeps Retry for an unconfirmed edit after a failed
   await edit.getByLabel("Payee").fill("Edited");
   await edit.getByRole("button", { name: "Save", exact: true }).click();
   const retry = page.getByRole("button", { name: "Retry" });
-  await page.route("**/months/*", route => route.abort(), { times: 1 });
+  await page.route("**/api/page/**", route => route.abort(), { times: 1 });
   await retry.click({ timeout: 3000 });
   await page.getByText(/couldn’t refresh.*couldn’t confirm/i).waitFor();
   await enterIncome(page.locator("form.entry"));
@@ -1377,7 +1377,7 @@ test("a confirmed phone edit clears the previous uncertainty before closing", as
   await sheet.getByRole("button", { name: "Retry" }).waitFor();
   // Hold the follow-up read so it cannot clear a stale warning for us.
   let release!: () => Promise<void>;
-  await page.route("**/months/*", route => { release = () => route.continue(); });
+  await page.route("**/api/page/**", route => { release = () => route.continue(); });
   await save.tap();
   await page.locator("dialog.tx-sheet").waitFor({ state: "detached" });
   await page.locator(".rrow", { hasText: "Edited" }).waitFor();

@@ -269,12 +269,15 @@ test("a goal month the server refuses marks By and focuses it", { timeout: 45_00
   const app = await openApp(t);
   const { page } = app;
   // The page was loaded last month: it still offers that month, which the server now refuses.
-  await page.route("**/month-range", async (route) => {
+  await page.route("**/api/page/**", async (route) => {
     const response = await route.fetch();
-    const range = (await response.json()) as { current: string };
-    await route.fulfill({ response, json: { ...range, current: shift(range.current, -1) } });
+    const shown = (await response.json()) as { range: { current: string } };
+    await route.fulfill({ response, json: { ...shown, range: { ...shown.range, current: shift(shown.range.current, -1) } } });
   });
   const { current } = await seed(app, (now) => shift(now, 9));
+  await page.locator("#nav-accounts").click();
+  await page.getByRole("heading", { name: "Accounts", level: 1 }).waitFor();
+  await page.locator("#nav-buckets").click();
   const dialog = page.locator("dialog");
   await page.getByRole("button", { name: "Add bucket" }).click();
   await dialog.getByLabel("Name", { exact: true }).fill("Laptop");

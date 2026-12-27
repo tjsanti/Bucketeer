@@ -16,7 +16,7 @@ function age(backup: Backup) {
   return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
 }
 
-export function settingsPage(client: ReturnType<typeof createClient>, state: BackupList, settings: BackupSettings, refreshStatus: () => void) {
+export function settingsPage(client: ReturnType<typeof createClient>, state: BackupList, settings: BackupSettings, refreshStatus: () => void, restored: () => Promise<void>) {
   const button = el("button", { class: "btn btn-primary", type: "button" }, "Back up now");
   const note = el("div", { class: "note", role: "alert" });
   const result = el("div", { role: "status" });
@@ -80,7 +80,7 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
     } else if (!listError) result.append(el("span", {}, "No backups yet."));
     preserved.hidden = !archives?.length;
     preserved.replaceChildren(...archiveRows(archives));
-    list.replaceChildren(...backupRows(client, backups, note, "settings", deleteButton));
+    list.replaceChildren(...backupRows(client, backups, note, "settings", deleteButton, restored));
   }
 
   render(state);
@@ -119,7 +119,7 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
 }
 
 export function backupRows(client: ReturnType<typeof createClient>, backups: Backup[], note: HTMLElement,
-  mode: "settings" | "recovery", deleteButton?: (backup: Backup) => HTMLButtonElement) {
+  mode: "settings" | "recovery", deleteButton?: (backup: Backup) => HTMLButtonElement, restored?: () => Promise<void>) {
   const recovery = mode === "recovery";
   return backups.map((backup) => {
     const preview = el("button", { type: "button", class: "btn btn-secondary" }, "Preview");
@@ -153,7 +153,7 @@ export function backupRows(client: ReturnType<typeof createClient>, backups: Bac
             return;
           }
           await client.restoreBackup(copy.id);
-          window.location.reload();
+          await restored?.();
         },
       });
     } catch (error) {

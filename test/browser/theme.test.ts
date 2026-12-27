@@ -40,11 +40,11 @@ test("the theme follows the system, a saved choice overrides it, and fonts come 
   const loaded = await page.evaluate(() => [...document.fonts].filter((font) => font.status === "loaded").map((font) => font.family.replaceAll('"', "")));
   assert.ok(loaded.includes("Nunito"), `Nunito should load: ${loaded.join(", ")}`);
   assert.ok(loaded.includes("Figtree"), `Figtree should load: ${loaded.join(", ")}`);
-  const css = await (await page.request.get(`${url}/ui/styles.css`)).text();
+  const css = await (await page.request.get(url)).text();
   const fontUrls = [...css.matchAll(/url\("(\/ui\/fonts\/[^"]+)"\)/g)].map((match) => match[1]);
   assert.equal(fontUrls.length, 4, "Both families should ship Latin and Latin Extended files.");
   for (const fontUrl of fontUrls) {
-    assert.match(fontUrl ?? "", /^\/ui\/fonts\/(nunito|figtree)-latin(-ext)?-wght-normal\.[0-9a-f]{8}\.woff2$/);
+    assert.match(fontUrl ?? "", /^\/ui\/fonts\/(nunito|figtree)-latin(-ext)?-wght-normal\.[0-9A-Z]{8}\.woff2$/);
     const font = await page.request.get(`${url}${fontUrl}`);
     assert.equal(font.status(), 200, fontUrl);
     assert.equal(font.headers()["content-type"], "font/woff2");
@@ -53,7 +53,6 @@ test("the theme follows the system, a saved choice overrides it, and fonts come 
   const licence = await page.request.get(`${url}/ui/fonts/nunito-OFL.txt`);
   assert.equal(licence.status(), 200);
   assert.equal(licence.headers()["cache-control"], "no-cache");
-  assert.equal((await page.request.get(`${url}/ui/styles.css`)).headers()["cache-control"], "no-cache");
   assert.equal((await page.request.get(`${url}/ui/fonts/nunito-latin-wght-normal.woff2`)).status(), 404, "Unhashed names are not served.");
   assert.equal((await page.request.get(`${url}/ui/fonts/missing-font.0123abcd.woff2`)).status(), 404);
   assert.deepEqual(foreignRequests, []);

@@ -693,17 +693,13 @@ test("startup actions explain when the server is already running normally", asyn
 test("installing from a budget and month launches the same standalone app as installing from home", async (t) => {
   const { port } = await startServer(t);
   const origin = `http://127.0.0.1:${port}`;
-  for (const path of ["/ui/styles.css", "/ui/app.js", "/ui/theme.js"]) {
-    const asset = await fetch(origin + path);
-    assert.equal(asset.status, 200);
-    assert.equal(asset.headers.get("cache-control"), "no-cache");
-    await asset.arrayBuffer();
-  }
   for (const path of ["/", "/budgets/household/buckets?month=2026-03"]) {
     const page = await fetch(origin + path);
     assert.equal(page.status, 200);
-    assert.equal(page.headers.get("cache-control"), "no-cache");
+    assert.equal(page.headers.get("cache-control"), "no-store", "The page carries data, and a deployment shows on the next load.");
+    assert.doesNotMatch(page.headers.get("content-security-policy") ?? "", /unsafe/);
     const html = await page.text();
+    assert.doesNotMatch(html, /<script[^>]* src=|<link rel="stylesheet"/, "The page arrives whole.");
     const href = /<link rel="manifest" href="([^"]+)"/.exec(html)?.[1];
     assert.ok(href, "page links to its manifest");
     const response = await fetch(new URL(href, page.url));

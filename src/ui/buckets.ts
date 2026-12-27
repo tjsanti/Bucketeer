@@ -330,9 +330,10 @@ export function createBucketsPage(ctx: BucketsContext) {
     : table.buckets.find((bucket) => bucket.id === key.id)?.name ?? "";
   const groupName = (id: string | undefined) => table.groups.find((group) => group.id === id)?.name ?? "";
 
-  async function send(key: MoveKey, to: MoveTarget): Promise<void> {
-    if (key.kind === "group") await client.moveGroup(key.id, { index: to.index });
-    else await client.moveBucket(key.id, { groupId: to.groupId!, index: to.index });
+  /** With `from`, an Undo, the server refuses if it has moved from there since. */
+  async function send(key: MoveKey, to: MoveTarget, from?: MoveTarget): Promise<void> {
+    if (key.kind === "group") await client.moveGroup(key.id, { index: to.index, ...(from && { from: from.index }) });
+    else await client.moveBucket(key.id, { groupId: to.groupId!, index: to.index, ...(from && { from: { groupId: from.groupId!, index: from.index } }) });
   }
 
   async function move(key: MoveKey, to: MoveTarget, dir: -1 | 1): Promise<void> {
@@ -360,9 +361,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       const message = key.kind === "group" ? `Moved the ${name} group ${upDown}.`
         : from.groupId === to.groupId ? `Moved ${name} ${upDown}.` : `Moved ${name} to ${groupName(to.groupId)}.`;
       ctx.snack(message, async () => {
-        const now = locate(layoutOf((await ctx.reload()).table), key);
-        if (!now || now.index !== to.index || now.groupId !== to.groupId) throw new Error(`${name} has moved since, so the move was not undone.`);
-        await send(key, from);
+        await send(key, from, to);
         movedKey = `${key.kind}:${key.id}`;
         const back = await refresh();
         focusKey(key, dir < 0 ? 1 : -1);
@@ -497,10 +496,7 @@ export function createBucketsPage(ctx: BucketsContext) {
       if (!(await refresh())) render({ table: { ...table, groups: table.groups.map((g) => (g.id === groupId ? saved : g)) }, month });
       focusAfterRename(groupId);
       ctx.snack(`Renamed ${group.name} to ${saved.name}.`, async () => {
-        const current = (await ctx.reload()).table.groups.find((g) => g.id === groupId);
-        if (!current) throw new Error("That group was deleted, so the rename was not undone.");
-        if (current.name !== saved.name) throw new Error(`${saved.name} has been renamed since, so the rename was not undone.`);
-        await client.renameGroup(groupId, { name: group.name });
+        await client.renameGroup(groupId, { name: group.name, from: saved.name });
         await refresh();
         focusAfterRename(groupId);
       });
