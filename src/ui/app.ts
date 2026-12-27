@@ -158,8 +158,7 @@ function showFirstRun(): void {
 }
 
 // Keep live forms attached during recovery so field values and selection survive.
-// Given a page just read, it draws that instead of asking again.
-let refreshInPlace: ((checked: (ok: boolean) => void, read?: Page) => void) | undefined;
+let refreshInPlace: ((checked: (ok: boolean) => void) => void) | undefined;
 const retry = el("button", { type: "button", class: "btn btn-secondary" }, "Retry");
 const connectionMessage = el("span", {});
 const connection = el("div", { class: "note backup-warning connection", role: "alert" },
@@ -221,33 +220,30 @@ function refreshBackupWarning() { reportFailure(readBackupWarning(), showProblem
 window.setInterval(refreshBackupWarning, 60000);
 window.addEventListener("focus", refreshBackupWarning);
 
-const shows = (page: Page) => `${page.kind} ${"month" in page ? page.month : ""}`;
+// Whether anything was typed in the page since it was drawn.
+let typed = false;
+main.addEventListener("input", () => { typed = true; });
 
-/** Reads a page shown from memory again, and redraws it if the server's answer differs. */
+/** Reads a page shown from memory again. If the answer differs it redraws the page, or offers to when the page is in use. */
 async function confirmPage(path: string, shown: Page, stale: () => boolean): Promise<void> {
   try {
-    let next: Page;
-    // A save sent or answered meanwhile, even a refused one, may have changed what this read missed.
-    do next = await client.page(path, stale);
-    while (!stale() && client.keptPage(path) !== next);
-    if (stale() || JSON.stringify(next) === JSON.stringify(shown)) return;
-    // Midnight can move a page without a month in its URL to the next one.
-    if (shows(next) !== shows(shown) || !refreshInPlace) return await route();
-    if ("budget" in next) shell.setBudgets(next.budgets, current = next.budget);
-    await new Promise(resolve => refreshInPlace?.(resolve, next));
+    const next = await client.page(path, stale);
+    // A save made meanwhile has already refreshed the page.
+    if (stale() || client.keptPage(path) !== next || JSON.stringify(next) === JSON.stringify(shown)) return;
+    if (!typed && !document.querySelector("dialog[open]") && !main.querySelector(":focus")) return await route();
   } catch (error) {
     if (stale()) return;
-    if (error instanceof ApiError && (error.code === "recovery" || error.code === "upgrade_waiting")) {
+    const code = error instanceof ApiError ? error.code : "";
+    if (code === "recovery" || code === "upgrade_waiting") {
       client.forgetPage(path);
       return await route();
     }
-    // The page stays, with anything being typed in it, under a notice that offers Retry.
-    if (error instanceof ApiError && error.code === "unreachable") return;
-    disconnected();
-    connectionMessage.textContent = "This page could not refresh.";
+    if (code === "unreachable") return;
   } finally {
     if (!stale()) main.removeAttribute("aria-busy");
   }
+  disconnected();
+  connectionMessage.textContent = "This page may be out of date. Retry to refresh it.";
 }
 
 async function route(restored?: Shown<"settings"> | null): Promise<void> {
@@ -267,6 +263,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
     const page = restored ?? initial ?? kept ?? await client.page(here, stale);
     first = undefined;
     if (stale()) return;
+    typed = false;
     const { budgets } = page;
     current = "budget" in page ? page.budget : undefined;
     shell.setBudgets(budgets, current);
@@ -322,15 +319,14 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
         checkingSave: () => { if (!stale()) connection.remove(); },
       });
 
-      function refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void, conflict = false, latest?: Page): boolean {
+      function refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void, conflict = false): boolean {
         if (stale()) {
           checked?.(false);
           return false;
         }
         // A manual read must not cancel the automatic retries for a confirmed write.
         // A conflict invalidates any in-flight read that predates the other tab's change.
-        // The background read of a page shown from memory began after the last write, so it replaces any other read.
-        const version = checked && !conflict && !latest ? revision : ++revision;
+        const version = checked && !conflict ? revision : ++revision;
         const superseded = () => stale() || version !== revision;
         let logged = false;
         function draw(next: typeof data): boolean {
@@ -353,7 +349,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
         const delays = [1000, 3000, 8000];
         async function read(attempt: number): Promise<void> {
           if (superseded()) return checked?.(false);
-          const result = latest as Shown<"register"> | undefined ?? await reread<"register">().catch(() => null);
+          const result = await reread<"register">().catch(() => null);
           if (superseded()) return checked?.(false);
           const refreshed = !!result && draw(result);
           if (refreshed && checked && !await register.checkReconcile().catch(() => false)) return checked(false);
@@ -372,7 +368,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
         reportFailure(read(0), showProblem);
         return drawn;
       }
-      refreshInPlace = (checked, read) => refresh(undefined, checked, false, read);
+      refreshInPlace = checked => refresh(undefined, checked);
       register.render(page);
       main.replaceChildren(register.root);
       restoreMonthFocus(header);
@@ -414,7 +410,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
         },
       });
       buckets.render({ table: page.table, month: page.view });
-      refreshInPlace = (checked, read) => reportFailure(buckets.reconnect(read as Shown<"buckets"> | undefined).then(checked), () => checked(false));
+      refreshInPlace = checked => reportFailure(buckets.reconnect().then(checked), () => checked(false));
       showRecent(buckets.root, page);
       main.replaceChildren(buckets.root);
       restoreMonthFocus(header);
@@ -449,9 +445,8 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
       }
     }
     accounts.render(page.accounts, page.balances);
-    refreshInPlace = (checked, read) => {
-      const version = read ? ++revision : revision;
-      if (read) return checked(refreshAccounts(read as Shown<"accounts">));
+    refreshInPlace = checked => {
+      const version = revision;
       reportFailure(reread<"accounts">().then(next => checked(version === revision && refreshAccounts(next))), () => checked(false));
     };
     showRecent(accounts.root, page);

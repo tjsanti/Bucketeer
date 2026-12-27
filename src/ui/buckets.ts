@@ -781,15 +781,9 @@ export function createBucketsPage(ctx: BucketsContext) {
     }
     renderActions(empty);
     const focusedPill = pills.capture(root);
-    const naming = find(".rn input:focus") as HTMLInputElement | null;
     strip.replaceChildren(summary);
     content.replaceChildren(main, ...archivedList);
     pills.restore(root, focusedPill);
-    if (naming) {
-      const input = find(".rn input") as HTMLInputElement | null;
-      input?.focus();
-      input?.setSelectionRange(naming.selectionStart, naming.selectionEnd);
-    }
     movedKey = null;
     flashId = null;
   }
@@ -797,8 +791,8 @@ export function createBucketsPage(ctx: BucketsContext) {
   return {
     root,
     render,
-    async reconnect(read?: Refreshed<"buckets">) {
-      if (!await reloadAndRender(true, read)) return false;
+    async reconnect() {
+      if (!await reloadAndRender(true)) return false;
       setNote(note, null);
       return true;
     },

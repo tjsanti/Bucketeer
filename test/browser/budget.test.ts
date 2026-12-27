@@ -335,7 +335,15 @@ test("reading another budget ahead leaves the last-used budget, and a save disca
   assert.match(await page.locator("#main").innerText(), /100/);
 });
 
-test("a page shown from memory catches up under a refused save and an open rename", async t => {
+/** Opens the budget's Accounts page once its Buckets page has been read ahead. */
+async function openAhead(page: Page, url: string, id: string): Promise<void> {
+  const ahead = page.waitForResponse(response => response.url().endsWith(`/api/page/budgets/${id}/buckets`));
+  await page.goto(`${url}/budgets/${id}/accounts`);
+  await (await ahead).finished();
+  await ready(page);
+}
+
+test("a page in use is not redrawn by the read behind it, even after a refused save, until Retry", async t => {
   const { url, page, pageErrors } = await openApp(t);
   const id = await seedBudget(url, "Home");
   const client = createClient(url);
@@ -350,25 +358,18 @@ test("a page shown from memory catches up under a refused save and an open renam
   await name.fill("Fun");
   await name.press("Enter");
   await page.locator(".rn-err").waitFor();
-  // The refused save discarded the read on its way. Another device's change must still arrive, and the typing survive it.
   await client.createGroup(id, { name: "Travel" });
-  await client.renameBudget(id, { name: "House" });
   await name.fill("Bil");
   resume();
-  await page.locator(".bgroup", { hasText: "Travel" }).waitFor();
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.waitFor();
   await page.keyboard.type("ls 2");
   assert.equal(await name.inputValue(), "Bills 2");
-  assert.equal(await page.locator("#budget-label").innerText(), "House");
+  await retry.click();
+  await page.locator(".bgroup", { hasText: "Travel" }).waitFor();
+  assert.equal(await name.inputValue(), "Bills 2");
   assert.deepEqual(pageErrors, []);
 });
-
-/** Opens the budget's Accounts page once its Buckets page has been read ahead. */
-async function openAhead(page: Page, url: string, id: string): Promise<void> {
-  const ahead = page.waitForResponse(response => response.url().endsWith(`/api/page/budgets/${id}/buckets`));
-  await page.goto(`${url}/budgets/${id}/accounts`);
-  await (await ahead).finished();
-  await ready(page);
-}
 
 test("a page shown from memory keeps its rename when the read behind it fails, and Retry catches up", async t => {
   const { url, page } = await openApp(t);
@@ -389,7 +390,7 @@ test("a page shown from memory keeps its rename when the read behind it fails, a
   const name = page.getByRole("textbox", { name: "Group name" });
   await name.fill("Bills 2");
   fail();
-  await page.getByText("This page could not refresh.").waitFor();
+  await page.getByRole("button", { name: "Retry" }).waitFor();
   assert.equal(await name.inputValue(), "Bills 2");
   await page.getByRole("button", { name: "Retry" }).click();
   await page.locator(".bgroup", { hasText: "Travel" }).waitFor();
@@ -404,8 +405,10 @@ test("a page shown from memory moves to the new month when midnight passed since
     const response = await route.fetch();
     const next = await response.json() as Extract<ServerPage, { kind: "buckets" }>;
     next.month = next.range.current = next.range.last = next.view.summary.month = "2099-01";
+    next.budgets[0]!.name = next.budget.name = "House";
     await route.fulfill({ response, json: next });
   });
   await page.locator("#nav-buckets").click();
   await page.getByText("January 2099").first().waitFor();
+  assert.equal(await page.locator("#budget-label").innerText(), "House");
 });

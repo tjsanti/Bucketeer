@@ -74,6 +74,11 @@ test("a page read while a save is on its way is not kept", async t => {
   answerSave(Response.json({}));
   await saving;
   assert.equal(client.keptPage(path), undefined, "So does its answer, for pages read meanwhile.");
+
+  const again = await client.page(path);
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json({ error: { code: "name_taken", message: "Taken" } }, { status: 409 })));
+  await assert.rejects(client.archiveBucket("1"), { code: "name_taken" });
+  assert.equal(client.keptPage(path), again, "A refused save changed nothing.");
 });
 
 test("of two reads of a page the one asked for last is kept, and an abandoned one fails quietly", async t => {

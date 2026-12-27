@@ -31,8 +31,10 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
   }
 
   // Budget pages already read, to show at once while they are read again. Any write starts an empty map when it is sent
-  // and again when it is answered, so a read that overlaps one is kept only in a map nothing uses.
-  let pages = new Map<string, { at: number; order: number; page?: Page }>();
+  // and again when it is answered, so a read that overlaps one is kept only in a map nothing uses. A refused write
+  // changed nothing, so it puts the pages back.
+  type Kept = { at: number; order: number; page?: Page };
+  let pages = new Map<string, Kept>();
   let reads = 0;
   const kept = (path: string) => {
     const entry = pages.get(path);
@@ -49,20 +51,21 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
   }
 
   async function request<T>(path: string, init?: RequestInit, restoring = false, unwanted?: () => boolean): Promise<T> {
-    const wrote = () => { if (init?.method) pages = new Map(); };
     function unreachable(): never {
       if (!unwanted?.()) onDisconnect?.(path === "/health");
       throw new ApiError("unreachable", "Cannot reach the Bucketeer server. Check its address and whether it is running.");
     }
     const sent = marker;
-    wrote();
-    let response: Response;
+    const before = pages, during = init?.method ? pages = new Map<string, Kept>() : undefined;
+    let response: Response | undefined;
     try {
       const headers = new Headers(init?.headers);
       if (marker && init?.method) headers.set("x-bucketeer-restore", marker);
-      response = await fetch(new URL(path, base), { ...init, headers, signal: init?.signal ?? AbortSignal.timeout(5_000) }).finally(wrote);
+      response = await fetch(new URL(path, base), { ...init, headers, signal: init?.signal ?? AbortSignal.timeout(5_000) });
     } catch {
       unreachable();
+    } finally {
+      if (during) pages = pages === during && response && !response.ok ? before : new Map<string, Kept>();
     }
     checkRestored(sent, restoring);
     const received = response.headers.get("x-bucketeer-restore");
