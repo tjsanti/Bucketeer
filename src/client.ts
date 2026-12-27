@@ -30,17 +30,34 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     if (!restoring && sent && sent !== marker) throw new ApiError("restore_conflict", "Bucketeer was restored from a backup before this finished.");
   }
 
+  // Budget pages already read, to show at once while they are read again. Any write starts an empty map when it is sent
+  // and again when it is answered, so a read that overlaps one is kept only in a map nothing uses.
+  let pages = new Map<string, { at: number; page?: Page }>();
+  const kept = (path: string) => {
+    const entry = pages.get(path);
+    return entry && Date.now() - entry.at < 600_000 ? entry : undefined;
+  };
+  async function readPage(path: string, ahead = false): Promise<Page> {
+    const into = pages;
+    const page = await request<Page>(`/api/page${path}`, ahead ? { headers: { purpose: "prefetch" } } : undefined);
+    // What "/" shows depends on the last budget used, and Settings on more than writes from here.
+    if (path.startsWith("/budgets/")) into.set(path, { at: Date.now(), page });
+    return page;
+  }
+
   async function request<T>(path: string, init?: RequestInit, restoring = false): Promise<T> {
+    const wrote = () => { if (init?.method) pages = new Map(); };
     function unreachable(): never {
-      onDisconnect?.(path === "/health");
+      if (!new Headers(init?.headers).has("purpose")) onDisconnect?.(path === "/health");
       throw new ApiError("unreachable", "Cannot reach the Bucketeer server. Check its address and whether it is running.");
     }
     const sent = marker;
+    wrote();
     let response: Response;
     try {
       const headers = new Headers(init?.headers);
       if (marker && init?.method) headers.set("x-bucketeer-restore", marker);
-      response = await fetch(new URL(path, base), { ...init, headers, signal: init?.signal ?? AbortSignal.timeout(5_000) });
+      response = await fetch(new URL(path, base), { ...init, headers, signal: init?.signal ?? AbortSignal.timeout(5_000) }).finally(wrote);
     } catch {
       unreachable();
     }
@@ -148,7 +165,18 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     listBackups: () => request<BackupList>("/api/backups"),
     status: () => request<Health | { status: "upgrade_waiting" | "recovery"; reason: string }>("/health"),
     /** Everything the UI's page at `path` shows. */
-    page: (path: string) => request<Page>(`/api/page${path}`),
+    page: (path: string) => readPage(path),
+    /** The page as last read here, unless something was saved since. */
+    keptPage: (path: string) => kept(path)?.page,
+    keepPage: (path: string, page: Page) => { pages.set(path, { at: Date.now(), page }); },
+    forgetPage: (path: string) => { pages.delete(path); },
+    /** Reads a page likely to be opened next. A failure is silent: opening the page reads it again. */
+    readAhead(path: string) {
+      if (kept(path)) return;
+      const into = pages;
+      into.set(path, { at: Date.now() });
+      readPage(path, true).catch(() => { if (!into.get(path)?.page) into.delete(path); });
+    },
     listBudgets: () => request<Budget[]>("/api/budgets"),
     openBudget: (id: string) => request<Budget>(`/api/budgets/${encodeURIComponent(id)}`),
     createBudget: (input: BudgetNameInput) => request<Budget>("/api/budgets", {

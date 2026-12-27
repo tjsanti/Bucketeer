@@ -151,8 +151,8 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     }
     const last = /(?:^|; )bucketeer-budget=([^;]+)/.exec(request.headers.cookie ?? "")?.[1];
     const page = pagePath.exec(pathname.replace(/^\/api\/page(?=\/)/, ""));
-    // "/" opens the last budget shown.
-    if (page?.[2] && core.status === "ok" && core.listBudgets().some(({ id }) => id === page[2])) {
+    // "/" opens the last budget shown, not one only read ahead.
+    if (page?.[2] && request.headers.purpose !== "prefetch" && core.status === "ok" && core.listBudgets().some(({ id }) => id === page[2])) {
       response.setHeader("set-cookie", `bucketeer-budget=${page[2]}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly`);
     }
     if (page && !pathname.startsWith("/api/") && html && read) {

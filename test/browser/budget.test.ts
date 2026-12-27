@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { noHorizontalScroll, openApp, openContext, ready, seedBudget } from "./harness.js";
+import type { Page } from "playwright-core";
+import { createClient } from "../../src/client.js";
+import { eventually, noHorizontalScroll, openApp, openContext, ready, seedBudget } from "./harness.js";
 
 const accountsPath = /\/budgets\/([^/]+)\/accounts$/;
 
@@ -245,9 +247,89 @@ test("the HTML carries the page's data, names and all, and a later page needs on
   await ready(page);
   assert.equal(await page.locator("#budget-label").innerText(), name);
   assert.equal(page.url(), `${url}/budgets/${id}/accounts`, "A month outside the range leaves the URL.");
-  assert.deepEqual(reads, []);
-  await page.locator("#nav-buckets").click();
-  await page.getByRole("heading", { level: 1, name: "Buckets" }).waitFor();
-  assert.deepEqual(reads, [`/api/page/budgets/${id}/buckets`]);
+  await eventually(() => assert.deepEqual(reads, [`/api/page/budgets/${id}/buckets`], "Only the other tab is read, ahead of its tap."));
+  await page.locator("#settings").click();
+  await page.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+  assert.deepEqual(reads.slice(1), ["/api/page/settings"]);
   assert.deepEqual(pageErrors, []);
+});
+
+/** Holds page reads, as a phone's sleeping radio does, until the function it returns is called. */
+async function stall(page: Page): Promise<() => void> {
+  let resume = () => {};
+  const resumed = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/api/page/**", async route => {
+    await resumed;
+    await route.continue();
+  });
+  return resume;
+}
+
+test("tabs and budgets open while the connection is stalled, then show what changed", async t => {
+  const { url, page, pageErrors } = await openApp(t);
+  const first = await seedBudget(url, "Home"), second = await seedBudget(url, "Work");
+  const read = (path: string) => page.waitForResponse(response => response.url().endsWith(`/api/page${path}`));
+  const ahead = [read(`/budgets/${first}/accounts`), read(`/budgets/${second}/buckets`)];
+  await page.goto(`${url}/budgets/${first}/buckets`);
+  for (const response of await Promise.all(ahead)) await response.finished();
+  await ready(page);
+
+  const heading = (name: string) => page.getByRole("heading", { level: 1, name, exact: true }).waitFor({ timeout: 2_000 });
+  const label = page.locator("#budget-label");
+  let resume = await stall(page);
+  for (let round = 0; round < 3; round++) {
+    await page.locator("#nav-accounts").click();
+    await heading("Accounts");
+    await page.locator("#nav-buckets").click();
+    await heading("Buckets");
+  }
+  await page.locator("#budget-button").click();
+  await page.locator("#budget-list").getByRole("button", { name: "Work" }).click();
+  await eventually(async () => assert.equal(await label.innerText(), "Work"), 2_000);
+  await page.locator("#nav-buckets").click();
+  assert.equal(await page.locator("#main").evaluate(main => main.classList.contains("waiting")), false);
+
+  // Another device adds a group before the answers arrive.
+  await createClient(url).createGroup(second, { name: "Travel" });
+  resume();
+  await page.getByText("Travel").first().waitFor();
+  await ready(page);
+  assert.equal(await label.innerText(), "Work");
+
+  // A page never opened has to wait, and says so.
+  resume = await stall(page);
+  await page.locator("#settings").click();
+  await page.locator("#main.waiting").waitFor();
+  resume();
+  await heading("Settings");
+  assert.equal(await page.locator("#main.waiting").count(), 0);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("reading another budget ahead leaves the last-used budget, and a save discards what was read", async t => {
+  const { url, page } = await openApp(t);
+  const first = await seedBudget(url, "Home"), second = await seedBudget(url, "Work");
+  const ahead = page.waitForResponse(response => response.url().endsWith(`/api/page/budgets/${second}/accounts`));
+  await page.goto(`${url}/budgets/${first}/accounts`);
+  await (await ahead).finished();
+  await page.goto(url);
+  await ready(page);
+  assert.equal(page.url(), `${url}/budgets/${first}/buckets`);
+
+  await page.locator("#nav-accounts").click();
+  await ready(page);
+  await page.getByRole("button", { name: "Add account" }).first().click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Name").fill("Everyday");
+  await sheet.getByLabel(/starting balance/i).fill("100");
+  await sheet.getByRole("button", { name: "Add account" }).click();
+  await sheet.waitFor({ state: "detached" });
+  // Ready to assign is new, so the Buckets page read before the save must not appear.
+  const resume = await stall(page);
+  await page.locator("#nav-buckets").click();
+  await page.locator("#main.waiting").waitFor();
+  assert.equal(await page.getByRole("heading", { level: 1 }).innerText(), "Accounts");
+  resume();
+  await page.getByRole("heading", { level: 1, name: "Buckets" }).waitFor();
+  assert.match(await page.locator("#main").innerText(), /100/);
 });

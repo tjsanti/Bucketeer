@@ -220,16 +220,39 @@ function refreshBackupWarning() { reportFailure(readBackupWarning(), showProblem
 window.setInterval(refreshBackupWarning, 60000);
 window.addEventListener("focus", refreshBackupWarning);
 
+/** Reads a page shown from memory again, and redraws it if the server's answer differs. */
+async function confirmPage(path: string, shown: Page, stale: () => boolean): Promise<void> {
+  try {
+    const next = await client.page(path);
+    // A save made since has its own newer answer.
+    if (stale() || client.keptPage(path) !== next || JSON.stringify(next) === JSON.stringify(shown)) return;
+    if (next.kind === shown.kind && refreshInPlace) await new Promise(resolve => refreshInPlace?.(resolve));
+    else await route();
+  } catch (error) {
+    // The page stays, under the connection notice.
+    if (stale() || (error instanceof ApiError && error.code === "unreachable")) return;
+    client.forgetPage(path);
+    await route();
+  } finally {
+    if (!stale()) main.removeAttribute("aria-busy");
+  }
+}
+
 async function route(restored?: Shown<"settings"> | null): Promise<void> {
   connection.remove();
   refreshInPlace = undefined;
   const seq = ++routeSeq;
   const stale = () => seq !== routeSeq;
+  const here = window.location.pathname + window.location.search;
+  const kept = restored === undefined && !first ? client.keptPage(here) : undefined;
+  let ahead: string[] = [];
   main.setAttribute("aria-busy", "true");
+  main.classList.toggle("waiting", !kept);
   shell.hideSnack();
   try {
     if (restored === null) return showMessage("Backup restored", "Settings could not refresh. Reload to see the restored data.");
-    const page = restored ?? first?.page ?? await client.page(window.location.pathname + window.location.search);
+    const initial = first?.page;
+    const page = restored ?? initial ?? kept ?? await client.page(here);
     first = undefined;
     if (stale()) return;
     const { budgets } = page;
@@ -261,7 +284,11 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
     chosenMonth = month;
     const path = page.kind === "register" ? accountPath(budget.id, page.account.id) : sectionPath(budget.id, page.kind);
     const url = path + monthQuery(month);
-    if (url !== window.location.pathname + window.location.search) window.history.replaceState(null, "", url);
+    if (url !== here) window.history.replaceState(null, "", url);
+    if (page === initial) client.keepPage(url, page);
+    // The other tab and the other budgets, so opening one doesn't wait for the network.
+    ahead = [sectionPath(budget.id, "buckets"), sectionPath(budget.id, "accounts"),
+      ...budgets.filter(({ id }) => id !== budget.id).map(({ id }) => sectionPath(id, page.section))].map(next => next + monthQuery(month));
     // A refresh reads the same month, even if the current month has changed since.
     const target = `${path}?month=${month}`;
     const reread = <K extends Page["kind"]>() => client.page(target) as Promise<Shown<K>>;
@@ -436,8 +463,11 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
     } else showMessage("Could not load", messageOf(error));
   } finally {
     if (!stale()) {
-      main.removeAttribute("aria-busy");
+      main.classList.remove("waiting");
+      if (kept) reportFailure(confirmPage(here, kept, stale), showProblem);
+      else main.removeAttribute("aria-busy");
       refreshBackupWarning();
+      for (const path of ahead) client.readAhead(path);
     }
   }
 }

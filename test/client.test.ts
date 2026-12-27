@@ -59,3 +59,19 @@ test("a save whose second read fails after a restore is refused", async t => {
   await slow;
   assert.equal(answers.length, 0);
 });
+
+test("a page read while a save is on its way is not kept", async t => {
+  let answerSave!: (answer: Response) => void;
+  const save = new Promise<Response>(resolve => { answerSave = resolve; });
+  t.mock.method(globalThis, "fetch", (_url: URL, init: RequestInit) => init.method ? save : Promise.resolve(Response.json({ kind: "buckets" })));
+  const client = createClient("https://example.test");
+  const path = "/budgets/1/buckets";
+  const page = await client.page(path);
+  assert.equal(client.keptPage(path), page);
+  const saving = client.archiveBucket("1");
+  assert.equal(client.keptPage(path), undefined, "Sending a save discards the pages read before it.");
+  await client.page(path);
+  answerSave(Response.json({}));
+  await saving;
+  assert.equal(client.keptPage(path), undefined, "So does its answer, for pages read meanwhile.");
+});
