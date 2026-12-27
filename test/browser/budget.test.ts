@@ -447,3 +447,31 @@ test("a read behind the page that fails after a save went through says nothing",
   await ready(page);
   assert.equal(await page.getByRole("button", { name: "Retry" }).count(), 0);
 });
+
+for (const known of [true, false]) test(`a save still on its way from the page before reaches ${known ? "a page shown from memory" : "a page read before it lands"}`, async t => {
+  const { url, page } = await openApp(t);
+  const id = await seedBudget(url, "Home");
+  const client = createClient(url);
+  const account = await client.createAccount(id, { name: "Everyday", type: "checking", startingBalance: 100_000 });
+  await client.addTransaction(account.id, { amount: 20_000, category: { kind: "income" }, payee: "Pay" });
+  await page.goto(`${url}/budgets/${id}/accounts/${account.id}`);
+  await ready(page);
+  let save = () => {};
+  const saving = new Promise<void>(resolve => { save = resolve; });
+  await page.route("**/api/transactions/*", async route => {
+    if (route.request().method() === "PATCH") await saving;
+    await route.continue();
+  });
+  const sent = page.waitForRequest(request => request.method() === "PATCH");
+  await page.locator(".rrow", { hasText: "Pay" }).getByRole("checkbox", { name: "Cleared" }).click();
+  await sent;
+  const read = page.waitForResponse(response => response.url().endsWith(`/api/page/budgets/${id}/accounts`));
+  if (known) {
+    await page.locator("#nav-buckets").click();
+    await (await read).finished();
+  }
+  await page.locator("#nav-accounts").click();
+  await page.getByText("Uncleared 1").first().waitFor();
+  save();
+  await page.getByText("Uncleared 0").first().waitFor({ timeout: 5_000 });
+});

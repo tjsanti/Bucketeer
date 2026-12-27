@@ -36,6 +36,8 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
   let reads = 0;
   // Writes that went through, or may have.
   let written = 0;
+  // Settles with every write now on its way.
+  let writing: Promise<unknown> | undefined;
   const kept = (path: string) => {
     const entry = pages.get(path);
     return entry && Date.now() - entry.at < 600_000 ? entry : undefined;
@@ -57,7 +59,12 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     }
     const sent = marker;
     const writes = init?.method && !path.endsWith("/preview");
-    if (writes) pages = new Map();
+    let settle = () => {};
+    if (writes) {
+      pages = new Map();
+      const all = writing = Promise.all([writing, new Promise<void>(resolve => { settle = resolve; })])
+        .then(() => { if (writing === all) writing = undefined; });
+    }
     let response: Response | undefined;
     try {
       const headers = new Headers(init?.headers);
@@ -69,6 +76,7 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
       if (writes) {
         pages = new Map();
         if (!response || response.ok) written++;
+        settle();
       }
     }
     checkRestored(sent, restoring);
@@ -177,6 +185,7 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     /** Everything the UI's page at `path` shows. */
     page: (path: string, unwanted?: () => boolean) => readPage(path, unwanted),
     written: () => written,
+    writing: () => writing,
     /** The page as last read here, unless a write was sent since. */
     keptPage: (path: string) => kept(path)?.page,
     keepPage: (path: string, page: Page) => { pages.set(path, { at: Date.now(), order: ++reads, page }); },

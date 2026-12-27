@@ -224,10 +224,11 @@ window.addEventListener("focus", refreshBackupWarning);
 let typed = false;
 main.addEventListener("input", () => { typed = true; });
 
-/** Reads a page shown from memory again. If the answer differs it redraws the page, or offers to when the page is in use. */
-async function confirmPage(path: string, shown: Page, stale: () => boolean): Promise<void> {
+/** Reads a page again once the saves in `before`, sent from an earlier page, have settled. If the answer differs it redraws the page, or offers to when the page is in use. */
+async function confirmPage(path: string, shown: Page, stale: () => boolean, before?: Promise<unknown>): Promise<void> {
+  await before;
   const written = client.written();
-  // A save made meanwhile refreshes the page itself.
+  // A save made from this page meanwhile refreshes the page itself.
   const done = () => stale() || client.written() !== written;
   try {
     let next: Page;
@@ -258,6 +259,9 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
   const stale = () => seq !== routeSeq;
   const here = window.location.pathname + window.location.search;
   const kept = restored === undefined && !first ? client.keptPage(here) : undefined;
+  // A save still on its way from the page before can change this one.
+  const before = client.writing();
+  let again = kept && { path: here, page: kept };
   let ahead: string[] = [];
   main.setAttribute("aria-busy", "true");
   main.classList.toggle("waiting", !kept);
@@ -300,6 +304,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
     const url = path + monthQuery(month);
     if (url !== here) window.history.replaceState(null, "", url);
     if (page === initial) client.keepPage(url, page);
+    if (before) again = { path: url, page };
     // The other tab and the other budgets, so opening one doesn't wait for the network.
     ahead = [sectionPath(budget.id, "buckets"), sectionPath(budget.id, "accounts"),
       ...budgets.filter(({ id }) => id !== budget.id).map(({ id }) => sectionPath(id, page.section))].map(next => next + monthQuery(month));
@@ -478,8 +483,8 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
   } finally {
     if (!stale()) {
       main.classList.remove("waiting");
-      if (kept) reportFailure(confirmPage(here, kept, stale), showProblem);
-      else main.removeAttribute("aria-busy");
+      if (!kept) main.removeAttribute("aria-busy");
+      if (again) reportFailure(confirmPage(again.path, again.page, stale, before), showProblem);
       refreshBackupWarning();
       for (const path of ahead) client.readAhead(path);
     }
