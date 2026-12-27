@@ -178,3 +178,31 @@ test("Retry refreshes backups without replacing an unfinished schedule", async t
   await retry.waitFor({ state: "hidden" });
   assert.equal(await daily.inputValue(), "13");
 });
+
+test("a slow Retry cannot replace a newer backup", async t => {
+  const { page, url } = await openApp(t);
+  await page.goto(`${url}/settings`);
+  await ready(page);
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  let read = () => {};
+  const stale = new Promise<void>(resolve => { read = resolve; });
+  await page.route("**/api/backups", async route => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    read();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await page.getByRole("button", { name: "Retry" }).click();
+  await stale;
+  await page.getByRole("button", { name: "Back up now" }).click();
+  const manual = page.getByText("Manual", { exact: true });
+  await manual.waitFor();
+  const retried = page.waitForResponse(response => response.url().endsWith("/api/backups"));
+  answer();
+  await (await retried).finished();
+  await page.waitForTimeout(200);
+  assert.ok(await manual.isVisible());
+});

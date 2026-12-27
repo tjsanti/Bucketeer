@@ -84,7 +84,10 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
     list.replaceChildren(...backupRows(client, backups, note, "settings", deleteButton, restored));
   }
 
+  // A save's page replaces any read still on its way, even one that finishes later.
+  let revision = 0;
   function showSaved(page: Refreshed<"settings">) {
+    revision++;
     if (page) {
       try {
         render(page.backups);
@@ -124,7 +127,9 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
   return {
     root,
     async refresh() {
+      const version = revision;
       const [next, schedule] = await Promise.all([client.listBackups(), client.backupSettings()]);
+      if (version !== revision) return;
       settings = schedule;
       render(next);
     },

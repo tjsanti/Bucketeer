@@ -25,6 +25,11 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
   const base = new URL(baseUrl);
   if (base.protocol !== "http:" && base.protocol !== "https:") throw new Error("Server URL must use HTTP or HTTPS.");
 
+  // A restore in this tab replaced the data an earlier request describes, so neither its answer nor an Undo made from it applies now.
+  function checkRestored(sent: string | null, restoring: boolean) {
+    if (!restoring && sent && sent !== marker) throw new ApiError("restore_conflict", "Bucketeer was restored from a backup before this finished.");
+  }
+
   async function request<T>(path: string, init?: RequestInit, restoring = false): Promise<T> {
     function unreachable(): never {
       onDisconnect?.(path === "/health");
@@ -39,11 +44,7 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     } catch {
       unreachable();
     }
-    // A restore in this tab replaced the data this answer describes, so neither it nor an Undo made from it applies now.
-    function checkRestored() {
-      if (!restoring && sent && sent !== marker) throw new ApiError("restore_conflict", "Bucketeer was restored from a backup before this finished.");
-    }
-    checkRestored();
+    checkRestored(sent, restoring);
     const received = response.headers.get("x-bucketeer-restore");
     const changed = received && marker && received !== marker && !(restoring && response.ok);
     if (changed) onReload?.(received.startsWith("restore-") && marker !== "upgrade_waiting");
@@ -57,7 +58,7 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
       if (response.status === 503) unreachable();
       throw new ApiError("invalid_response", "Server returned an invalid JSON response.");
     }
-    checkRestored();
+    checkRestored(sent, restoring);
     if (!response.ok) {
       const error = (body as { error?: { code?: string; message?: string; field?: string } } | null)?.error;
       // A gateway can return JSON too. Keep Bucketeer's own structured startup errors.
@@ -90,17 +91,15 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
       const headers = new Headers(init.headers);
       if (path) headers.set("x-bucketeer-page", path);
       type Result = [P] extends [undefined] ? T : (T extends void ? object : T) & { page: P };
-      const before = saves;
+      const before = saves, sent = marker;
       const result = await request<Result>(url, { ...init, headers }, restoring);
       if (!path) return result;
       // Answers to overlapping saves can arrive out of order, so only a fresh read is sure to show them all.
       let page: unknown;
       for (let seen = before + 1, now = ++saves; now !== seen; now = saves) {
         seen = now;
-        page = await request(`/api/page${path}`).catch((error: unknown) => {
-          if (error instanceof ApiError && error.code === "restore_conflict") throw error;
-          return null;
-        });
+        page = await request(`/api/page${path}`).catch(() => null);
+        checkRestored(sent, restoring);
       }
       return page === undefined ? result : { ...result, page };
     }

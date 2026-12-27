@@ -37,3 +37,25 @@ test("an answer whose body arrives after a restore is refused", async t => {
   finish();
   await slow;
 });
+
+test("a save whose second read fails after a restore is refused", async t => {
+  const page = (marker: string) => Response.json({ page: null }, { headers: { "x-bucketeer-restore": marker } });
+  let answerFirst!: (answer: Response) => void, failRead!: (error: Error) => void;
+  const answers = [
+    new Promise<Response>(resolve => { answerFirst = resolve; }),
+    Promise.resolve(page("restore-1")),
+    new Promise<Response>((_, reject) => { failRead = reject; }),
+    Promise.resolve(page("restore-2")),
+  ];
+  t.mock.method(globalThis, "fetch", () => answers.shift());
+  const client = createClient("https://example.test", undefined, undefined, "restore-1");
+  const updates = client.bucketUpdates("/budgets/1/buckets");
+  const slow = assert.rejects(updates.archiveBucket("1"), { code: "restore_conflict" });
+  await updates.archiveBucket("2");
+  answerFirst(page("restore-1"));
+  await new Promise(resolve => setImmediate(resolve));
+  await client.backupUpdates.restoreBackup("copy");
+  failRead(new Error("offline"));
+  await slow;
+  assert.equal(answers.length, 0);
+});
