@@ -83,6 +83,8 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
       body = await response.json();
     } catch {
       if (response.status === 503) unreachable();
+      // The write may have gone through, and the page that sent it may be gone.
+      if (writes) onDisconnect?.(false);
       throw new ApiError("invalid_response", "Server returned an invalid JSON response.");
     }
     checkRestored(sent, restoring);
@@ -112,18 +114,17 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
   }
   const transaction = (id: string) => `/api/transactions/${encodeURIComponent(id)}`;
 
-  let saves = 0;
   function updates<P = undefined>(path?: string) {
     async function write<T>(url: string, init: RequestInit, restoring = false) {
       const headers = new Headers(init.headers);
       if (path) headers.set("x-bucketeer-page", path);
       type Result = [P] extends [undefined] ? T : (T extends void ? object : T) & { page: P };
-      const before = saves, sent = marker;
+      const before = written, sent = marker;
       const result = await request<Result>(url, { ...init, headers }, restoring);
       if (!path) return result;
       // Answers to overlapping saves can arrive out of order, so only a fresh read is sure to show them all.
       let page: unknown;
-      for (let seen = before + 1, now = ++saves; now !== seen; now = saves) {
+      for (let seen = before + 1, now = written; now !== seen; now = written) {
         seen = now;
         page = await request(`/api/page${path}`).catch(() => null);
         checkRestored(sent, restoring);

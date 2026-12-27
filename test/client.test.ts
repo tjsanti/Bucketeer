@@ -105,3 +105,28 @@ test("of two reads of a page the one asked for last is kept, and an abandoned on
   await abandoned;
   assert.equal(disconnect.mock.callCount(), 0);
 });
+
+test("a save's page is read again when a transaction landed meanwhile, and a write whose answer is cut off reports the connection", async t => {
+  let answerRename!: (answer: Response) => void;
+  const rename = new Promise<Response>(resolve => { answerRename = resolve; });
+  const reads: string[] = [];
+  let edit = "{}";
+  t.mock.method(globalThis, "fetch", (url: URL, init: RequestInit) => {
+    if (url.pathname.startsWith("/api/accounts/")) return rename;
+    if (init.method) return Promise.resolve(new Response(edit));
+    reads.push(url.pathname);
+    return Promise.resolve(Response.json("fresh"));
+  });
+  const disconnect = t.mock.fn();
+  const client = createClient("https://example.test", undefined, disconnect);
+  const renaming = client.accountUpdates("/budgets/1/accounts").editAccount("1", { name: "Everyday" });
+  await client.editTransaction("1", { amount: 1 });
+  answerRename(Response.json({ page: "old" }));
+  assert.equal((await renaming).page, "fresh");
+  assert.deepEqual(reads, ["/api/page/budgets/1/accounts"]);
+
+  assert.equal(disconnect.mock.callCount(), 0);
+  edit = "{";
+  await assert.rejects(client.editTransaction("1", { amount: 1 }), { code: "invalid_response" });
+  assert.equal(disconnect.mock.callCount(), 1);
+});
