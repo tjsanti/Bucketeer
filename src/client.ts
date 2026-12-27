@@ -30,6 +30,7 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
       onDisconnect?.(path === "/health");
       throw new ApiError("unreachable", "Cannot reach the Bucketeer server. Check its address and whether it is running.");
     }
+    const sent = marker;
     let response: Response;
     try {
       const headers = new Headers(init?.headers);
@@ -38,6 +39,8 @@ export function createClient(baseUrl: string, onReload?: (restored: boolean) => 
     } catch {
       unreachable();
     }
+    // A restore in this tab replaced the data this answer describes, so neither it nor an Undo made from it applies now.
+    if (sent && sent !== marker) throw new ApiError("restore_conflict", "Bucketeer was restored from a backup before this finished.");
     const received = response.headers.get("x-bucketeer-restore");
     const changed = received && marker && received !== marker && !(restoring && response.ok);
     if (changed) onReload?.(received.startsWith("restore-") && marker !== "upgrade_waiting");

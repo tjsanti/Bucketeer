@@ -340,6 +340,8 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
       return;
     }
 
+    // A save's page replaces any read still on its way, even one that finishes later.
+    let revision = 0;
     let activity: HTMLElement | null = null;
     function showRecent(root: HTMLElement, { recent, accounts, table }: Shown<"accounts" | "buckets">) {
       activity?.remove();
@@ -356,8 +358,9 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
         snack: shell.showSnack,
         announce: shell.announce,
         async reload(reconnecting, saved) {
+          const version = saved === undefined ? revision : ++revision;
           const next = saved === undefined ? await reread<"buckets">() : saved;
-          if (!next || stale()) throw new Error("This page has changed.");
+          if (!next || stale() || version !== revision) throw new Error("This page has changed.");
           try {
             shell.setAccounts(next.accounts);
             showRecent(buckets.root, next);
@@ -387,6 +390,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
       snack: shell.showSnack,
       navigate: (target) => reportFailure(navigate(target), showProblem),
       refresh(next) {
+        revision++;
         if (refreshAccounts(next)) connection.remove();
         else if (!stale()) accounts.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
       },
@@ -405,7 +409,10 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
       }
     }
     accounts.render(page.accounts, page.balances);
-    refreshInPlace = checked => reportFailure(reread<"accounts">().then(refreshAccounts).then(checked), () => checked(false));
+    refreshInPlace = checked => {
+      const version = revision;
+      reportFailure(reread<"accounts">().then(next => checked(version === revision && refreshAccounts(next))), () => checked(false));
+    };
     showRecent(accounts.root, page);
     main.replaceChildren(accounts.root);
     restoreMonthFocus(header);
