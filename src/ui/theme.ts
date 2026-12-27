@@ -1,4 +1,4 @@
-// Theme choice. Loaded as a classic script in <head>, after the stylesheet, so a
+// Theme choice. Runs first in the script main.ts loads in <head>, so a
 // saved choice applies before first paint. With no saved choice the page
 // follows prefers-color-scheme through CSS alone; this only adds the override.
 (() => {

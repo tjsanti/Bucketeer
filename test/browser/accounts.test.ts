@@ -238,17 +238,14 @@ test("a change that saved is not lost when the list cannot refresh", { timeout: 
   const app = await openApp(t);
   const { page } = app;
   const budgetId = await openAccounts(app);
-  let failList = false;
-  await page.route("**/api/budgets/*/accounts", async (route) => {
-    if (failList && route.request().method() === "GET") await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Down." } } });
-    else await route.continue();
-  });
-  failList = true;
+  await page.route("**/api/budgets/*/accounts", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), page: null } });
+  }, { times: 1 });
   await addAccount(page, { name: "Checking", type: "Checking", amount: "5" });
   assert.match(await page.locator(".page > .note").innerText(), /saved, but the accounts could not refresh/);
   const stored = (await (await fetch(`${app.url}/api/budgets/${budgetId}/accounts`)).json()) as unknown[];
   assert.equal(stored.length, 1);
-  failList = false;
   await page.reload();
   await ready(page);
   assert.equal(await page.locator("tbody tr").count(), 1);
@@ -259,12 +256,10 @@ test("a change that saved says so when the list it read cannot be drawn, and the
   const app = await openApp(t);
   const { page } = app;
   const budgetId = await openAccounts(app);
-  let undrawable = false;
-  await page.route("**/api/budgets/*/accounts", async (route) => {
-    if (undrawable && route.request().method() === "GET") await route.fulfill({ status: 200, json: {} });
-    else await route.continue();
-  });
-  undrawable = true;
+  await page.route("**/api/budgets/*/accounts", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), page: {} } });
+  }, { times: 1 });
   await addAccount(page, { name: "Checking", type: "Checking", amount: "5" });
   assert.equal(compact(await page.locator(".page > .note").innerText()), "Your change was saved, but the accounts could not refresh. Reload to see it.");
   const stored = (await (await fetch(`${app.url}/api/budgets/${budgetId}/accounts`)).json()) as unknown[];
@@ -480,5 +475,44 @@ for (const section of ["accounts", "buckets"]) {
     assert.equal(response.status, 201);
     await page.getByRole("button", { name: "Retry" }).click();
     await page.getByRole("table", { name: "Recent activity" }).getByText("New deposit").waitFor({ timeout: 3000 });
+  });
+}
+
+for (const section of ["accounts", "buckets"]) {
+  test(`a slow Retry on ${section} cannot replace a newer save`, async t => {
+    const { page, url } = await openApp(t);
+    const id = await seedBudget(url, "Household");
+    await page.goto(`${url}/budgets/${id}/${section}`);
+    await ready(page);
+    let answer = () => {};
+    const held = new Promise<void>(resolve => { answer = resolve; });
+    let read = () => {};
+    const stale = new Promise<void>(resolve => { read = resolve; });
+    await page.route("**/api/page/**", async route => {
+      const response = await route.fetch();
+      read();
+      await held;
+      await route.fulfill({ response });
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    const retried = page.waitForResponse("**/api/page/**");
+    await page.getByRole("button", { name: "Retry" }).click();
+    await stale;
+    if (section === "accounts") await addAccount(page, { name: "Checking", amount: "10" });
+    else {
+      await page.locator("#main").getByRole("button", { name: "Add bucket", exact: true }).first().click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("Name", { exact: true }).fill("Checking");
+      await dialog.getByLabel("New group name").fill("Everyday");
+      await dialog.getByRole("radio", { name: "Plain" }).click();
+      await dialog.getByRole("button", { name: "Add bucket" }).click();
+      await dialog.waitFor({ state: "detached" });
+    }
+    const saved = page.locator("#main").getByText("Checking", { exact: true }).first();
+    await saved.waitFor();
+    answer();
+    await (await retried).finished();
+    await page.waitForTimeout(200);
+    assert.ok(await saved.isVisible());
   });
 }

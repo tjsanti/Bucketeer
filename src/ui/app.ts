@@ -7,17 +7,21 @@
 // The Accounts and Buckets pages take ?month=YYYY-MM (absent for the current month); in-app links keep the chosen month.
 import { startupScreen } from "./startup.js";
 import { ApiError, createClient } from "../client.js";
-import type { Account, BucketTable, Budget, MonthRange, RegisterSnapshot, Transaction } from "../core/index.js";
+import type { Budget, MonthRange, RegisterSnapshot } from "../core/index.js";
+import type { Page } from "../page.js";
 import { createAccountsPage } from "./accounts.js";
 import { createBucketsPage } from "./buckets.js";
 import { byId, el, icon, messageOf, reportFailure, setNote } from "./dom.js";
 import { createMonthHeader } from "./month-header.js";
 import { createRegisterPage } from "./register.js";
-import { RECENT_LIMIT, recentActivity } from "./recent-activity.js";
+import { recentActivity } from "./recent-activity.js";
 import { settingsPage } from "./settings.js";
 import { field, openSheet, textInput } from "./sheet.js";
-import { accountsPath, createShell, sectionPath } from "./shell.js";
-import type { Section } from "./shell.js";
+import { accountPath, accountsPath, createShell, sectionPath } from "./shell.js";
+
+// The HTML brings the first page's data, so only later pages and refreshes ask for it.
+const pageData = document.getElementById("page-data")?.textContent;
+let first = pageData ? JSON.parse(pageData) as { marker: string; page: Page } : undefined;
 
 let reloading = false;
 const client = createClient(window.location.origin, (restored) => {
@@ -28,9 +32,9 @@ const client = createClient(window.location.origin, (restored) => {
   document.body.append(notice);
   notice.showModal();
   window.setTimeout(() => window.location.reload(), 2000);
-}, disconnected);
+}, disconnected, first?.marker);
+type Shown<K extends Page["kind"]> = Extract<Page, { kind: K }>;
 const main = byId("main");
-const budgetKey = "bucketeer-budget";
 let routeSeq = 0;
 let current: Budget | undefined;
 // The month chosen on a month header and the server's current month, kept while moving between pages.
@@ -39,41 +43,12 @@ let thisMonth: string | undefined;
 // The header control that chose the month, refocused once the new month has drawn.
 let monthFocus: "previous" | "next" | "picker" | undefined;
 
-function lastUsedBudget(): string | undefined {
-  try {
-    return window.localStorage.getItem(budgetKey) ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function rememberBudget(id: string): void {
-  try {
-    window.localStorage.setItem(budgetKey, id);
-  } catch {
-    // Storage can be unavailable (private mode, blocked site data); the route still works.
-  }
-}
-
 const shell = createShell({
   navigate: (path) => reportFailure(navigate(path), showProblem),
   newBudget: () => openBudgetSheet(),
   renameBudget: () => { if (current) openBudgetSheet(current); },
   undoFailed: showProblem,
 });
-
-interface Side {
-  accounts: Account[];
-}
-
-/** The sidebar's figures: every account. Ready to assign lives in the Buckets page's summary strip. */
-async function loadSide(budgetId: string): Promise<Side> {
-  return { accounts: await client.listAccounts(budgetId) };
-}
-
-function showSide(side: Side | null): void {
-  shell.setAccounts(side?.accounts ?? null);
-}
 
 /** The query that carries the chosen month, or "" for the current month. */
 const monthQuery = (month: string | undefined) => month && month !== thisMonth ? `?month=${month}` : "";
@@ -83,17 +58,6 @@ async function navigate(path: string): Promise<void> {
   const target = path === "/settings" || path.includes("?") ? path : `${path}${monthQuery(chosenMonth)}`;
   if (target !== window.location.pathname + window.location.search) window.history.pushState(null, "", target);
   await route();
-}
-
-/** The URL's month if it is inside the range, else the current month; a bad one is dropped from the URL. */
-function monthFromUrl(range: MonthRange): string {
-  const current = range.current;
-  thisMonth = current;
-  const requested = new URLSearchParams(window.location.search).get("month");
-  const valid = requested !== null && /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) && requested >= range.first && requested <= range.last;
-  if (requested !== null && (!valid || requested === current)) window.history.replaceState(null, "", window.location.pathname);
-  chosenMonth = valid ? requested : current;
-  return chosenMonth;
 }
 
 function monthHeader(range: MonthRange, month: string) {
@@ -256,91 +220,108 @@ function refreshBackupWarning() { reportFailure(readBackupWarning(), showProblem
 window.setInterval(refreshBackupWarning, 60000);
 window.addEventListener("focus", refreshBackupWarning);
 
-async function route(): Promise<void> {
+// Whether anything was typed in the page since it was drawn.
+let typed = false;
+main.addEventListener("input", () => { typed = true; });
+
+// Reads the page shown again. A page left behind calls it when a save or Undo of its own lands late.
+let recheck = () => {};
+
+/** Reads a page again behind the one shown. If the answer differs it redraws the page, or offers to when the page is in use. */
+async function confirmPage(path: string, shown: Page, stale: () => boolean): Promise<void> {
+  const written = client.written();
+  // A save made meanwhile refreshes the page itself, or calls recheck.
+  const done = () => stale() || client.written() !== written;
+  try {
+    let next: Page;
+    // One still on its way, or refused, doesn't.
+    do next = await client.page(path, done);
+    while (!done() && client.keptPage(path) !== next);
+    if (done() || JSON.stringify(next) === JSON.stringify(shown)) return;
+    if (!typed && !document.querySelector("dialog[open]") && !main.querySelector(":focus")) return await route(undefined, next);
+  } catch (error) {
+    if (done()) return;
+    const code = error instanceof ApiError ? error.code : "";
+    if (code === "recovery" || code === "upgrade_waiting") {
+      client.forgetPage(path);
+      return await route();
+    }
+    if (code === "unreachable") return;
+  } finally {
+    if (!stale()) main.removeAttribute("aria-busy");
+  }
+  disconnected();
+  connectionMessage.textContent = "This page may be out of date. Retry to refresh it.";
+}
+
+/** Draws the page at the URL: `redraw`, when it was just read, or one shown from memory and read again behind, or else a new read. */
+async function route(restored?: Shown<"settings"> | null, redraw?: Page): Promise<void> {
   connection.remove();
   refreshInPlace = undefined;
   const seq = ++routeSeq;
   const stale = () => seq !== routeSeq;
+  const here = window.location.pathname + window.location.search;
+  const kept = restored === undefined && !first && !redraw ? client.keptPage(here) : undefined;
+  let drawn = kept && { path: here, page: kept };
+  let missed = !!kept;
+  recheck = () => { missed = true; };
+  let ahead: string[] = [];
   main.setAttribute("aria-busy", "true");
-  shell.hideSnack();
-  const path = window.location.pathname.replace(/\/+$/, "") || "/";
-
+  main.classList.toggle("waiting", !kept);
+  if (!redraw) shell.hideSnack();
   try {
-    const budgets = await client.listBudgets();
+    if (restored === null) return showMessage("Backup restored", "Settings could not refresh. Reload to see the restored data.");
+    const initial = first?.page;
+    const page = restored ?? initial ?? redraw ?? kept ?? await client.page(here, stale);
+    first = undefined;
     if (stale()) return;
-    if (path === "/settings") {
-      current = undefined;
-      shell.setBudgets(budgets, undefined);
-      showSide(null);
-      const [state, settings] = await Promise.all([client.listBackups(), client.backupSettings()]);
-      if (stale()) return;
-      const page = settingsPage(client, state, settings, refreshBackupWarning);
-      main.replaceChildren(page.root);
-      refreshInPlace = checked => reportFailure(page.refresh().then(() => checked(true)), () => checked(false));
+    typed = false;
+    const { budgets } = page;
+    current = "budget" in page ? page.budget : undefined;
+    shell.setBudgets(budgets, current);
+    shell.setAccounts("accounts" in page ? page.accounts : null);
+    if (page.kind === "settings") {
+      const settings = settingsPage(client, page.backups, page.settings, refreshBackupWarning, route);
+      main.replaceChildren(settings.root);
+      refreshInPlace = checked => reportFailure(settings.refresh().then(() => checked(true)), () => checked(false));
       document.title = "Settings · Bucketeer";
       return;
     }
     if (budgets.length === 0) {
-      current = undefined;
-      shell.setBudgets(budgets, undefined);
-      showSide(null);
-      if (path !== "/") window.history.replaceState(null, "", "/");
+      if (window.location.pathname !== "/") window.history.replaceState(null, "", "/");
       showFirstRun();
       return;
     }
-
-    let id: string | undefined;
-    let section: Section = path === "/" ? "buckets" : "accounts";
-    let accountId: string | undefined;
-    const match = /^\/budgets\/([^/]+)\/(?:(buckets)|accounts(?:\/([^/]+))?)$/.exec(path);
-    if (match) {
-      section = match[2] ? "buckets" : "accounts";
-      try {
-        id = decodeURIComponent(match[1]!);
-        if (match[3] !== undefined) accountId = decodeURIComponent(match[3]);
-      } catch {
-        id = "";
-      }
-    }
-    if (id === undefined) {
-      const target = budgets.find((budget) => budget.id === lastUsedBudget()) ?? budgets[0]!;
-      window.history.replaceState(null, "", sectionPath(target.id, section) + window.location.search);
-      id = target.id;
-    }
-    current = budgets.find((budget) => budget.id === id);
-    shell.setBudgets(budgets, current);
-    shell.setSection(section);
-    if (!current) {
-      showSide(null);
-      showMessage("Budget not found", "That budget does not exist.", false);
+    shell.setSection(page.section);
+    if (page.kind === "missing") {
+      if (current) showMessage("Account not found", "That account does not exist in this budget.", false);
+      else showMessage("Budget not found", "That budget does not exist.", false);
       return;
     }
-    const budget = current;
-    rememberBudget(budget.id);
 
-    if (accountId !== undefined) {
-      const side = await loadSide(budget.id);
-      if (stale()) return;
-      showSide(side);
-      const account = side.accounts.find((candidate) => candidate.id === accountId);
-      if (!account) {
-        showMessage("Account not found", "That account does not exist in this budget.", false);
-        return;
-      }
-      const range = await client.monthRange(budget.id);
-      if (stale()) return;
-      const month = monthFromUrl(range);
-      const load = async () => {
-        const [register, table, payees] = await Promise.all([client.accountMonth(account.id, month), client.listBucketTable(budget.id), client.payees(budget.id)]);
-        return { register, table, payees };
-      };
-      let data = await load();
-      if (stale()) return;
-      const header = monthHeader(range, month);
+    // The server chose the budget for "/" and replaced a bad month. The URL leaves out the current month.
+    const { budget, range, month } = page;
+    thisMonth = range.current;
+    chosenMonth = month;
+    const path = page.kind === "register" ? accountPath(budget.id, page.account.id) : sectionPath(budget.id, page.kind);
+    const url = path + monthQuery(month);
+    if (url !== here) window.history.replaceState(null, "", url);
+    if (page === initial) client.keepPage(url, page);
+    drawn = { path: url, page };
+    // The other tab and the other budgets, so opening one doesn't wait for the network.
+    ahead = [sectionPath(budget.id, "buckets"), sectionPath(budget.id, "accounts"),
+      ...budgets.filter(({ id }) => id !== budget.id).map(({ id }) => sectionPath(id, page.section))].map(next => next + monthQuery(month));
+    // A refresh reads the same month, even if the current month has changed since.
+    const target = `${path}?month=${month}`;
+    const reread = <K extends Page["kind"]>() => client.page(target, stale) as Promise<Shown<K>>;
+    const header = monthHeader(range, month);
+
+    if (page.kind === "register") {
+      let data: Shown<"register"> = page;
       let revision = 0;
-      const page = createRegisterPage({
+      const register = createRegisterPage({
         client,
-        account,
+        account: page.account,
         snack: shell.showSnack,
         monthHeader: header.root,
         month,
@@ -353,6 +334,7 @@ async function route(): Promise<void> {
 
       function refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void, conflict = false): boolean {
         if (stale()) {
+          recheck();
           checked?.(false);
           return false;
         }
@@ -361,12 +343,10 @@ async function route(): Promise<void> {
         const version = checked && !conflict ? revision : ++revision;
         const superseded = () => stale() || version !== revision;
         let logged = false;
-        function draw(accounts: Account[], next: typeof data): boolean {
-          const current = accounts.find((candidate) => candidate.id === accountId);
-          if (!current) return false;
+        function draw(next: typeof data): boolean {
           try {
-            page.render({ ...next, accounts, account: current }, !!checked);
-            showSide({ accounts });
+            register.render(next, !!checked);
+            shell.setAccounts(next.accounts);
             data = next;
             return true;
           } catch (error) {
@@ -376,137 +356,126 @@ async function route(): Promise<void> {
             return false;
           }
         }
-        const drawn = !!snapshot && draw(snapshot.accounts, { ...data, register: snapshot.register });
+        const account = snapshot?.accounts.find((candidate) => candidate.id === data.account.id);
+        const drawn = !!snapshot && !!account && draw({ ...data, ...snapshot, account });
 
         // Retry only reads. A newer write or route owns the screen, even if an old request finishes last.
         const delays = [1000, 3000, 8000];
         async function read(attempt: number): Promise<void> {
           if (superseded()) return checked?.(false);
-          const result = await Promise.all([loadSide(budget.id), load()]).catch(() => null);
+          const result = await reread<"register">().catch(() => null);
           if (superseded()) return checked?.(false);
-          const refreshed = !!result && draw(result[0].accounts, result[1]);
-          if (refreshed && checked && !await page.checkReconcile().catch(() => false)) return checked(false);
+          const refreshed = !!result && draw(result);
+          if (refreshed && checked && !await register.checkReconcile().catch(() => false)) return checked(false);
           if (superseded()) return checked?.(false);
           if (refreshed) {
-            page.refreshWarning("clear");
+            register.refreshWarning("clear");
             if (!checked) connection.remove();
             return checked?.(true);
           }
           if (checked) return checked(false);
-          if (attempt === 0) page.refreshWarning("retrying");
+          if (attempt === 0) register.refreshWarning("retrying");
           const delay = delays[attempt];
-          if (delay === undefined) page.refreshWarning("failed");
+          if (delay === undefined) register.refreshWarning("failed");
           else window.setTimeout(() => reportFailure(read(attempt + 1), showProblem), delay);
         }
         reportFailure(read(0), showProblem);
         return drawn;
       }
       refreshInPlace = checked => refresh(undefined, checked);
-      page.render({ account, accounts: side.accounts, ...data });
-      main.replaceChildren(page.root);
+      register.render(page);
+      main.replaceChildren(register.root);
       restoreMonthFocus(header);
-      document.title = `${account.name} · ${budget.name} · Bucketeer`;
+      document.title = `${page.account.name} · ${budget.name} · Bucketeer`;
       return;
     }
 
-    const loadRecent = () => client.recentTransactions(budget.id, RECENT_LIMIT);
+    // A save's page replaces any read still on its way, even one that finishes later.
+    let revision = 0;
     let activity: HTMLElement | null = null;
-    function showRecent(root: HTMLElement, options: { transactions: Transaction[]; accounts: Account[]; table: BucketTable }) {
+    function showRecent(root: HTMLElement, { recent, accounts, table }: Shown<"accounts" | "buckets">) {
       activity?.remove();
-      activity = recentActivity({ ...options, showAccount: section === "accounts" });
+      activity = recentActivity({ transactions: recent, accounts, table, showAccount: page.kind === "accounts" });
       if (activity) root.append(activity);
     }
 
-    if (section === "buckets") {
-      const [side, range, recent] = await Promise.all([loadSide(budget.id), client.monthRange(budget.id), loadRecent()]);
-      if (stale()) return;
-      const month = monthFromUrl(range);
-      const load = async () => {
-        const [table, view] = await Promise.all([client.listBucketTable(budget.id), client.bucketMonth(budget.id, month)]);
-        return { table, month: view };
-      };
-      const first = await load();
-      if (stale()) return;
-      const header = monthHeader(range, month);
-      const page = createBucketsPage({
-        client,
+    if (page.kind === "buckets") {
+      const buckets = createBucketsPage({
+        client: client.bucketUpdates(target),
         budget,
         monthHeader: header.root,
         thisMonth: range.current,
         snack: shell.showSnack,
         announce: shell.announce,
-        async reload(reconnecting) {
-          const [next, data, transactions] = await Promise.all([loadSide(budget.id), load(), reconnecting ? loadRecent() : undefined]);
-          if (stale()) throw new Error("This page has changed.");
+        async reload(reconnecting, saved) {
+          const version = saved === undefined ? revision : ++revision;
+          const next = saved === undefined ? await reread<"buckets">() : saved;
+          if (stale()) recheck();
+          if (!next || stale() || version !== revision) throw new Error("This page has changed.");
           try {
-            showSide(next);
-            if (transactions) showRecent(page.root, { transactions, accounts: next.accounts, table: data.table });
-            else connection.remove();
+            shell.setAccounts(next.accounts);
+            showRecent(buckets.root, next);
+            if (!reconnecting) connection.remove();
           } catch (error) {
             // A failure drawing what was read is a bug; the page reports it like a failed read.
             console.error(error);
             throw error;
           }
-          return data;
+          return { table: next.table, month: next.view };
         },
       });
-      showSide(side);
-      page.render(first);
-      refreshInPlace = checked => reportFailure(page.reconnect().then(checked), () => checked(false));
-      showRecent(page.root, { transactions: recent, accounts: side.accounts, table: first.table });
-      main.replaceChildren(page.root);
+      buckets.render({ table: page.table, month: page.view });
+      refreshInPlace = checked => reportFailure(buckets.reconnect().then(checked), () => checked(false));
+      showRecent(buckets.root, page);
+      main.replaceChildren(buckets.root);
       restoreMonthFocus(header);
       document.title = `Buckets · ${budget.name} · Bucketeer`;
       return;
     }
 
-    const [side, range] = await Promise.all([loadSide(budget.id), client.monthRange(budget.id)]);
-    if (stale()) return;
-    const month = monthFromUrl(range);
-    const [balances, recent, table] = await Promise.all([
-      client.accountBalances(budget.id, month), loadRecent(), client.listBucketTable(budget.id)]);
-    if (stale()) return;
-    const header = monthHeader(range, month);
-    const page = createAccountsPage({
-      client,
+    const accounts = createAccountsPage({
+      client: client.accountUpdates(target),
       budget,
       monthHeader: header.root,
       today: range.today,
       snack: shell.showSnack,
       navigate: (target) => reportFailure(navigate(target), showProblem),
-      async refresh() {
-        if (await refreshAccounts()) connection.remove();
-        else if (!stale()) page.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
+      refresh(next) {
+        revision++;
+        if (stale()) recheck();
+        else if (refreshAccounts(next)) connection.remove();
+        else accounts.note("Your change was saved, but the accounts could not refresh. Reload to see it.");
       },
     });
-    async function refreshAccounts(reconnecting = false): Promise<boolean> {
-      const result = await Promise.all([
-        loadSide(budget.id), client.accountBalances(budget.id, month),
-        reconnecting ? loadRecent() : undefined, reconnecting ? client.listBucketTable(budget.id) : undefined,
-      ]).catch(() => null);
-      if (!result || stale()) return false;
-      const [next, totals, transactions, nextTable] = result;
+    function refreshAccounts(next: Shown<"accounts"> | null): boolean {
+      if (!next || stale()) return false;
       try {
-        showSide(next);
-        page.render(next.accounts, totals);
-        if (transactions && nextTable) showRecent(page.root, { transactions, accounts: next.accounts, table: nextTable });
-        page.note(null);
+        shell.setAccounts(next.accounts);
+        accounts.render(next.accounts, next.balances);
+        showRecent(accounts.root, next);
+        accounts.note(null);
         return true;
       } catch (error) {
         console.error(error);
         return false;
       }
     }
-    showSide(side);
-    page.render(side.accounts, balances);
-    refreshInPlace = checked => reportFailure(refreshAccounts(true).then(checked), () => checked(false));
-    showRecent(page.root, { transactions: recent, accounts: side.accounts, table });
-    main.replaceChildren(page.root);
+    accounts.render(page.accounts, page.balances);
+    refreshInPlace = checked => {
+      const version = revision;
+      reportFailure(reread<"accounts">().then(next => checked(version === revision && refreshAccounts(next))), () => checked(false));
+    };
+    showRecent(accounts.root, page);
+    main.replaceChildren(accounts.root);
     restoreMonthFocus(header);
     document.title = `Accounts · ${budget.name} · Bucketeer`;
   } catch (error) {
     if (stale()) return;
-    showSide(null);
+    shell.setAccounts(null);
+    if (restored) {
+      console.error(error);
+      return showMessage("Backup restored", "Settings could not refresh. Reload to see the restored data.");
+    }
     if (error instanceof ApiError && (error.code === "recovery" || error.code === "upgrade_waiting")) {
       startupScreen(client, main, error.code, error.message);
       return;
@@ -519,8 +488,15 @@ async function route(): Promise<void> {
     } else showMessage("Could not load", messageOf(error));
   } finally {
     if (!stale()) {
-      main.removeAttribute("aria-busy");
+      main.classList.remove("waiting");
+      if (!kept) main.removeAttribute("aria-busy");
+      const shown = drawn;
+      if (shown) {
+        recheck = () => reportFailure(confirmPage(shown.path, shown.page, stale), showProblem);
+        if (missed) recheck();
+      }
       refreshBackupWarning();
+      for (const path of ahead) client.readAhead(path);
     }
   }
 }
@@ -536,4 +512,4 @@ window.addEventListener("popstate", () => {
   for (const sheet of document.querySelectorAll<HTMLDialogElement>("dialog.sheet[open]")) sheet.close();
   reportFailure(route(), showProblem);
 });
-await route();
+reportFailure(route(), showProblem);

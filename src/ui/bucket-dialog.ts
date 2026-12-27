@@ -3,7 +3,7 @@
 // turns what was typed into cents, offers goal months from this month on, and shows the server's message
 // beside the right field.
 import { ApiError } from "../client.js";
-import type { createClient } from "../client.js";
+import type { BucketUpdates, Refreshed } from "../client.js";
 import { BUCKET_COLOURS, leastUsedColour } from "../core/colours.js";
 import type { BucketColour } from "../core/colours.js";
 import type { Bucket, BucketEditInput, BucketTable, BucketType, Budget, NewBucketInput } from "../core/index.js";
@@ -15,7 +15,7 @@ import { dropdown, field, FieldError, moneyInput, openSheet, segmented, swatches
 import type { Sheet } from "./sheet.js";
 
 interface BucketDialogContext {
-  client: ReturnType<typeof createClient>;
+  client: BucketUpdates;
   budget: Budget;
   /** The server's current month, "YYYY-MM": the earliest goal month on offer. */
   thisMonth: string;
@@ -25,7 +25,7 @@ interface BucketDialogContext {
    * Reloads and redraws the page after a write that saved, then focuses the given bucket's row (or keeps
    * focus where it is). Never throws: a failed reload leaves a "saved, but could not refresh" note.
    */
-  refresh(focusBucketId?: string): Promise<boolean>;
+  refresh(page: Refreshed<"buckets">, focusBucketId?: string): Promise<boolean>;
   snack(message: string, undo: () => Promise<void>): void;
 }
 
@@ -156,7 +156,7 @@ export function openBucketDialog(ctx: BucketDialogContext, options: { bucket?: B
         const input: NewBucketInput = { name: nameInput.value, ...groupChoice(), colour: colour.value() as BucketColour, ...shape() };
         const created = await client.createBucket(budget.id, input);
         createdId = created.id;
-        await ctx.refresh(created.id);
+        await ctx.refresh(created.page, created.id);
       },
     });
     return;
@@ -186,7 +186,7 @@ export function openBucketDialog(ctx: BucketDialogContext, options: { bucket?: B
       if (Object.keys(changes).length === 0) return;
       const before = locateBucket(ctx.table(), bucket.id);
       const saved = await client.editBucket(bucket.id, changes);
-      await ctx.refresh(bucket.id);
+      await ctx.refresh(saved.page, bucket.id);
       ctx.snack(`Saved ${saved.name}.`, () => undoEdit(ctx, bucket, saved, changes, before));
     },
   });
@@ -212,20 +212,20 @@ export function openBucketDialog(ctx: BucketDialogContext, options: { bucket?: B
     const button = el("button", { class: "btn btn-danger wrap", type: "button" }, label);
     button.addEventListener("click", () => sheet.run(async () => {
       const place = locateBucket(ctx.table(), bucket.id);
-      const { returned } = await client.archiveBucket(bucket.id);
-      await ctx.refresh();
+      const { returned, page } = await client.archiveBucket(bucket.id);
+      await ctx.refresh(page);
       // Undo restores (which appends to its group), then moves the bucket back to where it was.
       ctx.snack(returned > 0 ? `Archived ${bucket.name} and returned ${formatMoney(returned, { symbol: true })}.` : `Archived ${bucket.name}.`, async () => {
-        await client.restoreBucket(bucket.id);
+        let restored = await client.restoreBucket(bucket.id);
         // Back to its old place if that group still exists (the table here may be stale, so the server decides).
         if (place) {
           try {
-            await client.moveBucket(bucket.id, place);
+            restored = await client.moveBucket(bucket.id, place);
           } catch (error) {
             if (!(error instanceof ApiError && error.code === "not_found")) throw error;
           }
         }
-        await ctx.refresh(bucket.id);
+        await ctx.refresh(restored.page, bucket.id);
       });
     }));
     section.append(button);
@@ -285,16 +285,16 @@ async function undoEdit(ctx: BucketDialogContext, before: Bucket, saved: Bucket,
     if (changes.amount !== undefined) inverse.amount = before.amount;
     if (changes.goalMonth !== undefined) inverse.goalMonth = before.goalMonth;
   }
-  await ctx.client.revertBucket(before.id, { ...inverse, revertOf: saved.updatedAt });
+  let { page } = await ctx.client.revertBucket(before.id, { ...inverse, revertOf: saved.updatedAt });
   // A group change appends to the end of the group; put it back where it was.
-  if (groupChanged && place) await ctx.client.moveBucket(before.id, place);
+  if (groupChanged && place) page = (await ctx.client.moveBucket(before.id, place)).page;
   // An edit that made a new group leaves it empty after the undo; remove it.
   if (changes.newGroupName !== undefined && saved.groupId && saved.groupId !== before.groupId) {
     try {
-      await ctx.client.deleteGroup(saved.groupId);
+      page = (await ctx.client.deleteGroup(saved.groupId)).page;
     } catch (error) {
       if (!(error instanceof ApiError && (error.code === "group_not_empty" || error.code === "not_found"))) throw error;
     }
   }
-  await ctx.refresh(before.id);
+  await ctx.refresh(page, before.id);
 }

@@ -1,6 +1,6 @@
 import { installCard } from "./install.js";
 import type { BackupSettings } from "../core/backup-settings.js";
-import type { createClient } from "../client.js";
+import type { createClient, Refreshed } from "../client.js";
 import type { Backup, BackupList } from "../core/backups.js";
 import { openSheet } from "./sheet.js";
 import { el, icon, messageOf, reportFailure, setNote } from "./dom.js";
@@ -16,7 +16,8 @@ function age(backup: Backup) {
   return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
 }
 
-export function settingsPage(client: ReturnType<typeof createClient>, state: BackupList, settings: BackupSettings, refreshStatus: () => void) {
+export function settingsPage(client: ReturnType<typeof createClient>, state: BackupList, settings: BackupSettings, refreshStatus: () => void, restored: (page: Refreshed<"settings">) => Promise<void>) {
+  const updates = client.backupUpdates;
   const button = el("button", { class: "btn btn-primary", type: "button" }, "Back up now");
   const note = el("div", { class: "note", role: "alert" });
   const result = el("div", { role: "status" });
@@ -43,13 +44,13 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
   async function saveSettings() {
     save.disabled = true;
     try {
-      const next = await client.updateBackupSettings({
+      const { page, ...next } = await updates.updateBackupSettings({
         intervalHours: enabled.checked ? interval.valueAsNumber : null, daily: daily.valueAsNumber, weekly: weekly.valueAsNumber,
       });
       saved.textContent = next.daily < settings.daily || next.weekly < settings.weekly
         ? "Extra backups will be removed at the next backup." : "Settings saved.";
       settings = next;
-      render(await client.listBackups());
+      showSaved(page);
     } finally {
       refreshStatus();
       save.disabled = false;
@@ -64,7 +65,7 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
     const remove = el("button", { class: "btn btn-quiet", type: "button" }, "Delete");
     remove.addEventListener("click", () => {
       if (!window.confirm(`Delete the manual backup from ${time(backup).textContent}? This cannot be undone.`)) return;
-      reportFailure(client.deleteBackup(backup.id).then(() => client.listBackups()).then(render).finally(refreshStatus), note);
+      reportFailure(updates.deleteBackup(backup.id).then(({ page }) => showSaved(page)).finally(refreshStatus), note);
     });
     return remove;
   }
@@ -80,7 +81,22 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
     } else if (!listError) result.append(el("span", {}, "No backups yet."));
     preserved.hidden = !archives?.length;
     preserved.replaceChildren(...archiveRows(archives));
-    list.replaceChildren(...backupRows(client, backups, note, "settings", deleteButton));
+    list.replaceChildren(...backupRows(client, backups, note, "settings", deleteButton, restored));
+  }
+
+  // A save's page replaces any read still on its way, even one that finishes later.
+  let revision = 0;
+  function showSaved(page: Refreshed<"settings">) {
+    revision++;
+    if (page) {
+      try {
+        render(page.backups);
+        return;
+      } catch (error) {
+        console.error(error);
+      }
+    }
+    setNote(note, "Your change was saved, but the backups could not refresh. Reload to see it.");
   }
 
   render(state);
@@ -88,9 +104,9 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
     button.disabled = true;
     button.textContent = "Backing up…";
     try {
-      await client.takeBackup();
+      const { page } = await updates.takeBackup();
       saved.replaceChildren();
-      render(await client.listBackups());
+      showSaved(page);
     } finally {
       refreshStatus();
       button.disabled = false;
@@ -111,7 +127,9 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
   return {
     root,
     async refresh() {
+      const version = revision;
       const [next, schedule] = await Promise.all([client.listBackups(), client.backupSettings()]);
+      if (version !== revision) return;
       settings = schedule;
       render(next);
     },
@@ -119,7 +137,7 @@ export function settingsPage(client: ReturnType<typeof createClient>, state: Bac
 }
 
 export function backupRows(client: ReturnType<typeof createClient>, backups: Backup[], note: HTMLElement,
-  mode: "settings" | "recovery", deleteButton?: (backup: Backup) => HTMLButtonElement) {
+  mode: "settings" | "recovery", deleteButton?: (backup: Backup) => HTMLButtonElement, restored?: (page: Refreshed<"settings">) => Promise<void>) {
   const recovery = mode === "recovery";
   return backups.map((backup) => {
     const preview = el("button", { type: "button", class: "btn btn-secondary" }, "Preview");
@@ -152,8 +170,8 @@ export function backupRows(client: ReturnType<typeof createClient>, backups: Bac
             window.location.replace("/");
             return;
           }
-          await client.restoreBackup(copy.id);
-          window.location.reload();
+          const { page } = await client.backupUpdates.restoreBackup(copy.id);
+          await restored?.(page);
         },
       });
     } catch (error) {

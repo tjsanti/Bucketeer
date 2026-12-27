@@ -7,7 +7,7 @@ import { accountBalance, accountKey, readAccountEdit, readNewAccount, sumReadyTo
 import { readBudgetName } from "./budget.js";
 import { assertAssignable, lowestAvailableFrom, monthFigures, readAssignment, shownIn, totalsOf } from "./assignments.js";
 import type { MonthActivity } from "./assignments.js";
-import { bucketAvailable, nameKey, readBucketEdit, readBucketMove, readBucketRevert, readGroupName, readMove, readNewBucket, resolveShape } from "./buckets.js";
+import { bucketAvailable, nameKey, readBucketEdit, readBucketMove, readBucketRevert, readGroupName, readGroupRename, readMove, readNewBucket, resolveShape } from "./buckets.js";
 import type { BucketFields, GroupChoice } from "./buckets.js";
 import { leastUsedColour } from "./colours.js";
 import { calendarIn, defaultTimeZone } from "./time.js";
@@ -29,13 +29,14 @@ export type { AccountMonth, MonthRange } from "./months.js";
 export type { Rain, RainFill, RainPlan } from "./rain.js";
 export type {
   Account, AccountEditInput, AccountType, ArchiveResult, AssignInput, Bucket, BucketEditInput, BucketMonth, BucketMonthView, GroupMonth, GroupTotals, MonthSummary, BucketGroup, BucketMoveInput, BucketRevertInput, BucketTable, BucketType,
-  Budget, BudgetErrorCode, BudgetErrorField, BudgetNameInput, Category, CategoryInput, GroupNameInput, Health, MoveInput, NewAccountInput, NewBucketInput,
+  Budget, BudgetErrorCode, BudgetErrorField, BudgetNameInput, Category, CategoryInput, GroupNameInput, GroupRenameInput, Health, MoveInput, NewAccountInput, NewBucketInput,
   NewTransactionInput, PayeeHistory, RegisterTransaction, SplitLine, Transaction, TransactionEditInput,
 } from "./types.js";
 
 /** One month's register and the current balances of all accounts, including transfer partners. */
 export interface RegisterSnapshot {
   register: AccountMonth;
+  reconcile?: { date: string; transactions: RegisterTransaction[] };
   accounts: Account[];
 }
 
@@ -564,6 +565,11 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
     return date;
   }
 
+  function unclearedThrough(account: Account, date: string) {
+    const through = reconcileDate(account, date);
+    return registerOf(account).filter(row => !row.cleared && row.date <= through);
+  }
+
   function accountMonthOf(account: Account, month: string): AccountMonth {
     const start = `${month}-01`;
     const end = `${addMonths(month, 1)}-01`;
@@ -658,15 +664,6 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
       ...bucket, month, ...figures, need: needOf(bucket, figures, month), monthlyShare: monthlyShareOf(bucket, figures, month),
       takeable: Math.max(0, lowestAvailableFrom(activity, month)),
     };
-  }
-
-  /** The lowest Available the bucket has from `month` on, later months' ledger entries included. */
-  function lowestAvailable(bucket: Bucket, month: string): number {
-    return lowestAvailableFrom(activityByBucket(bucket.budgetId).get(bucket.id) ?? [], month);
-  }
-
-  function bucketInMonth(bucket: Bucket, month: string): BucketMonth {
-    return withFigures(bucket, activityByBucket(bucket.budgetId).get(bucket.id) ?? [], month);
   }
 
   // Every bucket's activity counts, shown or not: an archived bucket with activity that month is shown anyway.
@@ -792,9 +789,10 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
       return transaction(() => {
         const bucket = openBucket(bucketId);
         const entry = readAssignment(input, monthRange(bucket.budgetId));
-        assertAssignable(bucket, entry, readyToAssign(bucket.budgetId), lowestAvailable(bucket, entry.month));
+        const activity = activityByBucket(bucket.budgetId).get(bucket.id) ?? [];
+        assertAssignable(bucket, entry, readyToAssign(bucket.budgetId), lowestAvailableFrom(activity, entry.month));
         insertAssignment.run(randomUUID(), bucket.budgetId, bucket.id, entry.month, entry.amount, null, timestamp());
-        return bucketInMonth(openBucket(bucketId), entry.month);
+        return withFigures(openBucket(bucketId), [...activity, { month: entry.month, ledger: entry.amount, moneyIn: 0, moneyOut: 0, entries: 1 }], entry.month);
       });
     },
     /** What rain would give each bucket in the month, without writing anything. */
@@ -861,7 +859,7 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
     // A closed account's balance stays 0, so its transactions' amounts can't change and none can be deleted.
     // A transfer edit carries the date and amount to the other side (whose account must then be open too);
     // the payee and memo stay this side's own. Refiling to or from a transfer creates or deletes the other side.
-    editTransaction(id: string, input: unknown, registerMonth?: string, expected?: string): SavedTransaction {
+    editTransaction(id: string, input: unknown, registerMonth?: string, expected?: string, reconcileDate?: string): SavedTransaction {
       const { restorePartner, ...edit } = readTransactionEdit(input);
       return transaction(() => {
         const { existing, partner } = checkedPair(id, expected);
@@ -885,7 +883,11 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
         writeLines(id, next.category);
         if (transferId && (!partner || restorePartner)) insertPartner(account, next, transferId, now, restorePartner);
         else if (partner && otherId) updatePartner.run(otherId, Number(sameTransfer && partner.cleared), next.date, -next.amount, now, partner.id);
-        return savedTransaction(id, account, registerMonth, inverseOf(existing, partner, edit));
+        const saved = savedTransaction(id, account, registerMonth, inverseOf(existing, partner, edit));
+        if (saved.snapshot && reconcileDate !== undefined) {
+          saved.snapshot.reconcile = { date: reconcileDate, transactions: unclearedThrough(account, reconcileDate) };
+        }
+        return saved;
       });
     },
     // Deleting either side of a transfer deletes both. A transaction holding money in an archived bucket stays.
@@ -936,9 +938,7 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
       });
     },
     reconcileTransactions(accountId: string, date: string): { transactions: RegisterTransaction[] } {
-      const account = openAccount(accountId);
-      const through = reconcileDate(account, date);
-      return { transactions: registerOf(account).filter(row => !row.cleared && row.date <= through) };
+      return { transactions: unclearedThrough(openAccount(accountId), date) };
     },
     /** The account's register, newest first, each with the balance just after it. */
     listTransactions(accountId: string): { transactions: RegisterTransaction[] } {
@@ -977,19 +977,22 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
       });
     },
     renameGroup(id: string, input: unknown): BucketGroup {
-      const name = readGroupName(input);
+      const { name, from } = readGroupRename(input);
       return transaction(() => {
         const group = openGroup(id);
+        if (from !== undefined && group.name !== from) throw new BudgetError("group_changed", `${from} has been renamed since, so the rename was not undone.`);
         assertGroupNameFree(group.budgetId, name, id);
         renameGroupRow.run(name, timestamp(), id);
         return openGroup(id);
       });
     },
     moveGroup(id: string, input: unknown): BucketGroup {
-      const { index } = readMove(input);
+      const { index, from } = readMove(input);
       return transaction(() => {
         const group = openGroup(id);
-        const ids = groupsOf.all(group.budgetId).map((row) => String(row.id)).filter((other) => other !== id);
+        const ids = groupsOf.all(group.budgetId).map((row) => String(row.id));
+        if (from !== undefined && ids.indexOf(id) !== from) throw new BudgetError("group_changed", `${group.name} has moved since, so the move was not undone.`);
+        ids.splice(ids.indexOf(id), 1);
         ids.splice(clamp(index, ids.length), 0, id);
         ids.forEach((other, position) => orderGroup.run(position + 1, other));
         touchGroup.run(timestamp(), id);
@@ -1035,6 +1038,10 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
       return transaction(() => {
         const bucket = openBucket(id);
         assertActive(bucket, "moving");
+        const { from } = move;
+        if (from && (bucket.groupId !== from.groupId || activeIds(from.groupId).indexOf(id) !== from.index)) {
+          throw new BudgetError("bucket_changed", `${bucket.name} has moved since, so the move was not undone.`);
+        }
         const group = chooseGroup(bucket.budgetId, { groupId: move.groupId });
         placeBucket(bucket, group.id, move.index);
         return writeBucket({ ...openBucket(id), groupId: group.id });

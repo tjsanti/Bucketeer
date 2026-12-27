@@ -2,7 +2,7 @@
 // Available that month, the group menu with inline rename, the archived fold, and reordering (drag,
 // Alt+arrows, and the phone Reorder state). Every change saves at once and offers Undo as an inverse
 // operation. Amounts and every total come from the server in cents; formatting lives in core/money.
-import type { createClient } from "../client.js";
+import type { BucketUpdates, Refreshed } from "../client.js";
 import type { Bucket, BucketGroup, BucketMonth, BucketMonthView, BucketTable, Budget, GroupMonth, MonthSummary } from "../core/index.js";
 import { formatMoney } from "../core/money.js";
 import { describeChange } from "./add-take.js";
@@ -22,14 +22,14 @@ interface BucketsData {
 }
 
 interface BucketsContext {
-  client: ReturnType<typeof createClient>;
+  client: BucketUpdates;
   budget: Budget;
   /** The month header, beside the page title. */
   monthHeader: HTMLElement;
   /** The server's current month: Make it rain is offered for it and later months only. */
   thisMonth: string;
   /** Re-reads the table and the month. Throws if the page was left meanwhile. */
-  reload(reconnecting?: boolean): Promise<BucketsData>;
+  reload(reconnecting?: boolean, saved?: Refreshed<"buckets">): Promise<BucketsData>;
   snack(message: string, undo: () => Promise<void>): void;
   announce(message: string): void;
 }
@@ -182,10 +182,10 @@ export function createBucketsPage(ctx: BucketsContext) {
   }
 
   /** A failed read can be transient. A failure drawing what we read is a bug. */
-  async function reloadAndRender(reconnecting = false): Promise<boolean> {
+  async function reloadAndRender(reconnecting = false, saved?: Refreshed<"buckets">): Promise<boolean> {
     let next: BucketsData;
     try {
-      next = await ctx.reload(reconnecting);
+      next = await ctx.reload(reconnecting, saved);
     } catch {
       return false;
     }
@@ -199,8 +199,8 @@ export function createBucketsPage(ctx: BucketsContext) {
   }
 
   /** After a successful write, tell the user it saved even if we cannot show the result. */
-  async function refresh(focusBucketId?: string): Promise<boolean> {
-    if (!(await reloadAndRender())) {
+  async function refresh(saved?: Refreshed<"buckets">, focusBucketId?: string): Promise<boolean> {
+    if (!(await reloadAndRender(false, saved))) {
       if (root.isConnected) setNote(note, "Your change was saved, but the buckets could not refresh. Reload to see it.");
       return false;
     }
@@ -217,13 +217,14 @@ export function createBucketsPage(ctx: BucketsContext) {
   /** Assigns (+) or takes (−) for the month shown; resolves to the refusal's message, if any. */
   async function changeMoney(bucket: BucketMonth, delta: number): Promise<string | null> {
     const key = month.summary.month;
+    let saved;
     try {
-      await client.assign(bucket.id, { month: key, amount: delta });
+      saved = await client.assign(bucket.id, { month: key, amount: delta });
     } catch (error) {
       return messageOf(error);
     }
     try {
-      await showSavedChange(bucket, delta, key);
+      await showSavedChange(bucket, delta, key, saved.page);
     } catch (error) {
       console.error(error);
       try {
@@ -235,24 +236,25 @@ export function createBucketsPage(ctx: BucketsContext) {
     return null;
   }
 
-  async function showSavedChange(bucket: BucketMonth, delta: number, key: string): Promise<void> {
+  async function showSavedChange(bucket: BucketMonth, delta: number, key: string, page: Refreshed<"buckets">): Promise<void> {
     flashId = bucket.id;
-    const redrawn = await refresh();
+    const redrawn = await refresh(page);
     const text = describeChange(bucket.name, delta);
     const change = {
       used: false,
       async undo() {
         if (change.used) return;
         change.used = true;
+        let undone;
         try {
-          await client.assign(bucket.id, { month: key, amount: -delta });
+          undone = await client.assign(bucket.id, { month: key, amount: -delta });
         } catch (error) {
           change.used = false;
           throw error;
         }
         flashId = bucket.id;
         // A page that could not redraw still shows the old figures, so they are not announced.
-        const now = (await refresh()) ? month.buckets.find((candidate) => candidate.id === bucket.id) : undefined;
+        const now = (await refresh(undone.page)) ? month.buckets.find((candidate) => candidate.id === bucket.id) : undefined;
         ctx.announce(now ? `Undone. ${bucket.name} is back to ${formatMoney(now.available, { symbol: true })} available.` : `Undone. ${text}.`);
       },
     };
@@ -279,7 +281,7 @@ export function createBucketsPage(ctx: BucketsContext) {
 
   // Cmd/Ctrl+Z undoes the latest add or take: outside fields (where it is the field's own undo), or in an empty pill.
   document.addEventListener("keydown", (event) => {
-    if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
+    if (!root.isConnected || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     const emptyPill = target instanceof HTMLInputElement && target.classList.contains("pill-in") && target.value === "";
     if (target?.closest("input, textarea, select, [contenteditable]") && !emptyPill) return;
@@ -330,9 +332,10 @@ export function createBucketsPage(ctx: BucketsContext) {
     : table.buckets.find((bucket) => bucket.id === key.id)?.name ?? "";
   const groupName = (id: string | undefined) => table.groups.find((group) => group.id === id)?.name ?? "";
 
-  async function send(key: MoveKey, to: MoveTarget): Promise<void> {
-    if (key.kind === "group") await client.moveGroup(key.id, { index: to.index });
-    else await client.moveBucket(key.id, { groupId: to.groupId!, index: to.index });
+  /** With `from`, an Undo, the server refuses if it has moved from there since. */
+  function send(key: MoveKey, to: MoveTarget, from?: MoveTarget) {
+    if (key.kind === "group") return client.moveGroup(key.id, { index: to.index, ...(from && { from: from.index }) });
+    return client.moveBucket(key.id, { groupId: to.groupId!, index: to.index, ...(from && { from: { groupId: from.groupId!, index: from.index } }) });
   }
 
   async function move(key: MoveKey, to: MoveTarget, dir: -1 | 1): Promise<void> {
@@ -343,8 +346,9 @@ export function createBucketsPage(ctx: BucketsContext) {
     const name = nameOf(key);
     try {
       if (!from) return;
+      let page;
       try {
-        await send(key, to);
+        ({ page } = await send(key, to));
       } catch (error) {
         // Nothing moved. Show the table as the server has it now (the target may be gone), keeping the message.
         const message = messageOf(error);
@@ -354,17 +358,15 @@ export function createBucketsPage(ctx: BucketsContext) {
         return;
       }
       movedKey = `${key.kind}:${key.id}`;
-      const redrawn = await refresh();
+      const redrawn = await refresh(page);
       focusKey(key, dir);
       const upDown = dir < 0 ? "up" : "down";
       const message = key.kind === "group" ? `Moved the ${name} group ${upDown}.`
         : from.groupId === to.groupId ? `Moved ${name} ${upDown}.` : `Moved ${name} to ${groupName(to.groupId)}.`;
       ctx.snack(message, async () => {
-        const now = locate(layoutOf((await ctx.reload()).table), key);
-        if (!now || now.index !== to.index || now.groupId !== to.groupId) throw new Error(`${name} has moved since, so the move was not undone.`);
-        await send(key, from);
+        const backAt = await send(key, from, to);
         movedKey = `${key.kind}:${key.id}`;
-        const back = await refresh();
+        const back = await refresh(backAt.page);
         focusKey(key, dir < 0 ? 1 : -1);
         ctx.announce(back ? positionMessage(key) : `Moved ${name} back.`);
       });
@@ -451,8 +453,7 @@ export function createBucketsPage(ctx: BucketsContext) {
   async function deleteGroup(group: BucketGroup): Promise<void> {
     const index = table.groups.findIndex((g) => g.id === group.id);
     try {
-      await client.deleteGroup(group.id);
-      await refresh();
+      await refresh((await client.deleteGroup(group.id)).page);
       const next = table.groups[Math.min(index, table.groups.length - 1)];
       if (next) focusKey({ kind: "group", id: next.id });
       else addButtonFocus()?.focus();
@@ -494,14 +495,10 @@ export function createBucketsPage(ctx: BucketsContext) {
       const saved = await client.renameGroup(groupId, { name: draft });
       if (mode === submitted) mode = { kind: "idle" };
       // The rename saved either way; without a fresh table, show the saved name in the one we have.
-      if (!(await refresh())) render({ table: { ...table, groups: table.groups.map((g) => (g.id === groupId ? saved : g)) }, month });
+      if (!(await refresh(saved.page))) render({ table: { ...table, groups: table.groups.map((g) => (g.id === groupId ? saved : g)) }, month });
       focusAfterRename(groupId);
       ctx.snack(`Renamed ${group.name} to ${saved.name}.`, async () => {
-        const current = (await ctx.reload()).table.groups.find((g) => g.id === groupId);
-        if (!current) throw new Error("That group was deleted, so the rename was not undone.");
-        if (current.name !== saved.name) throw new Error(`${saved.name} has been renamed since, so the rename was not undone.`);
-        await client.renameGroup(groupId, { name: group.name });
-        await refresh();
+        await refresh((await client.renameGroup(groupId, { name: group.name, from: saved.name })).page);
         focusAfterRename(groupId);
       });
     } catch (error) {
@@ -542,8 +539,7 @@ export function createBucketsPage(ctx: BucketsContext) {
   async function restore(bucket: Bucket, button: HTMLButtonElement): Promise<void> {
     button.disabled = true;
     try {
-      await client.restoreBucket(bucket.id);
-      await refresh();
+      await refresh((await client.restoreBucket(bucket.id)).page);
       (find(".archived li button") ?? find(".archived summary") ?? find(`.name-btn[data-bucket-id="${attr(bucket.id)}"]`))?.focus();
       ctx.announce(`Restored ${bucket.name}.`);
     } catch (error) {
@@ -738,7 +734,7 @@ export function createBucketsPage(ctx: BucketsContext) {
     closeMenu(false);
     reportFailure(openRainPreview({
       client, budget, month: month.summary.month, readyToAssign: month.summary.readyToAssign, buckets: month.buckets,
-      refresh: () => refresh(), snack: ctx.snack,
+      refresh, snack: ctx.snack,
       returnFocus: () => find(".btn-rain") ?? find("h1"),
       layer: () => find(".rain-layer"),
     }), note);

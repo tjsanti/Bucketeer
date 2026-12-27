@@ -6,9 +6,6 @@ import { formatMoney } from "../core/money.js";
 import { categoryDot, categoryLabel } from "./category-picker.js";
 import { el } from "./dom.js";
 
-/** How many transactions the list shows. */
-export const RECENT_LIMIT = 6;
-
 /** "2026-11-14" -> "Nov 14", read as a calendar date so no time zone can shift it. */
 function shortDate(date: string): string {
   const [year, month, day] = date.split("-").map(Number) as [number, number, number];

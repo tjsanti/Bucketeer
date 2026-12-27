@@ -1,7 +1,7 @@
 // Make it rain (ADR-0005): the button beside Ready to assign, the preview of the server's dry run, and the brief
 // rain flourish after a confirmed rain. The preview shows the plan exactly as the server computed it; confirming
 // asks the server to apply that plan (refused if it has changed since), and the snackbar's Undo reverses the whole rain (or shows why it can't).
-import type { createClient } from "../client.js";
+import type { BucketUpdates, Refreshed } from "../client.js";
 import { ApiError } from "../client.js";
 import type { BucketMonth, Budget, RainPlan } from "../core/index.js";
 import { formatMoney } from "../core/money.js";
@@ -9,14 +9,14 @@ import { el, icon, withVars } from "./dom.js";
 import { openSheet } from "./sheet.js";
 
 interface RainContext {
-  client: ReturnType<typeof createClient>;
+  client: BucketUpdates;
   budget: Budget;
   month: string;
   readyToAssign: number;
   /** The month's buckets, in bucket order, for names and colours. */
   buckets: BucketMonth[];
   /** Redraws the page after the rain or its undo. Never throws. */
-  refresh(): Promise<boolean>;
+  refresh(page?: Refreshed<"buckets">): Promise<boolean>;
   snack(message: string, undo: () => Promise<void>): void;
   /** Where focus goes when the preview closes. */
   returnFocus(): HTMLElement | null;
@@ -91,13 +91,12 @@ export async function openRainPreview(ctx: RainContext): Promise<void> {
         if (error instanceof ApiError && error.code === "rain_changed") await showChanged(error);
         throw error;
       }
-      await ctx.refresh();
+      await ctx.refresh(rain.page);
       if (!rain.rainId || rain.fills.length === 0) return;
       const rainId = rain.rainId;
       const count = rain.fills.length;
       ctx.snack(`Rained ${money(rain.total)} into ${count} ${count === 1 ? "bucket" : "buckets"}.`, async () => {
-        await ctx.client.undoRain(rainId);
-        await ctx.refresh();
+        await ctx.refresh((await ctx.client.undoRain(rainId)).page);
       });
       flourish(ctx.layer());
     },

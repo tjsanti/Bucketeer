@@ -1,65 +1,31 @@
 import type { Socket } from "node:net";
 import { setImmediate } from "node:timers/promises";
 import { BackupError } from "./core/backups.js";
-import { readFile } from "node:fs/promises";
+import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { extname } from "node:path";
+import { gzipSync } from "node:zlib";
 import { CoreHolder } from "./core-holder.js";
 import { BudgetError } from "./core/index.js";
 import type { Bucketeer } from "./core/index.js";
+import { pagePath, readPage } from "./page.js";
 
-interface Asset {
-  readonly file: string;
-  readonly type: string;
-  readonly cache: string;
+const types: Record<string, string> = {
+  ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".png": "image/png", ".txt": "text/plain; charset=utf-8",
+  ".webmanifest": "application/manifest+json", ".woff2": "font/woff2",
+};
+
+// The files the build leaves in dist/ui. Scripts, styles and fonts have a content hash in their names, so they can be cached forever.
+const assets = new Map<string, { content: Buffer; type: string; cache: string }>();
+const ui = new URL("./ui/", import.meta.url);
+for (const name of readdirSync(ui, { recursive: true, encoding: "utf8" })) {
+  const type = types[extname(name)];
+  if (type) assets.set(`/ui/${name}`, { content: readFileSync(new URL(name, ui)), type, cache: /\.[0-9A-Z]{8}\.\w+$/.test(name) ? "public, max-age=31536000, immutable" : "no-cache" });
 }
 
-const revalidate = "no-cache";
-const assets = new Map<string, Asset>([
-  ["/", { file: "./ui/index.html", type: "text/html; charset=utf-8", cache: revalidate }],
-  ["/ui/manifest.webmanifest", { file: "./ui/manifest.webmanifest", type: "application/manifest+json", cache: revalidate }],
-  ["/ui/icon-180.png", { file: "./ui/icon-180.png", type: "image/png", cache: revalidate }],
-  ["/ui/icon-192.png", { file: "./ui/icon-192.png", type: "image/png", cache: revalidate }],
-  ["/ui/icon-512.png", { file: "./ui/icon-512.png", type: "image/png", cache: revalidate }],
-  ["/ui/styles.css", { file: "./ui/styles.css", type: "text/css; charset=utf-8", cache: revalidate }],
-  ["/client.js", { file: "./client.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-  // Shared with the browser: money.js imports types.js at runtime.
-  ["/core/money.js", { file: "./core/money.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-  ["/core/types.js", { file: "./core/types.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-  // Core's wording for a refused add or take, shown by the pill and the phone sheet while typing.
-  ["/core/refusals.js", { file: "./core/refusals.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-  // Month arithmetic for the month header, shared like money.js.
-  ["/core/months.js", { file: "./core/months.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-  // Palette order and the least-used colour rule, shared with the browser like money.js.
-  ["/core/colours.js", { file: "./core/colours.js", type: "text/javascript; charset=utf-8", cache: revalidate }],
-]);
-
-// Bundled fonts and their licences, copied into dist/ui/fonts by the build.
-// Font names carry a content hash, so a changed font gets a new URL and can be cached forever.
-function findAsset(pathname: string): Asset | undefined {
-  const known = assets.get(pathname);
-  if (known) return known;
-  if (pathname === "/settings" || pathname === "/settings/") return assets.get("/");
-  // Path-routed pages: the UI reads the budget ID from the URL.
-  if (/^\/budgets\/[^/]+\/(?:accounts|buckets|accounts\/[^/]+)\/?$/.test(pathname)) return assets.get("/");
-  // Compiled UI modules (app.js, theme.js, accounts.js, ...) live flat in dist/ui.
-  const script = /^\/ui\/([a-z][a-z0-9-]*\.js)$/.exec(pathname)?.[1];
-  if (script) return { file: `./ui/${script}`, type: "text/javascript; charset=utf-8", cache: revalidate };
-  const font = /^\/ui\/fonts\/([a-z0-9-]+\.[0-9a-f]{8}\.woff2)$/.exec(pathname)?.[1];
-  if (font) return { file: `./ui/fonts/${font}`, type: "font/woff2", cache: "public, max-age=31536000, immutable" };
-  const licence = /^\/ui\/fonts\/([A-Za-z0-9-]+\.txt)$/.exec(pathname)?.[1];
-  if (licence) return { file: `./ui/fonts/${licence}`, type: "text/plain; charset=utf-8", cache: revalidate };
-  return undefined;
-}
-
-async function readAsset(path: string): Promise<Buffer> {
-  try {
-    return await readFile(new URL(path, import.meta.url));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HttpError(404, "not_found", "Route not found.");
-    throw error;
-  }
-}
+const html = assets.get("/ui/index.html")?.content.toString() ?? "";
 
 class HttpError extends Error {
   constructor(public readonly status: number, public readonly code: string, message: string) {
@@ -67,7 +33,7 @@ class HttpError extends Error {
   }
 }
 
-const statuses = { invalid_input: 400, not_found: 404, name_taken: 409, balance_not_zero: 409, group_not_empty: 409, bucket_overspent: 409, bucket_changed: 409, transaction_changed: 409, account_closed: 409, bucket_archived: 409, bucket_has_future: 409, not_enough_ready: 409, not_enough_available: 409, money_moved: 409, rain_changed: 409 } as const;
+const statuses = { invalid_input: 400, not_found: 404, name_taken: 409, balance_not_zero: 409, group_not_empty: 409, bucket_overspent: 409, bucket_changed: 409, group_changed: 409, transaction_changed: 409, account_closed: 409, bucket_archived: 409, bucket_has_future: 409, not_enough_ready: 409, not_enough_available: 409, money_moved: 409, rain_changed: 409 } as const;
 
 function decodeId(segment: string, what: string): string {
   try {
@@ -77,9 +43,14 @@ function decodeId(segment: string, what: string): string {
   }
 }
 
+function send(response: ServerResponse, status: number, type: string, cache: string, body: string | Buffer): void {
+  const gzip = body.length > 1_000 && /^(?:text|application)\//.test(type) && /\bgzip\b/.test(String(response.req.headers["accept-encoding"]));
+  response.writeHead(status, { "content-type": type, "cache-control": cache, vary: "accept-encoding", ...(gzip && { "content-encoding": "gzip" }) });
+  response.end(response.req.method === "HEAD" ? undefined : gzip ? gzipSync(body) : body);
+}
+
 function json(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-  response.end(JSON.stringify(body));
+  send(response, status, "application/json; charset=utf-8", "no-store", JSON.stringify(body));
 }
 
 function internalError(response: ServerResponse): void {
@@ -172,11 +143,27 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
   }
   try {
     const { pathname, searchParams } = new URL(request.url ?? "/", "http://localhost");
-    const asset = findAsset(pathname);
-    if (asset && (request.method === "GET" || request.method === "HEAD")) {
-      const content = await readAsset(asset.file);
-      response.writeHead(200, { "content-type": asset.type, "cache-control": asset.cache });
-      response.end(request.method === "HEAD" ? undefined : content);
+    const read = request.method === "GET" || request.method === "HEAD";
+    const asset = assets.get(pathname);
+    if (asset && read) {
+      send(response, 200, asset.type, asset.cache, asset.content);
+      return;
+    }
+    const last = /(?:^|; )bucketeer-budget=([^;]+)/.exec(request.headers.cookie ?? "")?.[1];
+    const page = pagePath.exec(pathname.replace(/^\/api\/page(?=\/)/, ""));
+    // "/" opens the last budget shown, not one only read ahead.
+    if (page?.[2] && request.headers.purpose !== "prefetch" && core.status === "ok" && core.listBudgets().some(({ id }) => id === page[2])) {
+      response.setHeader("set-cookie", `bucketeer-budget=${page[2]}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly`);
+    }
+    if (page && !pathname.startsWith("/api/") && html && read) {
+      let data = "";
+      try {
+        // Without data, as in Recovery, the page asks for it and shows the answer. A "<" could end the script early.
+        if (core.status === "ok") data = JSON.stringify({ marker, page: readPage(core, page, searchParams.get("month"), last) }).replaceAll("<", "\\u003c");
+      } catch (error) {
+        console.error(error);
+      }
+      send(response, 200, types[".html"]!, "no-store", `${html}<script type="application/json" id="page-data">${data}</script>`);
       return;
     }
     if (core.status !== "ok") {
@@ -217,9 +204,31 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       }
       return;
     }
+    if (page && request.method === "GET") {
+      json(response, 200, readPage(core, page, searchParams.get("month"), last));
+      return;
+    }
+    // The UI asks for its refreshed page with the write. A failed read must never turn a committed save into an error.
+    function saved(status: number, result?: object) {
+      const target = request.headers["x-bucketeer-page"];
+      if (typeof target !== "string") {
+        if (status === 204) response.writeHead(204, { "cache-control": "no-store" }).end();
+        else json(response, status, result);
+        return;
+      }
+      let next = null;
+      try {
+        const url = new URL(target, "http://localhost");
+        const match = pagePath.exec(url.pathname);
+        if (match && core.status === "ok") next = readPage(core, match, url.searchParams.get("month"), last);
+      } catch (error) {
+        console.error(error);
+      }
+      json(response, status === 204 ? 200 : status, { ...result, page: next });
+    }
     if (request.method === "DELETE" && pathname.startsWith("/api/backups/")) {
       core.deleteBackup(pathname.slice("/api/backups/".length));
-      response.writeHead(204, { "cache-control": "no-store" }).end();
+      saved(204);
       return;
     }
     if (pathname === "/api/backups/settings" && request.method === "GET") {
@@ -227,7 +236,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       return;
     }
     if (pathname === "/api/backups/settings" && request.method === "PATCH") {
-      json(response, 200, core.updateBackupSettings(await readGuardedJson()));
+      saved(200, core.updateBackupSettings(await readGuardedJson()));
       return;
     }
     const backupRoute = /^\/api\/backups\/([^/]+)(\/restore)?$/.exec(pathname);
@@ -240,7 +249,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       const id = decodeId(backupRoute[1], "Backup");
       const undo = await restore.run(() => core.restoreBackup(id));
       response.setHeader("x-bucketeer-restore", currentMarker());
-      json(response, 200, undo);
+      saved(200, undo);
       return;
     }
     if (pathname === "/api/backups" && request.method === "GET") {
@@ -249,7 +258,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     }
     if (pathname === "/api/backups" && request.method === "POST") {
       await readGuardedJson();
-      json(response, 201, core.takeBackup());
+      saved(201, core.takeBackup());
       return;
     }
     if (pathname === "/api/budgets" && request.method === "GET") {
@@ -270,7 +279,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     if (budgetAccounts && request.method === "POST") {
       const account = core.createAccount(decodeId(budgetAccounts, "Budget"), await readGuardedJson());
       response.setHeader("location", `/api/accounts/${encodeURIComponent(account.id)}`);
-      json(response, 201, account);
+      saved(201, account);
       return;
     }
     const budgetReady = /^\/api\/budgets\/([^/]+)\/ready-to-assign$/.exec(pathname)?.[1];
@@ -313,14 +322,14 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       if (request.method === "POST") {
         // The body, { expect: plan }, is optional: without one the server rains whatever the plan is now.
         const body = request.headers["content-type"] === undefined ? undefined : await readGuardedJson();
-        json(response, 201, core.rain(budgetId, month, body));
+        saved(201, core.rain(budgetId, month, body));
         return;
       }
     }
     const rainUndo = /^\/api\/rains\/([^/]+)\/undo$/.exec(pathname)?.[1];
     if (rainUndo && request.method === "POST") {
       core.undoRain(decodeId(rainUndo, "Rain"));
-      response.writeHead(204, { "cache-control": "no-store" }).end();
+      saved(204);
       return;
     }
     const budgetMonth = /^\/api\/budgets\/([^/]+)\/months\/([^/]+)$/.exec(pathname);
@@ -370,7 +379,7 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     if (transactionRoute && ["GET", "PATCH", "DELETE"].includes(request.method ?? "")) {
       const id = decodeId(transactionRoute, "Transaction");
       if (request.method === "GET") json(response, 200, core.openTransaction(id));
-      else if (request.method === "PATCH") json(response, 200, core.editTransaction(id, await readGuardedJson(), registerMonth, version));
+      else if (request.method === "PATCH") json(response, 200, core.editTransaction(id, await readGuardedJson(), registerMonth, version, searchParams.get("reconcileDate") ?? undefined));
       else {
         const snapshot = core.deleteTransaction(id, registerMonth, version);
         if (snapshot) {
@@ -391,11 +400,11 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
         return;
       }
       if (!action && request.method === "PATCH") {
-        json(response, 200, core.editAccount(id, await readGuardedJson()));
+        saved(200, core.editAccount(id, await readGuardedJson()));
         return;
       }
       if (action && request.method === "POST") {
-        json(response, 200, action === "close" ? core.closeAccount(id) : core.reopenAccount(id));
+        saved(200, action === "close" ? core.closeAccount(id) : core.reopenAccount(id));
         return;
       }
     }
@@ -409,13 +418,13 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
       if (budgetBuckets[2] === "buckets" && request.method === "POST") {
         const bucket = core.createBucket(budgetId, await readGuardedJson());
         response.setHeader("location", `/api/buckets/${encodeURIComponent(bucket.id)}`);
-        json(response, 201, bucket);
+        saved(201, bucket);
         return;
       }
       if (budgetBuckets[2] === "groups" && request.method === "POST") {
         const group = core.createGroup(budgetId, await readGuardedJson());
         response.setHeader("location", `/api/groups/${encodeURIComponent(group.id)}`);
-        json(response, 201, group);
+        saved(201, group);
         return;
       }
     }
@@ -423,23 +432,22 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
     if (groupRoute?.[1]) {
       const id = decodeId(groupRoute[1], "Group");
       if (!groupRoute[2] && request.method === "PATCH") {
-        json(response, 200, core.renameGroup(id, await readGuardedJson()));
+        saved(200, core.renameGroup(id, await readGuardedJson()));
         return;
       }
       if (!groupRoute[2] && request.method === "DELETE") {
         core.deleteGroup(id);
-        response.writeHead(204, { "cache-control": "no-store" });
-        response.end();
+        saved(204);
         return;
       }
       if (groupRoute[2] && request.method === "POST") {
-        json(response, 200, core.moveGroup(id, await readGuardedJson()));
+        saved(200, core.moveGroup(id, await readGuardedJson()));
         return;
       }
     }
     const bucketAssign = /^\/api\/buckets\/([^/]+)\/assign$/.exec(pathname)?.[1];
     if (bucketAssign && request.method === "POST") {
-      json(response, 200, core.assign(decodeId(bucketAssign, "Bucket"), await readGuardedJson()));
+      saved(200, core.assign(decodeId(bucketAssign, "Bucket"), await readGuardedJson()));
       return;
     }
     const bucketRoute = /^\/api\/buckets\/([^/]+)(?:\/(move|archive|restore|revert))?$/.exec(pathname);
@@ -451,11 +459,11 @@ async function handle(cores: CoreHolder, restore: RestoreGate, request: Incoming
         return;
       }
       if (!action && request.method === "PATCH") {
-        json(response, 200, core.editBucket(id, await readGuardedJson()));
+        saved(200, core.editBucket(id, await readGuardedJson()));
         return;
       }
       if (action && request.method === "POST") {
-        json(response, 200, action === "move" ? core.moveBucket(id, await readGuardedJson())
+        saved(200, action === "move" ? core.moveBucket(id, await readGuardedJson())
           : action === "revert" ? core.revertBucket(id, await readGuardedJson())
           : action === "archive" ? core.archiveBucket(id) : core.restoreBucket(id));
         return;

@@ -148,16 +148,6 @@ test("HTTP exposes accounts with status codes for every error and serves the sha
       assert.deepEqual(await statuses(path, method), [404, "not_found"], `${method} ${path}`);
     }
     assert.deepEqual(await client.openAccount(visa.id), visa);
-
-    // Static assets: the shared money module (and its types import) and path-routed pages.
-    const money = await fetch(`${url}/core/money.js`);
-    assert.equal(money.status, 200);
-    assert.match(money.headers.get("content-type") ?? "", /^text\/javascript/);
-    assert.match(await money.text(), /export function parseMoney/);
-    assert.equal((await fetch(`${url}/core/types.js`)).status, 200);
-    assert.equal((await fetch(`${url}/core/refusals.js`)).status, 200);
-    assert.equal((await fetch(`${url}/core/index.js`)).status, 404);
-    assert.equal((await fetch(`${url}/core/database.js`)).status, 404);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     core.close();
@@ -178,29 +168,37 @@ test("the built server serves index.html for path-routed account pages", async (
     assert.equal(root.status, 200);
     const html = await root.text();
     assert.match(html, /<html/);
+    // The page's data ends the document, the same compressed or not. "/" opens the budget last shown.
+    const budgets = [];
+    for (const name of ["First", "Second"]) {
+      budgets.push(await (await fetch(`${url}/api/budgets`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) })).json() as { id: string });
+    }
+    const shown = await fetch(`${url}/budgets/${budgets[1]!.id}/buckets`);
+    const cookie = shown.headers.get("set-cookie")!.split(";")[0]!;
+    for (const encoding of ["gzip", "identity"]) {
+      const page = await fetch(`${url}/`, { headers: { cookie, "accept-encoding": encoding } });
+      assert.equal(page.headers.get("content-encoding"), encoding === "gzip" ? "gzip" : null);
+      assert.equal(page.headers.get("vary"), "accept-encoding");
+      const data = JSON.parse(/id="page-data">(.*)<\/script>$/.exec(await page.text())![1]!) as { page: { budget: { id: string } } };
+      assert.equal(data.page.budget.id, budgets[1]!.id);
+    }
+    assert.equal((await fetch(`${url}/budgets/missing/buckets`)).headers.get("set-cookie"), null);
     for (const path of ["/budgets/abc-123/accounts", "/budgets/abc-123/accounts/", "/budgets/a%20b/accounts", "/budgets/abc-123/buckets", "/budgets/abc-123/buckets/",
       "/budgets/abc-123/accounts/acc-1", "/budgets/abc-123/accounts/acc-1/"]) {
       const page = await fetch(`${url}${path}`);
       assert.equal(page.status, 200, path);
       assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
-      assert.equal(await page.text(), html);
+      assert.match(await page.text(), /<html/);
     }
     for (const path of ["/budgets/x/accounts/a/extra", "/budgets//accounts", "/budgets/x/accounts//", "/budgets/x/buckets/extra", "/budgets//buckets", "/budgets/x", "/accounts"]) assert.equal((await fetch(`${url}${path}`)).status, 404, path);
-    assert.equal((await fetch(`${url}/core/money.js`)).status, 200);
-    // Compiled UI modules are served by name; unknown names and nested paths are not.
-    for (const name of ["app", "theme", "dom", "sheet", "shell", "accounts", "buckets", "bucket-dialog", "reorder", "register"]) {
-      const script = await fetch(`${url}/ui/${name}.js`);
-      assert.equal(script.status, 200, name);
-      assert.match(script.headers.get("content-type") ?? "", /^text\/javascript/);
-    }
-    for (const path of ["/ui/missing.js", "/ui/fonts.js/x", "/ui/Dom.js"]) assert.equal((await fetch(`${url}${path}`)).status, 404, path);
+    for (const path of ["/ui/app.js", "/core/money.js", "/ui/../server.js", "/api/page/budgets/x"]) assert.equal((await fetch(`${url}${path}`)).status, 404, path);
   } finally {
     child.kill();
     await once(child, "exit");
   }
 });
 
-test("HTTP exposes groups and buckets with status codes for every error and serves the shared colours module", async () => {
+test("HTTP exposes groups and buckets with status codes for every error", async () => {
   const core = openBucketeer(":memory:", { now: () => new Date("2026-11-20T12:00:00.000Z") });
   const server = createApi(core);
   server.listen(0, "127.0.0.1");
@@ -309,14 +307,6 @@ test("HTTP exposes groups and buckets with status codes for every error and serv
     }
     const wrongType = await fetch(`${url}/api/buckets/${rent.id}`, { method: "PATCH", headers: { "content-type": "text/plain" }, body: "{}" });
     assert.equal(wrongType.status, 415);
-
-    const colours = await fetch(`${url}/core/colours.js`);
-    assert.equal(colours.status, 200);
-    assert.match(colours.headers.get("content-type") ?? "", /^text\/javascript/);
-    const text = await colours.text();
-    assert.match(text, /export function leastUsedColour/);
-    assert.doesNotMatch(text, /^import /m);
-    assert.equal((await fetch(`${url}/core/buckets.js`)).status, 404);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     core.close();

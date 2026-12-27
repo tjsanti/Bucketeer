@@ -272,10 +272,10 @@ Server configuration: `PORT` defaults to `3000`, `HOST` to `0.0.0.0`, and `DATAB
 ## Structure
 
 - `src/core/` owns budgeting rules (transaction rules in `transactions.ts`, schema history in `migrations.ts`), IDs, timestamps, money, and SQLite persistence behind `openBucketeer`. Rules live here and are never reimplemented in clients; `money.ts` and `colours.ts` are pure and shared with the browser.
-- `src/api.ts` exposes the core over HTTP and serves the UI.
+- `src/api.ts` exposes the core over HTTP and serves the UI. `src/page.ts` reads everything one page shows.
 - `src/client.ts` is the HTTP client shared by the CLI and UI.
 - `src/cli.ts` provides scriptable commands.
-- `src/ui/` is the web app, with no framework: the shell and budget picker, the Accounts page and each account's register, the Buckets page, and their dialogs. `styles.css` holds the design tokens and light/dark themes. The build bundles the Nunito and Figtree fonts from Fontsource into `dist/ui/fonts` with content-hashed names, served as immutable.
+- `src/ui/` is the web app, with no framework: the shell and budget picker, the Accounts page and each account's register, the Buckets page, and their dialogs. `styles.css` holds the design tokens and light/dark themes. The build bundles its scripts into one file, its styles into another, and the Nunito and Figtree fonts from Fontsource into `dist/ui/fonts`, all with content-hashed names, served as immutable.
 - `scripts/` holds the asset build, the browser test runner (one run per engine), the test copy (`npm run demo`) and its sample budget, the screenshot script (`npm run screenshot`) and the Docker acceptance check; `test/` holds core, API, CLI, and browser tests.
 
 ## Contributing

@@ -402,17 +402,12 @@ test("a pill change that saved but cannot be drawn says it was saved, so nobody 
   const { budgetId } = await household(app.url);
   await openBuckets(page, app.url, budgetId);
 
-  // Once the change is saved, the page's redraw gets a month it can't draw, so drawing throws. The flag is set
-  // before the page sees the save's response, so the redraw's request always finds it.
+  // Keep the successful save and give the redraw a page it can't draw.
   let saves = 0;
   await page.route("**/api/buckets/*/assign", async (route) => {
     const response = await route.fetch();
     saves += 1;
-    await route.fulfill({ response });
-  });
-  await page.route(`**/api/budgets/${budgetId}/months/*`, async (route) => {
-    if (saves > 0) await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
-    else await route.continue();
+    await route.fulfill({ response, json: { ...await response.json(), page: {} } });
   });
   await pill(page, "Fuel").fill("20");
   await pill(page, "Fuel").press("Enter");
@@ -502,4 +497,78 @@ test("Retry preserves a refused amount and an unfinished amount on another bucke
   assert.equal(await fuel.inputValue(), "20");
   assert.equal(await pill(page, "Rent").inputValue(), "35");
   assert.equal(writes, 1);
+});
+
+test("a save answered after a restore offers no Undo against the restored data", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId } = await household(url);
+  await page.goto(`${url}/settings`);
+  await page.getByRole("button", { name: "Back up now" }).click();
+  await page.getByText("Manual", { exact: true }).waitFor();
+  await openBuckets(page, url, budgetId);
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  await page.route("**/assign", async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  const saved = page.waitForResponse("**/assign");
+  await pill(page, "Fuel").fill("20");
+  await pill(page, "Fuel").press("Enter");
+  await page.locator("#settings").click();
+  await page.getByRole("button", { name: "Preview" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Restore" }).click();
+  await page.getByText("Pre-restore", { exact: true }).waitFor();
+  answer();
+  await saved;
+  await page.waitForTimeout(200);
+  assert.equal(await snack(page).isVisible(), false);
+  assert.equal(await page.getByText("Pre-restore", { exact: true }).isVisible(), true);
+});
+
+test("two saves answered out of order both stay on screen", async t => {
+  const { page, url, pageErrors } = await openApp(t);
+  const { budgetId } = await household(url);
+  await openBuckets(page, url, budgetId);
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  let commit = () => {};
+  const committed = new Promise<void>(resolve => { commit = resolve; });
+  await page.route("**/assign", async route => {
+    const response = await route.fetch();
+    commit();
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await pill(page, "Gifts").fill("10");
+  await pill(page, "Gifts").press("Enter");
+  await committed;
+  await pill(page, "Fuel").fill("20");
+  await pill(page, "Fuel").press("Enter");
+  await eventually(async () => assert.equal(await avail(page, "Fuel"), "20.00"));
+  const reread = page.waitForResponse("**/api/page/**");
+  answer();
+  await (await reread).finished();
+  await page.waitForTimeout(200);
+  assert.equal(await avail(page, "Gifts"), "110.00");
+  assert.equal(await avail(page, "Fuel"), "20.00");
+  assert.match(await readyText(page), /370\.00/);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("Cmd/Ctrl+Z does nothing once the Buckets page is left", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId } = await household(url);
+  await openBuckets(page, url, budgetId);
+  await pill(page, "Fuel").fill("20");
+  await pill(page, "Fuel").press("Enter");
+  await eventually(async () => assert.equal(await avail(page, "Fuel"), "20.00"));
+  await page.locator("#settings").click();
+  await page.getByRole("heading", { level: 1, name: "Settings" }).waitFor();
+  let writes = 0;
+  page.on("request", request => { if (request.method() === "POST") writes++; });
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.waitForTimeout(200);
+  assert.equal(writes, 0);
 });

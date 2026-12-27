@@ -3,7 +3,7 @@ import { isBucketColour } from "./colours.js";
 import { BudgetError } from "./types.js";
 import type { BudgetErrorField } from "./types.js";
 import type { BucketColour } from "./colours.js";
-import type { BucketType } from "./types.js";
+import type { BucketMoveInput, BucketType, GroupRenameInput, MoveInput } from "./types.js";
 
 export const MAX_BUCKET_NAME_LENGTH = 60;
 export const BUCKET_TYPES: readonly BucketType[] = ["recurring", "goal", "plain"];
@@ -73,20 +73,29 @@ export function readGroupName(input: unknown): string {
   return readName(fields.name, "Group");
 }
 
+export function readGroupRename(input: unknown): GroupRenameInput {
+  const { name, from } = readObject(input, "group", ["name", "from"]);
+  return { name: readName(name, "Group"), ...(from !== undefined && { from: readName(from, "Group") }) };
+}
+
 /** A 0-based position. Out-of-range values are clamped by the caller. */
 function readIndex(value: unknown): number {
   if (!Number.isSafeInteger(value)) invalid("Index must be a whole number.");
   return value as number;
 }
 
-export function readMove(input: unknown): { index: number } {
-  const fields = readObject(input, "move", ["index"]);
-  return { index: readIndex(fields.index) };
+export function readMove(input: unknown): MoveInput {
+  const { index, from } = readObject(input, "move", ["index", "from"]);
+  return { index: readIndex(index), ...(from !== undefined && { from: readIndex(from) }) };
 }
 
-export function readBucketMove(input: unknown): { groupId: string; index: number } {
-  const fields = readObject(input, "move", ["groupId", "index"]);
+function readPlace(fields: Record<string, unknown>): { groupId: string; index: number } {
   return { groupId: readId(fields.groupId, "Group"), index: readIndex(fields.index) };
+}
+
+export function readBucketMove(input: unknown): BucketMoveInput {
+  const { from, ...to } = readObject(input, "move", ["groupId", "index", "from"]);
+  return { ...readPlace(to), ...(from !== undefined && { from: readPlace(readObject(from, "move", ["groupId", "index"])) }) };
 }
 
 /** Where a bucket goes: an existing group, a group created in the same transaction, or (on edit) unchanged. */

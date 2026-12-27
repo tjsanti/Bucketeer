@@ -345,7 +345,7 @@ test("a failed preview keeps the draft and a failed conflict refresh prevents an
     await api(url, "PATCH", `/api/transactions/${sent.id}`, { amount: -6000 });
     await route.continue();
   }, { times: 1 });
-  await page.route("**/months/*", route => route.abort());
+  await page.route("**/api/page/**", route => route.abort());
   await save.click();
   await page.getByText(/register changed and couldn’t refresh/).waitFor();
   assert.equal(await editor.count(), 0);
