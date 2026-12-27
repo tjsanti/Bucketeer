@@ -8,6 +8,9 @@ const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("PORT must be an integer between 0 and 65535.");
 const cores = new CoreHolder(startup(process.env.DATABASE_PATH ?? "data/bucketeer.sqlite", process.env.BUCKETEER_BACKUP_DIR ?? ""));
 const server = createApi(cores);
+// Node drops a connection after 5 idle seconds; keeping it a minute saves a
+// network round trip on the next tap.
+server.keepAliveTimeout = 60_000;
 // Follow the active core across restores. Re-read the interval in memory so a
 // shorter schedule takes effect promptly, but normally check disk every 3 minutes.
 let checkedAt = 0;

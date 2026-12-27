@@ -2,7 +2,8 @@
    Fonts: bundled with the app (SIL OFL 1.1; licences sit beside the files).
    Variable woff2 files from Fontsource, copied into dist/ui/fonts by the
    build (scripts/copy-assets.ts). Latin and Latin Extended only; anything
-   else falls back to the system stack in --font-display and --font-body.
+   else, and a first visit until they arrive, falls back to sans-serif.
+   Looking up system-ui instead costs Safari 10 ms or more on that visit.
    ========================================================================== */
 @font-face {
   font-family: "Nunito";
@@ -61,8 +62,8 @@
   color-scheme: light;
 
   /* --- Type families --- */
-  --font-display: "Nunito", ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, sans-serif;
-  --font-body: "Figtree", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Nunito", sans-serif;
+  --font-body: "Figtree", sans-serif;
 
   /* --- Type scale (px; ratio about 1.2, tuned by hand) --- */
   --fs-xs: 12px;    /* captions, column heads */

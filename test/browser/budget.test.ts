@@ -174,6 +174,7 @@ test("a separate browser or a missing remembered budget falls back to the first 
   assert.equal(page.url(), `${url}/budgets/${second}/buckets`);
 
   // A restore can leave the remembered budget absent from the server's list.
+  await page.context().clearCookies();
   await page.context().addCookies([{ name: "bucketeer-budget", value: "missing", url }]);
   await page.goto(url);
   await ready(page);
