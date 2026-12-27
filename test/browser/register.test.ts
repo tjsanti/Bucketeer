@@ -1385,3 +1385,38 @@ test("a confirmed phone edit clears the previous uncertainty before closing", as
   assert.equal(await page.getByRole("button", { name: "Retry" }).count(), 0);
   await release();
 });
+
+test("the read behind a register shown from memory replaces an older read after a save", async t => {
+  const { page, url } = await openApp(t);
+  const { budgetId, checking } = await household(url);
+  const add = (amount: number, payee: string) => post(url, `/api/accounts/${checking.id}/transactions`, { amount, category: { kind: "income" }, payee });
+  await add(500, "First");
+  const register = `/budgets/${budgetId}/accounts/${checking.id}`;
+  await page.goto(`${url}${register}`);
+  await ready(page);
+  await page.locator("#nav-accounts").click();
+  await page.getByRole("heading", { level: 1, name: "Accounts" }).waitFor();
+  await ready(page);
+
+  // The read after the save is answered now and delivered late; the ones behind the page are answered when let go.
+  const behind: (() => Promise<void>)[] = [];
+  let late: (() => Promise<void>) | undefined;
+  await page.route(address => address.pathname === `/api/page${register}`, async route => {
+    if (new URL(route.request().url()).search) {
+      const response = await route.fetch();
+      late = () => route.fulfill({ response });
+    } else behind.push(() => route.continue());
+  });
+  await page.goBack();
+  await page.locator(".rrow", { hasText: "First" }).getByRole("checkbox", { name: "Cleared" }).click();
+  await eventually(() => assert.ok(late));
+  await add(4_200, "Second");
+  const second = page.locator(".rrow", { hasText: "Second" });
+  await eventually(async () => {
+    for (const answer of behind.splice(0)) await answer();
+    assert.equal(await second.count(), 1);
+  });
+  await late?.();
+  await page.waitForTimeout(300);
+  assert.equal(await second.count(), 1);
+});

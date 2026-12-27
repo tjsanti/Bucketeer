@@ -221,6 +221,8 @@ function refreshBackupWarning() { reportFailure(readBackupWarning(), showProblem
 window.setInterval(refreshBackupWarning, 60000);
 window.addEventListener("focus", refreshBackupWarning);
 
+const shows = (page: Page) => `${page.kind} ${"month" in page ? page.month : ""}`;
+
 /** Reads a page shown from memory again, and redraws it if the server's answer differs. */
 async function confirmPage(path: string, shown: Page, stale: () => boolean): Promise<void> {
   try {
@@ -229,14 +231,20 @@ async function confirmPage(path: string, shown: Page, stale: () => boolean): Pro
     do next = await client.page(path, stale);
     while (!stale() && client.keptPage(path) !== next);
     if (stale() || JSON.stringify(next) === JSON.stringify(shown)) return;
-    if (next.kind !== shown.kind || !refreshInPlace) return await route();
+    // Midnight can move a page without a month in its URL to the next one.
+    if (shows(next) !== shows(shown) || !refreshInPlace) return await route();
     if ("budget" in next) shell.setBudgets(next.budgets, current = next.budget);
     await new Promise(resolve => refreshInPlace?.(resolve, next));
   } catch (error) {
-    // The page stays, under the connection notice.
-    if (stale() || (error instanceof ApiError && error.code === "unreachable")) return;
-    client.forgetPage(path);
-    await route();
+    if (stale()) return;
+    if (error instanceof ApiError && (error.code === "recovery" || error.code === "upgrade_waiting")) {
+      client.forgetPage(path);
+      return await route();
+    }
+    // The page stays, with anything being typed in it, under a notice that offers Retry.
+    if (error instanceof ApiError && error.code === "unreachable") return;
+    disconnected();
+    connectionMessage.textContent = "This page could not refresh.";
   } finally {
     if (!stale()) main.removeAttribute("aria-busy");
   }
@@ -295,7 +303,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
       ...budgets.filter(({ id }) => id !== budget.id).map(({ id }) => sectionPath(id, page.section))].map(next => next + monthQuery(month));
     // A refresh reads the same month, even if the current month has changed since.
     const target = `${path}?month=${month}`;
-    const reread = <K extends Page["kind"]>() => client.page(target) as Promise<Shown<K>>;
+    const reread = <K extends Page["kind"]>() => client.page(target, stale) as Promise<Shown<K>>;
     const header = monthHeader(range, month);
 
     if (page.kind === "register") {
@@ -321,7 +329,8 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
         }
         // A manual read must not cancel the automatic retries for a confirmed write.
         // A conflict invalidates any in-flight read that predates the other tab's change.
-        const version = checked && !conflict ? revision : ++revision;
+        // The background read of a page shown from memory began after the last write, so it replaces any other read.
+        const version = checked && !conflict && !latest ? revision : ++revision;
         const superseded = () => stale() || version !== revision;
         let logged = false;
         function draw(next: typeof data): boolean {

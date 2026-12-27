@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { createClient } from "../../src/client.js";
+import type { Page as ServerPage } from "../../src/page.js";
 import { eventually, noHorizontalScroll, openApp, openContext, ready, seedBudget } from "./harness.js";
 
 const accountsPath = /\/budgets\/([^/]+)\/accounts$/;
@@ -340,12 +341,7 @@ test("a page shown from memory catches up under a refused save and an open renam
   const client = createClient(url);
   await client.createGroup(id, { name: "Bills" });
   await client.createGroup(id, { name: "Fun" });
-  const path = `/budgets/${id}/buckets`;
-  const ahead = page.waitForResponse(response => response.url().endsWith(`/api/page${path}`));
-  await page.goto(`${url}/budgets/${id}/accounts`);
-  await (await ahead).finished();
-  await ready(page);
-
+  await openAhead(page, url, id);
   const resume = await stall(page);
   await page.locator("#nav-buckets").click();
   await page.locator(".more-btn").first().click();
@@ -364,4 +360,52 @@ test("a page shown from memory catches up under a refused save and an open renam
   assert.equal(await name.inputValue(), "Bills 2");
   assert.equal(await page.locator("#budget-label").innerText(), "House");
   assert.deepEqual(pageErrors, []);
+});
+
+/** Opens the budget's Accounts page once its Buckets page has been read ahead. */
+async function openAhead(page: Page, url: string, id: string): Promise<void> {
+  const ahead = page.waitForResponse(response => response.url().endsWith(`/api/page/budgets/${id}/buckets`));
+  await page.goto(`${url}/budgets/${id}/accounts`);
+  await (await ahead).finished();
+  await ready(page);
+}
+
+test("a page shown from memory keeps its rename when the read behind it fails, and Retry catches up", async t => {
+  const { url, page } = await openApp(t);
+  const id = await seedBudget(url, "Home");
+  const client = createClient(url);
+  await client.createGroup(id, { name: "Bills" });
+  await openAhead(page, url, id);
+  await client.createGroup(id, { name: "Travel" });
+  let fail = () => {};
+  const failing = new Promise<void>(resolve => { fail = resolve; });
+  await page.route("**/api/page/**", async route => {
+    await failing;
+    await route.fulfill({ status: 500, json: { error: { code: "internal_error", message: "Something broke." } } });
+  }, { times: 1 });
+  await page.locator("#nav-buckets").click();
+  await page.locator(".more-btn").first().click();
+  await page.getByRole("menuitem", { name: "Rename group" }).click();
+  const name = page.getByRole("textbox", { name: "Group name" });
+  await name.fill("Bills 2");
+  fail();
+  await page.getByText("This page could not refresh.").waitFor();
+  assert.equal(await name.inputValue(), "Bills 2");
+  await page.getByRole("button", { name: "Retry" }).click();
+  await page.locator(".bgroup", { hasText: "Travel" }).waitFor();
+  assert.equal(await name.inputValue(), "Bills 2");
+});
+
+test("a page shown from memory moves to the new month when midnight passed since it was read", async t => {
+  const { url, page } = await openApp(t);
+  const id = await seedBudget(url, "Home");
+  await openAhead(page, url, id);
+  await page.route("**/api/page/**", async route => {
+    const response = await route.fetch();
+    const next = await response.json() as Extract<ServerPage, { kind: "buckets" }>;
+    next.month = next.range.current = next.range.last = next.view.summary.month = "2099-01";
+    await route.fulfill({ response, json: next });
+  });
+  await page.locator("#nav-buckets").click();
+  await page.getByText("January 2099").first().waitFor();
 });
