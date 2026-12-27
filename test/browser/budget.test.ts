@@ -333,3 +333,35 @@ test("reading another budget ahead leaves the last-used budget, and a save disca
   await page.getByRole("heading", { level: 1, name: "Buckets" }).waitFor();
   assert.match(await page.locator("#main").innerText(), /100/);
 });
+
+test("a page shown from memory catches up under a refused save and an open rename", async t => {
+  const { url, page, pageErrors } = await openApp(t);
+  const id = await seedBudget(url, "Home");
+  const client = createClient(url);
+  await client.createGroup(id, { name: "Bills" });
+  await client.createGroup(id, { name: "Fun" });
+  const path = `/budgets/${id}/buckets`;
+  const ahead = page.waitForResponse(response => response.url().endsWith(`/api/page${path}`));
+  await page.goto(`${url}/budgets/${id}/accounts`);
+  await (await ahead).finished();
+  await ready(page);
+
+  const resume = await stall(page);
+  await page.locator("#nav-buckets").click();
+  await page.locator(".more-btn").first().click();
+  await page.getByRole("menuitem", { name: "Rename group" }).click();
+  const name = page.getByRole("textbox", { name: "Group name" });
+  await name.fill("Fun");
+  await name.press("Enter");
+  await page.locator(".rn-err").waitFor();
+  // The refused save discarded the read on its way. Another device's change must still arrive, and the typing survive it.
+  await client.createGroup(id, { name: "Travel" });
+  await client.renameBudget(id, { name: "House" });
+  await name.fill("Bil");
+  resume();
+  await page.locator(".bgroup", { hasText: "Travel" }).waitFor();
+  await page.keyboard.type("ls 2");
+  assert.equal(await name.inputValue(), "Bills 2");
+  assert.equal(await page.locator("#budget-label").innerText(), "House");
+  assert.deepEqual(pageErrors, []);
+});

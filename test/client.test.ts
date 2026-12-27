@@ -75,3 +75,24 @@ test("a page read while a save is on its way is not kept", async t => {
   await saving;
   assert.equal(client.keptPage(path), undefined, "So does its answer, for pages read meanwhile.");
 });
+
+test("of two reads of a page the one asked for last is kept, and an abandoned one fails quietly", async t => {
+  const answers: { resolve: (answer: Response) => void; reject: (error: Error) => void }[] = [];
+  t.mock.method(globalThis, "fetch", () => new Promise<Response>((resolve, reject) => answers.push({ resolve, reject })));
+  const disconnect = t.mock.fn();
+  const client = createClient("https://example.test", undefined, disconnect);
+  const path = "/budgets/1/accounts";
+  const older = client.page(path), newer = client.page(path);
+  answers[1]!.resolve(Response.json({ kind: "accounts" }));
+  const page = await newer;
+  answers[0]!.resolve(Response.json({ kind: "accounts" }));
+  await older;
+  assert.equal(client.keptPage(path), page);
+
+  let left = false;
+  const abandoned = assert.rejects(client.page(path, () => left), { code: "unreachable" });
+  left = true;
+  answers[2]!.reject(new Error("offline"));
+  await abandoned;
+  assert.equal(disconnect.mock.callCount(), 0);
+});

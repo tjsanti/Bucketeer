@@ -158,7 +158,8 @@ function showFirstRun(): void {
 }
 
 // Keep live forms attached during recovery so field values and selection survive.
-let refreshInPlace: ((checked: (ok: boolean) => void) => void) | undefined;
+// Given a page just read, it draws that instead of asking again.
+let refreshInPlace: ((checked: (ok: boolean) => void, read?: Page) => void) | undefined;
 const retry = el("button", { type: "button", class: "btn btn-secondary" }, "Retry");
 const connectionMessage = el("span", {});
 const connection = el("div", { class: "note backup-warning connection", role: "alert" },
@@ -223,11 +224,14 @@ window.addEventListener("focus", refreshBackupWarning);
 /** Reads a page shown from memory again, and redraws it if the server's answer differs. */
 async function confirmPage(path: string, shown: Page, stale: () => boolean): Promise<void> {
   try {
-    const next = await client.page(path);
-    // A save made since has its own newer answer.
-    if (stale() || client.keptPage(path) !== next || JSON.stringify(next) === JSON.stringify(shown)) return;
-    if (next.kind === shown.kind && refreshInPlace) await new Promise(resolve => refreshInPlace?.(resolve));
-    else await route();
+    let next: Page;
+    // A save sent or answered meanwhile, even a refused one, may have changed what this read missed.
+    do next = await client.page(path, stale);
+    while (!stale() && client.keptPage(path) !== next);
+    if (stale() || JSON.stringify(next) === JSON.stringify(shown)) return;
+    if (next.kind !== shown.kind || !refreshInPlace) return await route();
+    if ("budget" in next) shell.setBudgets(next.budgets, current = next.budget);
+    await new Promise(resolve => refreshInPlace?.(resolve, next));
   } catch (error) {
     // The page stays, under the connection notice.
     if (stale() || (error instanceof ApiError && error.code === "unreachable")) return;
@@ -252,7 +256,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
   try {
     if (restored === null) return showMessage("Backup restored", "Settings could not refresh. Reload to see the restored data.");
     const initial = first?.page;
-    const page = restored ?? initial ?? kept ?? await client.page(here);
+    const page = restored ?? initial ?? kept ?? await client.page(here, stale);
     first = undefined;
     if (stale()) return;
     const { budgets } = page;
@@ -310,7 +314,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
         checkingSave: () => { if (!stale()) connection.remove(); },
       });
 
-      function refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void, conflict = false): boolean {
+      function refresh(snapshot: RegisterSnapshot | undefined, checked?: (ok: boolean) => void, conflict = false, latest?: Page): boolean {
         if (stale()) {
           checked?.(false);
           return false;
@@ -340,7 +344,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
         const delays = [1000, 3000, 8000];
         async function read(attempt: number): Promise<void> {
           if (superseded()) return checked?.(false);
-          const result = await reread<"register">().catch(() => null);
+          const result = latest as Shown<"register"> | undefined ?? await reread<"register">().catch(() => null);
           if (superseded()) return checked?.(false);
           const refreshed = !!result && draw(result);
           if (refreshed && checked && !await register.checkReconcile().catch(() => false)) return checked(false);
@@ -359,7 +363,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
         reportFailure(read(0), showProblem);
         return drawn;
       }
-      refreshInPlace = checked => refresh(undefined, checked);
+      refreshInPlace = (checked, read) => refresh(undefined, checked, false, read);
       register.render(page);
       main.replaceChildren(register.root);
       restoreMonthFocus(header);
@@ -401,7 +405,7 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
         },
       });
       buckets.render({ table: page.table, month: page.view });
-      refreshInPlace = checked => reportFailure(buckets.reconnect().then(checked), () => checked(false));
+      refreshInPlace = (checked, read) => reportFailure(buckets.reconnect(read as Shown<"buckets"> | undefined).then(checked), () => checked(false));
       showRecent(buckets.root, page);
       main.replaceChildren(buckets.root);
       restoreMonthFocus(header);
@@ -436,8 +440,9 @@ async function route(restored?: Shown<"settings"> | null): Promise<void> {
       }
     }
     accounts.render(page.accounts, page.balances);
-    refreshInPlace = checked => {
-      const version = revision;
+    refreshInPlace = (checked, read) => {
+      const version = read ? ++revision : revision;
+      if (read) return checked(refreshAccounts(read as Shown<"accounts">));
       reportFailure(reread<"accounts">().then(next => checked(version === revision && refreshAccounts(next))), () => checked(false));
     };
     showRecent(accounts.root, page);
