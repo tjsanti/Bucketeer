@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { noHorizontalScroll, openApp, ready } from "./harness.js";
+import { engine, noHorizontalScroll, openApp, ready } from "./harness.js";
 
 for (const [width, colorScheme, agent, steps] of [
   [390, "light", "iPhone", /Share.*Add to Home Screen.*Open as Web App.*Add/],
@@ -66,6 +66,33 @@ for (const mode of ["standalone", "fullscreen", "iOS", "appinstalled"]) {
     const text = await page.locator("main").innerText();
     assert.match(text, /Backups/);
     assert.doesNotMatch(text, /Install Bucketeer/);
+  });
+}
+
+// Playwright's headless Firefox hides every scroll bar, so there is nothing to tell apart there.
+const skip = engine === "firefox";
+for (const { standalone, touch, bar } of [
+  { standalone: true, touch: true, bar: false },
+  { standalone: true, touch: false, bar: true },
+  { standalone: false, touch: true, bar: true },
+]) {
+  test(`the page ${bar ? "keeps" : "hides"} its scroll bar in ${standalone ? "the installed app" : "a browser"} with ${touch ? "touch" : "a mouse"}`, { skip }, async (t) => {
+    const { url, page } = await openApp(t);
+    // No engine here can emulate an installed app, and the touch context hides every scroll bar itself, so the
+    // stylesheet's own conditions are answered instead.
+    const answer = (yes: boolean) => yes ? "(min-width:0)" : "(max-width:0)";
+    await page.route("**/ui/styles.*.css", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text())
+        .replaceAll(/\(display-mode: ?standalone\)/g, answer(standalone))
+        .replaceAll(/\(pointer: ?coarse\)/g, answer(touch));
+      await route.fulfill({ response, body });
+    });
+    await page.goto(url);
+    await ready(page);
+    const hidden = (selector: string) => page.locator(selector).evaluate((node) => getComputedStyle(node).scrollbarWidth === "none");
+    assert.equal(await hidden("html"), !bar);
+    assert.equal(await hidden("#main"), false, "only the page's own bar is hidden");
   });
 }
 

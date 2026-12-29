@@ -27,7 +27,7 @@ Bucketeer's approved visual and interaction design is called **Watercolour**. It
   - Never signal with colour alone.
   - Show negatives with a true minus sign (U+2212).
   - Respect reduced motion.
-- **Scrollbars:** thin and themed everywhere (page, dialog body, lists), using `--scroll-thumb` / `--scroll-thumb-hover` with a pill thumb on a transparent track (`scrollbar-width: thin` + `::-webkit-scrollbar`).
+- **Scrollbars:** thin and themed everywhere (page, dialog body, lists), using `--scroll-thumb` / `--scroll-thumb-hover` with a pill thumb on a transparent track (`scrollbar-width: thin` + `::-webkit-scrollbar`). In the installed app on a touch screen the page shows no scroll bar; menus and dialogs keep theirs.
 - **No usage hints in the UI.** Do not put "type here to…" text on any page. Teach later with a first-run tour or a help page.
 
 ## Buckets page: the month
