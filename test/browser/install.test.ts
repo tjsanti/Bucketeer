@@ -92,7 +92,7 @@ for (const { standalone, touch, bar } of [
     await ready(page);
     const hidden = (selector: string) => page.locator(selector).evaluate((node) => getComputedStyle(node).scrollbarWidth === "none");
     assert.equal(await hidden("html"), !bar);
-    assert.equal(await hidden("#main"), false, "only the page's own bar is hidden");
+    assert.equal(await hidden("#budget-menu"), false, "a menu keeps its bar");
   });
 }
 
