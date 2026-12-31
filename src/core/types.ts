@@ -129,8 +129,8 @@ export type GroupMonth = BucketGroup & GroupTotals;
 
 /**
  * The summary strip for one month (ADR-0003). Unassigned is the pool, the same figure in every month.
- * Money paid directly into buckets counts in both Income and Assigned, so the month's change in Ready to
- * assign is always income − assigned.
+ * Money paid directly into buckets counts in both Income and Assigned, so the month's change in Unassigned
+ * is always income − assigned.
  */
 export interface MonthSummary {
   month: string;

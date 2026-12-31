@@ -90,7 +90,7 @@ A bucket whose Available is below zero. It stays overspent, month after month, u
 ## The pool and rain
 
 **Unassigned**:
-The single pool of unassigned money across all months: starting balances plus Income, minus everything assigned from it. It can go negative.
+The amount left to assign across all months, calculated as starting balances plus Income, minus everything assigned from it. It can go negative.
 _Avoid_: To be budgeted, Ready to assign, available to budget
 
 **Rain**:

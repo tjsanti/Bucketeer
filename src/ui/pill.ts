@@ -1,5 +1,5 @@
-// The Buckets page's add/take pill (desktop): an 80×24 input on every active bucket row. Typing adds from Ready to
-// assign and a leading minus takes back. Focus opens the row panel (assigned this month and spent); a valid draft
+// The Buckets page's add/take pill (desktop): an 80×24 input on every active bucket row. Typing adds from Unassigned
+// and a leading minus takes back. Focus opens the row panel (assigned this month and spent); a valid draft
 // previews before → after there, in the row's Available and in the strip's Unassigned. Errors float beside
 // the pill. Enter applies and keeps focus, Tab applies a valid draft and moves to the next bucket's pill (an
 // invalid one is kept), Escape clears. The page re-renders after every change; drafts and focus survive that.
