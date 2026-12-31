@@ -77,7 +77,7 @@ for (const { standalone, touch, bar } of [
   { standalone: false, touch: true, bar: true },
 ]) {
   test(`${bar ? "scroll bars show" : "no scroll bar shows"} in ${standalone ? "the installed app" : "a browser"} with ${touch ? "touch" : "a mouse"}`, { skip }, async (t) => {
-    const { url, page } = await openApp(t);
+    const { url, page } = await openApp(t, { width: 390 });
     // No engine here can emulate an installed app, and the touch context hides every scroll bar itself, so the
     // stylesheet's own conditions are answered instead.
     const answer = (yes: boolean) => yes ? "(min-width:0)" : "(max-width:0)";
@@ -88,11 +88,18 @@ for (const { standalone, touch, bar } of [
         .replaceAll(/\(pointer: ?coarse\)/g, answer(touch));
       await route.fulfill({ response, body });
     });
-    await page.goto(`${url}/budgets/${await seedBudget(url, "Home")}/buckets`);
+    const budget = await seedBudget(url, "Home");
+    const response = await page.request.post(`${url}/api/budgets/${budget}/accounts`, {
+      data: { name: "Checking", type: "checking", startingBalance: 0, startingDate: "2026-01-01" },
+    });
+    assert.equal(response.status(), 201);
+    const { id } = (await response.json()) as { id: string };
+    await page.goto(`${url}/budgets/${budget}/accounts/${id}`);
     await ready(page);
-    await page.getByRole("button", { name: "Add bucket" }).first().click();
-    await page.locator("dialog[open] .sheet-body").waitFor();
-    // The page, the budget menu, the dialog and its dropdowns: every area that scrolls agrees.
+    await page.getByRole("button", { name: "New transaction" }).click();
+    await page.getByRole("combobox", { name: "Category" }).click();
+    await page.locator("dialog[open] .sheet-body .picker").waitFor();
+    // Every element agrees, among them the page, the budget menu, the sheet and its category list.
     const hidden = await page.evaluate(() => [...new Set([...document.querySelectorAll("*")].map((node) => getComputedStyle(node).scrollbarWidth === "none"))]);
     assert.deepEqual(hidden, [!bar]);
   });
