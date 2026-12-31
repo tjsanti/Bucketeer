@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { engine, noHorizontalScroll, openApp, ready } from "./harness.js";
+import { engine, noHorizontalScroll, openApp, ready, seedBudget } from "./harness.js";
 
 for (const [width, colorScheme, agent, steps] of [
   [390, "light", "iPhone", /Share.*Add to Home Screen.*Open as Web App.*Add/],
@@ -76,7 +76,7 @@ for (const { standalone, touch, bar } of [
   { standalone: true, touch: false, bar: true },
   { standalone: false, touch: true, bar: true },
 ]) {
-  test(`the page ${bar ? "keeps" : "hides"} its scroll bar in ${standalone ? "the installed app" : "a browser"} with ${touch ? "touch" : "a mouse"}`, { skip }, async (t) => {
+  test(`${bar ? "scroll bars show" : "no scroll bar shows"} in ${standalone ? "the installed app" : "a browser"} with ${touch ? "touch" : "a mouse"}`, { skip }, async (t) => {
     const { url, page } = await openApp(t);
     // No engine here can emulate an installed app, and the touch context hides every scroll bar itself, so the
     // stylesheet's own conditions are answered instead.
@@ -88,11 +88,13 @@ for (const { standalone, touch, bar } of [
         .replaceAll(/\(pointer: ?coarse\)/g, answer(touch));
       await route.fulfill({ response, body });
     });
-    await page.goto(url);
+    await page.goto(`${url}/budgets/${await seedBudget(url, "Home")}/buckets`);
     await ready(page);
-    const hidden = (selector: string) => page.locator(selector).evaluate((node) => getComputedStyle(node).scrollbarWidth === "none");
-    assert.equal(await hidden("html"), !bar);
-    assert.equal(await hidden("#budget-menu"), false, "a menu keeps its bar");
+    await page.getByRole("button", { name: "Add bucket" }).first().click();
+    await page.locator("dialog[open] .sheet-body").waitFor();
+    // The page, the budget menu, the dialog and its dropdowns: every area that scrolls agrees.
+    const hidden = await page.evaluate(() => [...new Set([...document.querySelectorAll("*")].map((node) => getComputedStyle(node).scrollbarWidth === "none"))]);
+    assert.deepEqual(hidden, [!bar]);
   });
 }
 

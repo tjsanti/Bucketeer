@@ -340,9 +340,9 @@ button, a { touch-action: manipulation; }
 @supports selector(::-webkit-scrollbar) {
   * { scrollbar-width: auto; scrollbar-color: auto; }
 }
-/* The installed app on a touch screen shows no bar on the page itself; menus and dialogs keep theirs. */
+/* The installed app on a touch screen shows no scroll bar anywhere. */
 @media (display-mode: standalone) and (pointer: coarse) {
-  html { scrollbar-width: none; }
+  * { scrollbar-width: none; }
 }
 html:has(dialog[open]) { overflow: hidden; }
 .sheet-body { overscroll-behavior: contain; }
