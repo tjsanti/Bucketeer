@@ -15,7 +15,7 @@ function household() {
 
 const transfer = (accountId: string) => ({ kind: "transfer", accountId });
 
-test("a transfer pays the card off without touching Ready to assign", () => {
+test("a transfer pays the card off without touching Unassigned", () => {
   const { core, budget, checking, visa } = household();
   try {
     const payment = core.addTransaction(checking.id, { date: "2026-11-18", amount: -41_209, memo: "Pay off", category: transfer(visa.id) });

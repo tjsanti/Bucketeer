@@ -19,8 +19,8 @@ Bucketeer's approved visual and interaction design is called **Watercolour**. It
 - **Colour roles** (never mix them):
   - Neutrals: sky-tinted greys.
   - Accent: lake teal (`--accent`), for primary actions and focus.
-  - Unassigned: violet (`--unassigned`), used only for Ready to assign and Make it rain.
-  - Overspent: deep rose-red (`--over`), the only strong warning. Used for overspent buckets and for a negative Ready to assign.
+  - Unassigned: violet (`--unassigned`), used only for Unassigned and Make it rain.
+  - Overspent: deep rose-red (`--over`), the only strong warning. Used for overspent buckets and for a negative Unassigned.
   - Bucket colours: 16 hues (`--b-*`) for identity only. They never carry meaning. No bucket hue may sit near the overspent red.
 - **Accessibility:**
   - Text contrast at least 4.5:1; control outlines at least 3:1.
@@ -37,11 +37,11 @@ The Buckets page is the month screen. "Buckets page: rows, dialog and reordering
 - **Layout (desktop):**
   - A left sidebar with the brand, the budget picker, navigation (Buckets, Accounts), and accounts with their balances and total.
   - A month header with previous/next arrows and a month-and-year picker.
-  - One compact summary strip: Ready to assign (largest, violet, small cents) with **Make it rain** beside it, then Income, Assigned and Spent.
+  - One compact summary strip: Unassigned (largest, violet, small cents) with **Make it rain** beside it, then Income, Assigned and Spent.
     - Income and Assigned both include money paid directly into buckets (ADR-0003).
-    - A negative Ready to assign is in the overspent red with a true minus sign.
+    - A negative Unassigned is in the overspent red with a true minus sign.
     - Rain fills strictly top to bottom (ADR-0005). Make it rain is hidden for past months.
-    - Everyday figures never break mid-number (a figure too long for its cell still wraps rather than lose digits). When the strip is under 900px wide (the top bar range, and 1140–1232px windows beside the sidebar) it takes the phone's arrangement: Ready to assign across the top, Income · Assigned · Spent under it; Make it rain drops under the figure if the two don't fit.
+    - Everyday figures never break mid-number (a figure too long for its cell still wraps rather than lose digits). When the strip is under 900px wide (the top bar range, and 1140–1232px windows beside the sidebar) it takes the phone's arrangement: Unassigned across the top, Income · Assigned · Spent under it; Make it rain drops under the figure if the two don't fit.
   - The bucket table, then Recent activity (read-only, with a "View all transactions" link).
 - **Table columns:** Bucket (colour dot and name) · Target or goal · Spent · Add / take · **Available**.
   - Available is the one emphasised column, with a continuous tint.
@@ -61,11 +61,11 @@ The Buckets page is the month screen. "Buckets page: rows, dialog and reordering
 - **Available:** a bare number with no state words (no Paid, Funded, On track or Saving). The only state shown is **overspent**: a true minus sign, a red figure and a red-tinted cell with a left rule.
 - **Add / take pill** (replaces the Assigned column):
   - An 80×24 pill input on every row, empty at rest with a 3:1 outline. On row hover it shows "+ / −".
-  - Typing an amount adds from Ready to assign. A leading `-` takes money back to Ready to assign, and is displayed as a true minus.
+  - Typing an amount adds from Unassigned. A leading `-` takes money back to Unassigned, and is displayed as a true minus.
   - Focusing a pill opens a short panel inside its row: assigned this month (with "of" what the bucket wants each month) and spent. Carried in is not shown.
-  - While typing, the panel shows before → after for Available, Ready to assign and Assigned. The row's Available figure and the summary's Ready to assign also preview the result, with a dashed underline.
+  - While typing, the panel shows before → after for Available, Unassigned and Assigned. The row's Available figure and the summary's Unassigned also preview the result, with a dashed underline.
   - Errors appear as a one-line note floating beside the pill. They never push rows down.
-    - "Only $412.50 is ready to assign. You can add up to that."
+    - "Only $412.50 is unassigned. You can add up to that."
     - "Gifts has $455.00 available. You can take up to that."
     - Malformed amounts are rejected.
   - Enter applies and keeps focus. Tab applies a valid draft and moves to the next bucket, skipping group rows; an invalid draft is kept, not applied, and does not trap focus. Escape clears.
@@ -73,7 +73,7 @@ The Buckets page is the month screen. "Buckets page: rows, dialog and reordering
 - **No spending entry on this page.** Transactions are entered on the Transactions page and the Account pages.
 - **Phone (390px):**
   - Rows show the name, the target or goal details and Available, with a chevron. Rows start at 54px, or 74px for goals, and grow to show all text.
-  - Ready to assign and Make it rain appear in the first screen.
+  - Unassigned and Make it rain appear in the first screen.
   - Tapping a row opens a bottom sheet. Its first tab is **Add / take**:
     - it shows Available and the bucket's figures;
     - an Add | Take toggle replaces the minus key, which phone keypads lack;
@@ -85,7 +85,7 @@ The Buckets page is the month screen. "Buckets page: rows, dialog and reordering
 
 ## Narrow desktop (761–1139px)
 
-Beside the 252px sidebar the desktop pages ran out of room below about 1130px without ever scrolling sideways: overlapping register headers, a Category field too narrow for "Groceries", clipped group names, a Ready to assign figure broken across lines.
+Beside the 252px sidebar the desktop pages ran out of room below about 1130px without ever scrolling sideways: overlapping register headers, a Category field too narrow for "Groceries", clipped group names, an Unassigned figure broken across lines.
 
 - **At 1139px and under the sidebar becomes the phone's top bar:** brand, budget picker and theme toggle on one row, the two-tab nav (Buckets | Accounts) under it at full width. At phone widths the budget picker takes its own full-width row so long budget names remain readable. The sidebar's account list with balances and total is not shown; accounts stay one click away on the Accounts page. `main` gutters are 24px (16px on phone).
 - **Page content stays desktop down to 761px:** the inline register entry, the Add / take pill, the Spent column, centred dialogs and drag reorder. At 760px and below the phone layout applies.
@@ -116,7 +116,7 @@ Beside the 252px sidebar the desktop pages ran out of room below about 1130px wi
 
 ### Core requirements from the Accounts design
 - Account: name, type, starting balance and date, closed flag (close requires zero balance), order.
-- **Starting balance counts as money to assign**: an account's opening balance flows into Ready to assign; a card's negative opening reduces it.
+- **Starting balance counts as money to assign**: an account's opening balance flows into Unassigned; a card's negative opening reduces it.
 - Transaction: account, date, payee, memo, signed amount (cents), cleared (new transactions start uncleared; each half of a transfer clears on its own); category = bucket | Income | transfer (linked pair) | split (lines summing exactly to the amount).
 - Balance, cleared balance, uncleared count, last reconciled date per account; payee → last category lookup.
 - Reconcile (ADR-0008): the account stores only its last reconciled date; the bank balance is never stored. Cleared balance = starting balance + cleared transactions.
@@ -154,7 +154,7 @@ Beside the 252px sidebar the desktop pages ran out of room below about 1130px wi
   - **Validation:** one note in neutral ink with an alert icon, never red. The bad field gets focus.
   - **Archive** (Edit only, below a divider, like Close account):
     - at 0.00, "Archive Rent";
-    - positive: a preview ("Clothing 186.53 → 0.00 · Ready to assign +186.53"), then "**Archive and return $186.53**";
+    - positive: a preview ("Clothing 186.53 → 0.00 · Unassigned +186.53"), then "**Archive and return $186.53**";
     - overspent: the button is disabled, with "Can’t archive while Available is −18.25".
     - Undo is in the snackbar.
 - **Reordering.**
@@ -173,7 +173,7 @@ Beside the 252px sidebar the desktop pages ran out of room below about 1130px wi
   - A goal month is checked against the current month only when it is set or changed, so an overdue goal can still be edited.
 - Create can make the bucket's group in the same transaction. A group change appends the bucket to the end of the new group.
 - Move bucket (group + index) and move group (index) are atomic and renumber the orders.
-- **Archive rule:** refused when Available < 0. When Available > 0, the exact amount returns to Ready to assign in the same transaction. Restore appends the bucket to the end of its group (or, if that group was deleted, to the first group) and never duplicates a group name.
+- **Archive rule:** refused when Available < 0. When Available > 0, the exact amount returns to Unassigned in the same transaction. Restore appends the bucket to the end of its group (or, if that group was deleted, to the first group) and never duplicates a group name.
 - Palette order and the least-used-hue rule live in a pure shared module, like `money.ts`.
 
 ## Settings and backups

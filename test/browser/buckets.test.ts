@@ -652,7 +652,7 @@ test("each group is its own card with the page showing between, under one header
     // Its Available cell a shade deeper: apart from the row, and further from the page.
     assert.ok(distance(look.groupAvail, tint.rgb) >= 10, `${where}: the group's Available cell is a shade apart (${distance(look.groupAvail, tint.rgb).toFixed(1)})`);
     assert.ok(distance(look.groupAvail, look.pageBackground) > fromPage, `${where}: the group's Available cell is deeper than its row`);
-    // Not the violet of Ready to assign (254°) or the overspent red (350°): the same 25° floor the bucket hues keep.
+    // Not the violet of Unassigned (254°) or the overspent red (350°): the same 25° floor the bucket hues keep.
     const hueGap = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
     assert.ok(hueGap(tint.hue, 254) >= 25 && hueGap(tint.hue, 350) >= 25, `${where}: the tint stays clear of violet and red (${tint.hue.toFixed(0)}°)`);
     for (const ratio of look.inkContrast) assert.ok(ratio >= 4.5, `${where}: group row text keeps 4.5:1 on the tint (${ratio.toFixed(2)})`);
@@ -907,10 +907,10 @@ test("available figures: positive and overspent rendering, and the archive secti
     await dialog.waitFor({ state: "detached" });
 
     await page.getByRole("button", { name: "Edit Groceries" }).click();
-    assert.equal(compact(await dialog.locator(".arch-prev").innerText()), "Groceries 186.53 → 0.00 Ready to assign +186.53");
+    assert.equal(compact(await dialog.locator(".arch-prev").innerText()), "Groceries 186.53 → 0.00 Unassigned +186.53");
     assert.equal(await dialog.getByRole("button", { name: "Archive and return $186.53" }).isEnabled(), true);
     assert.equal(await dialog.locator(".sheet-body").evaluate((node) => node.scrollHeight <= node.clientHeight), true);
-    // The positive path: the money goes back to Ready to assign (2,000.00 − 186.53 − 1,240.00 + 186.53), and
+    // The positive path: the money goes back to Unassigned (2,000.00 − 186.53 − 1,240.00 + 186.53), and
     // Undo restores the bucket without re-assigning it.
     assert.equal(compact(await page.getByRole("region", { name: "Month summary" }).locator(".ready-figure").innerText()), "$573.47");
     await dialog.getByRole("button", { name: "Archive and return $186.53" }).click();

@@ -325,7 +325,7 @@ test("reading another budget ahead leaves the last-used budget, and a save disca
   await sheet.getByLabel(/starting balance/i).fill("100");
   await sheet.getByRole("button", { name: "Add account" }).click();
   await sheet.waitFor({ state: "detached" });
-  // Ready to assign is new, so the Buckets page read before the save must not appear.
+  // Unassigned is new, so the Buckets page read before the save must not appear.
   const resume = await stall(page);
   await page.locator("#nav-buckets").click();
   await page.locator("#main.waiting").waitFor();

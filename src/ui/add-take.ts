@@ -1,6 +1,6 @@
 // The add/take rules shared by the desktop pill and the phone sheet: what a typed draft means for one bucket.
-// Pure and DOM-free. A positive change adds from Ready to assign; a negative one takes back to it. The limits are
-// the server's figures (Ready to assign, and each bucket's takeable) and the refusals are core's own wording.
+// Pure and DOM-free. A positive change adds from Unassigned; a negative one takes back to it. The limits are
+// the server's figures (Unassigned, and each bucket's takeable) and the refusals are core's own wording.
 import { addRefusal, takeRefusal } from "../core/refusals.js";
 import { formatMoney } from "../core/money.js";
 
@@ -13,7 +13,7 @@ export type Draft =
   | { kind: "error"; message: string }
   | { kind: "ok"; delta: number };
 
-/** Reads a draft such as "20", "+20.50", "-20" or "−20" against the bucket's takeable and Ready to assign (cents). */
+/** Reads a draft such as "20", "+20.50", "-20" or "−20" against the bucket's takeable and Unassigned (cents). */
 export function readDraft(text: string, bucket: { name: string; takeable: number }, readyToAssign: number): Draft {
   let rest = text.trim();
   if (!rest) return { kind: "empty" };

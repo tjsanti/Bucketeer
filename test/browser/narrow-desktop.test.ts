@@ -201,7 +201,7 @@ test("from 800 to 1280px the register keeps its desktop entry row, under a top b
 
 /**
  * The measured Buckets case: four accounts opened this month, one paycheque, and Fixed, Everyday and Goals with
- * recurring, goal and plain buckets. Ready to assign is $12,513.35; Income $2,412.00, Assigned $6,928.06, Spent $1,977.02.
+ * recurring, goal and plain buckets. Unassigned is $12,513.35; Income $2,412.00, Assigned $6,928.06, Spent $1,977.02.
  */
 async function bucketsHousehold(url: string) {
   const budgetId = await seedBudget(url, "Household");
@@ -284,8 +284,8 @@ async function assertFigureFits(figure: Locator, cell: string, where: string): P
 const summaryStrip = (page: Page) => page.getByRole("region", { name: "Month summary" });
 
 /**
- * Ready to assign above Income, Assigned and Spent (`stacked`), or all four in one row; every figure on one line
- * inside its cell; Make it rain inside Ready to assign, clear of its figure.
+ * Unassigned above Income, Assigned and Spent (`stacked`), or all four in one row; every figure on one line
+ * inside its cell; Make it rain inside Unassigned, clear of its figure.
  */
 async function assertSummaryStrip(page: Page, stacked: boolean, where: string): Promise<void> {
   const strip = summaryStrip(page);
@@ -295,19 +295,19 @@ async function assertSummaryStrip(page: Page, stacked: boolean, where: string): 
   const sameTop = (a: Rect, b: Rect) => Math.abs(a.y - b.y) <= 1;
   if (stacked) {
     assert.ok(Math.abs(ready.x - stripBox.x) <= 1 && Math.abs(ready.width - stripBox.width) <= 1,
-      `${where}: Ready to assign spans the ${stripBox.width.toFixed(0)}px strip (it is ${ready.width.toFixed(0)}px)`);
-    for (const stat of stats) assert.ok(stat.y >= ready.y + ready.height - 1, `${where}: the stats sit under Ready to assign`);
+      `${where}: Unassigned spans the ${stripBox.width.toFixed(0)}px strip (it is ${ready.width.toFixed(0)}px)`);
+    for (const stat of stats) assert.ok(stat.y >= ready.y + ready.height - 1, `${where}: the stats sit under Unassigned`);
     assert.ok(sameTop(stats[0]!, stats[1]!) && sameTop(stats[1]!, stats[2]!), `${where}: Income, Assigned and Spent share a row`);
   } else {
-    for (const stat of stats) assert.ok(sameTop(ready, stat), `${where}: Ready to assign and the stats share one row in the ${stripBox.width.toFixed(0)}px strip`);
-    assert.ok(ready.x + ready.width <= stats[0]!.x + 1, `${where}: Ready to assign comes first`);
+    for (const stat of stats) assert.ok(sameTop(ready, stat), `${where}: Unassigned and the stats share one row in the ${stripBox.width.toFixed(0)}px strip`);
+    assert.ok(ready.x + ready.width <= stats[0]!.x + 1, `${where}: Unassigned comes first`);
   }
   for (const [index, stat] of stats.slice(0, -1).entries()) assert.ok(stat.x + stat.width <= stats[index + 1]!.x + 1, `${where}: the stats sit left to right`);
 
-  const figure = await assertFigureFits(strip.locator(".ready-figure"), ".ready", `${where} Ready to assign`);
+  const figure = await assertFigureFits(strip.locator(".ready-figure"), ".ready", `${where} Unassigned`);
   for (const index of [0, 1, 2]) await assertFigureFits(strip.locator(".stat .figure").nth(index), ".stat", `${where} a stat`);
   const button = await box(strip.getByRole("button", { name: "Make it rain" }));
-  assert.ok(inside(button, ready) && inside(button, stripBox), `${where}: Make it rain sits inside Ready to assign and the strip`);
+  assert.ok(inside(button, ready) && inside(button, stripBox), `${where}: Make it rain sits inside Unassigned and the strip`);
   assert.ok(apart(button, figure), `${where}: Make it rain is clear of the figure`);
 }
 
@@ -378,7 +378,7 @@ test("from 800 to 1280px the Buckets page's summary strip and table keep every f
 
   for (const width of [...topBarWidths, ...sidebarWidths]) {
     const stacked = stackedAt.has(width);
-    await t.test(`${width}px: the summary strip ${stacked ? "puts Ready to assign above the stats" : "sits in one row"}, and no figure breaks`, { timeout: 30_000 }, async () => {
+    await t.test(`${width}px: the summary strip ${stacked ? "puts Unassigned above the stats" : "sits in one row"}, and no figure breaks`, { timeout: 30_000 }, async () => {
       const where = `At ${width}px`;
       await open(width);
       const strip = summaryStrip(page);
@@ -427,12 +427,12 @@ test("from 800 to 1280px the Buckets page's summary strip and table keep every f
         assert.equal(await row.getByRole("textbox", { name: /^Add to or take from / }).isVisible(), true, `${where}: a bucket has its pill`);
       }
 
-      // Too much for Ready to assign: the note beside the pill shows whole, cut by neither its card nor the window.
+      // Too much for Unassigned: the note beside the pill shows whole, cut by neither its card nor the window.
       const pill = grid.getByRole("textbox", { name: "Add to or take from Groceries" });
       await pill.focus();
       await pill.pressSequentially("20000");
       const note = grid.locator(".brow", { hasText: "Groceries" }).getByRole("alert");
-      assert.equal((await note.innerText()).replace(/\s+/g, " ").trim(), "Only $12,513.35 is ready to assign. You can add up to that.");
+      assert.equal((await note.innerText()).replace(/\s+/g, " ").trim(), "Only $12,513.35 is unassigned. You can add up to that.");
       assert.deepEqual(await clippedBy(note), [], `${where}: the note is cut off`);
       await pill.press("Escape");
       await note.waitFor({ state: "detached" });
@@ -446,7 +446,7 @@ test("from 800 to 1280px the Buckets page's summary strip and table keep every f
 /**
  * Five figures in every stat: Checking at $153,456.78 from last month, all but $30,000.00 assigned to Nest egg then,
  * and this month $15,234.56 of income, $12,345.67 assigned to Renovation and $10,987.65 spent from it.
- * Ready to assign is $32,888.89; Nest egg and its group Savings have $123,456.78 available.
+ * Unassigned is $32,888.89; Nest egg and its group Savings have $123,456.78 available.
  */
 async function bigMonth(url: string) {
   const budgetId = await seedBudget(url, "Renovation year");
@@ -462,12 +462,12 @@ async function bigMonth(url: string) {
   return { budgetId };
 }
 
-test("at 320, 360 and 390px the phone's strip keeps five-figure stats and Ready to assign on one line", { timeout: 90_000 }, async (t) => {
+test("at 320, 360 and 390px the phone's strip keeps five-figure stats and Unassigned on one line", { timeout: 90_000 }, async (t) => {
   const app = await openApp(t, { width: 390, height: 844, touch: true });
   const { page } = app;
   const { budgetId } = await bigMonth(app.url);
   for (const width of [320, 360, 390]) {
-    await t.test(`${width}px: Ready to assign spans the strip and every figure shows whole`, { timeout: 30_000 }, async () => {
+    await t.test(`${width}px: Unassigned spans the strip and every figure shows whole`, { timeout: 30_000 }, async () => {
       const where = `At ${width}px`;
       await openAt(page, `${app.url}/budgets/${budgetId}/buckets`, { width, height: 844 });
       const strip = summaryStrip(page);

@@ -13,7 +13,7 @@ A real place money sits: checking, savings, a credit card or cash. Its balance i
 _Avoid_: Wallet (except as an account's name)
 
 **Starting balance**:
-What the bank showed for an account when it was added to the budget. It counts toward Ready to assign; a credit card's starting debt reduces it.
+What the bank showed for an account when it was added to the budget. It counts toward Unassigned; a credit card's starting debt reduces it.
 _Avoid_: Opening balance, initial balance
 
 ## Buckets
@@ -52,28 +52,28 @@ _Avoid_: Entry, posting
 
 **Category**:
 What a transaction is filed under: Income, a bucket, a split across buckets, or a transfer.
-_Avoid_: Ready to assign (as a category)
+_Avoid_: Unassigned (as a category)
 
 **Income**:
-The category for money in that feeds Ready to assign. It is always a whole transaction with a positive amount and is never a bucket or a split line.
+The category for money in that feeds Unassigned. It is always a whole transaction with a positive amount and is never a bucket or a split line.
 _Avoid_: Inflow, deposit
 
 **Split**:
 A transaction divided into lines across several buckets. Every line has the transaction's sign, and the lines sum exactly to it.
 
 **Transfer**:
-A linked pair of transactions moving money between two accounts. It touches no bucket and does not change Ready to assign. Paying a credit card is a transfer.
+A linked pair of transactions moving money between two accounts. It touches no bucket and does not change Unassigned. Paying a credit card is a transfer.
 
 **Spent**:
 The money out of a bucket in a month, counted gross. Money paid back into the bucket never reduces it.
 _Avoid_: Activity, outflow
 
 **Assigned**:
-The money put into a bucket in a month: from Ready to assign (by hand or by rain) or paid directly into the bucket by a transaction. A bucket does not know where its money came from.
+The money put into a bucket in a month: from Unassigned (by hand or by rain) or paid directly into the bucket by a transaction. A bucket does not know where its money came from.
 _Avoid_: Budgeted, allocated, received
 
 **Assign / Take**:
-Moving money from Ready to assign into a bucket, or from a bucket back to Ready to assign, for a given month.
+Moving money from Unassigned into a bucket, or from a bucket back to Unassigned, for a given month.
 _Avoid_: Fund, unassign, withdraw
 
 **Available**:
@@ -89,12 +89,12 @@ A bucket whose Available is below zero. It stays overspent, month after month, u
 
 ## The pool and rain
 
-**Ready to assign**:
+**Unassigned**:
 The single pool of unassigned money across all months: starting balances plus Income, minus everything assigned from it. It can go negative.
-_Avoid_: To be budgeted, unassigned, available to budget
+_Avoid_: To be budgeted, Ready to assign, available to budget
 
 **Rain**:
-Filling buckets from Ready to assign for one month, strictly in bucket order, until each bucket's need is met or the money runs out. It is started by hand with Make it rain.
+Filling buckets from Unassigned for one month, strictly in bucket order, until each bucket's need is met or the money runs out. It is started by hand with Make it rain.
 _Avoid_: Auto-assign, distribute
 
 **Need**:

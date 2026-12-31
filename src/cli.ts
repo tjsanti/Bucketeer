@@ -65,18 +65,18 @@ Options:
   --account <id> Account for tx list and tx add
   --date <date>  Balance date for a new account, or a transaction's date
                  (default: today in the server's time zone)
-  --income       File the transaction as Income, which adds to Ready to assign
+  --income       File the transaction as Income, which adds to Unassigned
   --bucket <id>  File the transaction to a bucket: money out is spent, money in is assigned to it
   --line <bucketId>:<amount>
                  One line of a split, repeated for each bucket (at least two). Lines share the
                  transaction's sign and add up to --amount
   --transfer <account-id>
                  Move money to (negative amount) or from (positive) another account in the budget;
-                 the other side is recorded there, and no bucket or Ready to assign changes
+                 the other side is recorded there, and no bucket or Unassigned changes
   --type <type>  For buckets: recurring (--amount per month), goal (--amount by --by), or plain (default)
   --amount <amount>
                  Dollars: 160, 3,000.00 (signed for transactions, where Income is positive;
-                 signed for assign, where -50 takes money back to Ready to assign)
+                 signed for assign, where -50 takes money back to Unassigned)
   --by <month>   A goal's month, YYYY-MM
   --month <month>
                  YYYY-MM: for tx list, only that month's transactions, then the balance at its end;
@@ -357,7 +357,7 @@ try {
       result = view;
       if (!jsonOutput) {
         const { month, readyToAssign, income, assigned, spent } = view.summary;
-        const summary = `${month}\tReady to assign\t${formatMoney(readyToAssign)}\tIncome\t${formatMoney(income)}\tAssigned\t${formatMoney(assigned)}\tSpent\t${formatMoney(spent)}`;
+        const summary = `${month}\tUnassigned\t${formatMoney(readyToAssign)}\tIncome\t${formatMoney(income)}\tAssigned\t${formatMoney(assigned)}\tSpent\t${formatMoney(spent)}`;
         console.log([summary, ...view.buckets.map((bucket) => formatBucketMonth(bucket, view.groups))].join("\n"));
       }
     } else if (command === "assign" && action !== undefined && values.amount !== undefined) {

@@ -130,7 +130,7 @@ try {
   cliFails("not_found", "account", "close", "missing");
   let accounts = JSON.parse(cli("account", "list", ...budgetArgs, "--json"));
   assert.deepEqual(accounts, [renamed, visa, JSON.parse(cli("account", "reopen", wallet.id, "--json"))]);
-  // Income: it fills Ready to assign and the account's balance; a card's starting debt still reduces Ready to assign.
+  // Income: it fills Unassigned and the account's balance; a card's starting debt still reduces Unassigned.
   const ready = () => JSON.parse(cli("ready", ...budgetArgs, "--json")).readyToAssign;
   assert.equal(ready(), 58791);
   assert.equal(cli("ready", ...budgetArgs), "587.91");
@@ -215,7 +215,7 @@ try {
   cliFails("not_found", "group", "delete", "missing");
   cliFails("not_found", "bucket", "add", ...budgetArgs, "--name", "Car", "--group", "missing");
   // Spending: a bucket takes either sign. Money out is Spent, money back in is assigned to the bucket, and
-  // neither moves Ready to assign.
+  // neither moves Unassigned.
   // A bucket's figures in a month (default: the server's current month).
   const bucketOf = (id: string, ...month: string[]) => JSON.parse(cli("month", ...budgetArgs, ...month, "--json")).buckets.find((bucket: { id: string }) => bucket.id === id);
   const eatingOut = JSON.parse(cli("bucket", "add", ...budgetArgs, "--name", "Eating out", "--group", fixed.id, "--json"));
@@ -229,7 +229,7 @@ try {
   assert.deepEqual([bucketOf(eatingOut.id).available, bucketOf(eatingOut.id).spent], [-9000, 12000]);
   assert.equal(ready(), readyBeforeSpending);
   cliFails("usage", "tx", "add", ...accountArgs, "--amount", "-5", "--income", "--bucket", eatingOut.id);
-  // Archiving returns money left in a bucket to Ready to assign; an archived bucket takes no new money,
+  // Archiving returns money left in a bucket to Unassigned; an archived bucket takes no new money,
   // but what was filed to it stays and can still be edited.
   const coat = JSON.parse(cli("tx", "add", ...accountArgs, "--amount", "-40", "--bucket", clothing.id, "--payee", "Coat", "--json"));
   cli("tx", "add", ...accountArgs, "--amount", "50", "--bucket", clothing.id);
@@ -242,25 +242,25 @@ try {
   const kept = JSON.parse(cli("tx", "edit", coat.id, "--memo", "Winter", "--json"));
   assert.deepEqual([kept.memo, kept.category], ["Winter", { kind: "bucket", bucketId: clothing.id }]);
   cli("bucket", "restore", clothing.id);
-  // Assigning: every assign and take is a signed ledger entry in a month, drawn from one Ready to assign.
+  // Assigning: every assign and take is a signed ledger entry in a month, drawn from the shared Unassigned balance.
   const month = JSON.parse(cli("month", ...budgetArgs, "--json")).summary.month as string;
   const nextMonth = `${Number(month.slice(5)) === 12 ? Number(month.slice(0, 4)) + 1 : month.slice(0, 4)}-${String(Number(month.slice(5)) % 12 + 1).padStart(2, "0")}`;
   const readyBeforeAssigning = ready();
-  assert.ok(readyBeforeAssigning >= 165000, "The acceptance budget has enough ready to assign Rent.");
+  assert.ok(readyBeforeAssigning >= 165000, "The acceptance budget has enough unassigned money for Rent.");
   const assigned = JSON.parse(cli("assign", rent.id, "--amount", "1650", "--json"));
   assert.deepEqual([assigned.month, assigned.assigned, assigned.available], [month, 165000, 165000]);
   assert.equal(ready(), readyBeforeAssigning - 165000);
   cliFails("not_enough_ready", "assign", rent.id, "--amount", "99,999,999");
   cliFails("not_enough_available", "assign", rent.id, "--amount", "-2000");
   cliFails("invalid_input", "assign", rent.id, "--amount", "1", "--month", "1999-01");
-  // Assigning into next month draws from the same Ready to assign, shown alike in every month.
+  // Assigning into next month draws from the same Unassigned, shown alike in every month.
   assert.equal(JSON.parse(cli("assign", rent.id, "--amount", "10", "--month", nextMonth, "--json")).assigned, 1000);
   assert.equal(JSON.parse(cli("month", ...budgetArgs, "--month", nextMonth, "--json")).summary.readyToAssign, ready());
   assert.equal(ready(), readyBeforeAssigning - 166000);
   cliFails("bucket_has_future", "bucket", "archive", rent.id);
   // Overspending carries into the next month.
   assert.deepEqual([bucketOf(eatingOut.id, "--month", nextMonth).carriedIn, bucketOf(eatingOut.id, "--month", nextMonth).available], [-9000, -9000]);
-  assert.match(cli("month", ...budgetArgs).split("\n")[0]!, new RegExp(`^${month}\tReady to assign\t`));
+  assert.match(cli("month", ...budgetArgs).split("\n")[0]!, new RegExp(`^${month}\tUnassigned\t`));
   // Splits: each line draws from its own bucket; lines must share the sign, sum to the amount and number two or more.
   const [eatingBefore, clothingBefore] = [bucketOf(eatingOut.id).available, bucketOf(clothing.id).available];
   const splitText = cli("tx", "add", ...accountArgs, "--amount", "-80", "--line", `${eatingOut.id}:-50`, "--line", `${clothing.id}:-30`, "--payee", "Superstore");
@@ -269,7 +269,7 @@ try {
   cliFails("invalid_input", "tx", "add", ...accountArgs, "--amount", "-80", "--line", `${eatingOut.id}:-50`, "--line", `${clothing.id}:-20`);
   cliFails("invalid_input", "tx", "add", ...accountArgs, "--amount", "-80", "--line", `${eatingOut.id}:-100`, "--line", `${clothing.id}:20`);
   cliFails("invalid_input", "tx", "add", ...accountArgs, "--amount", "-80", "--line", `${eatingOut.id}:-80`);
-  // Transfers: paying the card off moves money between accounts and touches no bucket or Ready to assign.
+  // Transfers: paying the card off moves money between accounts and touches no bucket or Unassigned.
   const balanceOf = (id: string) => JSON.parse(cli("account", "list", ...budgetArgs, "--json")).find((account: { id: string }) => account.id === id).balance;
   const readyBeforeTransfer = ready();
   const owed = balanceOf(visa.id);

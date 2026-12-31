@@ -41,13 +41,13 @@ test("CLI assign moves money into a bucket's month and month prints the Buckets 
 
   assert.deepEqual(await cli("month", "--budget", budget.id), {
     code: 0, stderr: "",
-    stdout: "2026-11\tReady to assign\t300.00\tIncome\t0.00\tAssigned\t1,600.00\tSpent\t25.00\nFixed\tRent\t1,650.00/month\t1,600.00\t0.00\t1,600.00\nFixed\tGifts\t500.00 by 2026-12, 250.00/month\t0.00\t25.00\t−25.00",
+    stdout: "2026-11\tUnassigned\t300.00\tIncome\t0.00\tAssigned\t1,600.00\tSpent\t25.00\nFixed\tRent\t1,650.00/month\t1,600.00\t0.00\t1,600.00\nFixed\tGifts\t500.00 by 2026-12, 250.00/month\t0.00\t25.00\t−25.00",
   });
   assert.deepEqual(JSON.parse((await cli("month", "--budget", budget.id, "--month", "2026-12", "--json")).stdout), core.bucketMonth(budget.id, "2026-12"));
 
   const refused = await cli("assign", rent.id, "--amount", "301", "--json");
   assert.notEqual(refused.code, 0);
-  assert.deepEqual(JSON.parse(refused.stdout).error, { code: "not_enough_ready", message: "Only $300.00 is ready to assign. You can add up to that." });
+  assert.deepEqual(JSON.parse(refused.stdout).error, { code: "not_enough_ready", message: "Only $300.00 is unassigned. You can add up to that." });
   const tooMuch = await cli("assign", gifts.id, "--amount", "-1");
   assert.deepEqual([tooMuch.code, tooMuch.stderr], [1, "Gifts has nothing available to take."]);
 });
@@ -66,7 +66,7 @@ test("CLI month shows a goal's monthly share as it shows a recurring bucket's mo
   });
   assert.deepEqual(await cli("month", "--budget", budget.id), {
     code: 0, stderr: "",
-    stdout: "2026-11\tReady to assign\t3,300.00\tIncome\t0.00\tAssigned\t100.00\tSpent\t0.00\nGoals\tVacation\t3,000.00 by 2027-08, 300.00/month\t100.00\t0.00\t100.00\nGoals\tBike\t600.00 by 2027-04\t0.00\t0.00\t600.00",
+    stdout: "2026-11\tUnassigned\t3,300.00\tIncome\t0.00\tAssigned\t100.00\tSpent\t0.00\nGoals\tVacation\t3,000.00 by 2027-08, 300.00/month\t100.00\t0.00\t100.00\nGoals\tBike\t600.00 by 2027-04\t0.00\t0.00\t600.00",
   });
   const json = JSON.parse((await cli("month", "--budget", budget.id, "--json")).stdout);
   assert.deepEqual(json.buckets.map((bucket: { monthlyShare: number | null }) => bucket.monthlyShare), [30_000, 0]);

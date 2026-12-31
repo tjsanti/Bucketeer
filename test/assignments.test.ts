@@ -21,7 +21,7 @@ function household() {
   return { core, budget, checking, rent, groceries, vacation, spend, row };
 }
 
-test("assigning to a bucket adds to its assigned and Available that month and takes it from Ready to assign", () => {
+test("assigning to a bucket adds to its assigned and Available that month and takes it from Unassigned", () => {
   const { core, budget, rent, row } = household();
   try {
     const assigned = core.assign(rent.id, { month: "2026-11", amount: 165_000 });
@@ -40,11 +40,11 @@ test("assigning to a bucket adds to its assigned and Available that month and ta
   }
 });
 
-test("assigning beyond Ready to assign, taking beyond the month's positive Available, and archived buckets are refused", () => {
+test("assigning beyond Unassigned, taking beyond the month's positive Available, and archived buckets are refused", () => {
   const { core, budget, rent, groceries, spend, row } = household();
   try {
     assert.throws(() => core.assign(rent.id, { month: "2026-11", amount: 500_001 }),
-      (error: unknown) => code("not_enough_ready")(error) && (error as BudgetError).message === "Only $5,000.00 is ready to assign. You can add up to that.");
+      (error: unknown) => code("not_enough_ready")(error) && (error as BudgetError).message === "Only $5,000.00 is unassigned. You can add up to that.");
     core.assign(rent.id, { month: "2026-11", amount: 500_000 });
     assert.throws(() => core.assign(groceries.id, { month: "2026-11", amount: 1 }), code("not_enough_ready"));
     assert.equal(core.readyToAssign(budget.id), 0);
@@ -97,14 +97,14 @@ test("money paid directly into a bucket is assigned to it in the month it is dat
     const november = row("2026-11", groceries.id);
     assert.deepEqual([november.assigned, november.spent, november.available], [3_000, 8_000, -5_000]);
     assert.equal(row("2026-10", groceries.id).assigned, 0);
-    // A reimbursement doesn't come from Ready to assign.
+    // A reimbursement doesn't come from Unassigned.
     assert.equal(core.readyToAssign(budget.id), 500_000);
   } finally {
     core.close();
   }
 });
 
-test("assigning into a future month lowers the one Ready to assign every month shows", () => {
+test("assigning into a future month lowers the Unassigned balance shown in every month", () => {
   const { core, budget, vacation } = household();
   try {
     core.assign(vacation.id, { month: "2027-02", amount: 30_000 });
@@ -178,7 +178,7 @@ test("the month summary counts Income, Assigned and Spent in that month, with mo
     ] } });
     assert.deepEqual(summary("2026-11"), { month: "2026-11", readyToAssign: 515_000, income: 200_000, assigned: 165_000, spent: 13_000 });
 
-    // A 30.00 reimbursement raises Income and Assigned by 30.00; Spent stays gross; Ready to assign doesn't move.
+    // A 30.00 reimbursement raises Income and Assigned by 30.00; Spent stays gross; Unassigned doesn't move.
     spend(groceries.id, "2026-11-05", 3_000);
     assert.deepEqual(summary("2026-11"), { month: "2026-11", readyToAssign: 515_000, income: 203_000, assigned: 168_000, spent: 13_000 });
 
@@ -195,7 +195,7 @@ test("the month summary counts Income, Assigned and Spent in that month, with mo
   }
 });
 
-test("archiving a bucket with money returns it to Ready to assign with a take in the current month", () => {
+test("archiving a bucket with money returns it to Unassigned with a take in the current month", () => {
   const { core, budget, groceries, spend, row } = household();
   try {
     const clothing = core.createBucket(budget.id, { name: "Clothing", groupId: groceries.groupId!, type: "plain" });
@@ -219,7 +219,7 @@ test("archiving a bucket with money returns it to Ready to assign with a take in
   }
 });
 
-test("over every month, the change in Ready to assign is strip Income − strip Assigned", () => {
+test("over every month, the change in Unassigned is strip Income − strip Assigned", () => {
   const { core, budget, checking, rent, groceries, spend } = household();
   try {
     const before = core.readyToAssign(budget.id);

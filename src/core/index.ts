@@ -784,7 +784,7 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
       const chosen = readMonth(month, monthRange(budgetId));
       return bucketMonthOf(budgetId, chosen);
     },
-    /** Adds a signed ledger entry: positive assigns from Ready to assign, negative takes back to it. */
+    /** Adds a signed ledger entry: positive assigns from Unassigned, negative takes back to it. */
     assign(bucketId: string, input: unknown): BucketMonth {
       return transaction(() => {
         const bucket = openBucket(bucketId);
@@ -800,7 +800,7 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
       return rainPlanOf(budgetId, month).plan;
     },
     /**
-     * Fills the month's needs from Ready to assign, every fill in one transaction under one rain id. Sent with
+     * Fills the month's needs from Unassigned, every fill in one transaction under one rain id. Sent with
      * `{ expect: plan }`, the preview it was confirmed from, it is refused with rain_changed if the plan differs now.
      */
     rain(budgetId: string, month: string, input?: unknown): Rain {
@@ -1048,7 +1048,7 @@ function createBucketeer({ database, calendar, clock }: DatabaseContext, backups
       });
     },
     // Owner rule (2026-11-17, ADR-0003): refused while overspent or while a later month has ledger entries.
-    // A positive Available in the current month goes back to Ready to assign as a take in that month.
+    // A positive Available in the current month goes back to Unassigned as a take in that month.
     // Idempotent: archiving an archived bucket returns it unchanged with nothing returned. Restore doesn't
     // re-assign what was returned.
     archiveBucket(id: string): ArchiveResult {
