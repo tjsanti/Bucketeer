@@ -18,10 +18,10 @@ test("empty and a lone sign are not errors yet", () => {
   assert.deepEqual(readDraft("-", gifts, 41_250), { kind: "draft" });
 });
 
-test("adding more than Ready to assign, or taking more than Available, says how much is there", () => {
-  assert.deepEqual(readDraft("500", gifts, 41_250), { kind: "error", message: "Only $412.50 is ready to assign. You can add up to that." });
+test("adding more than Unassigned, or taking more than Available, says how much is there", () => {
+  assert.deepEqual(readDraft("500", gifts, 41_250), { kind: "error", message: "Only $412.50 is unassigned. You can add up to that." });
   assert.deepEqual(readDraft("-455.01", gifts, 41_250), { kind: "error", message: "Gifts has $455.00 available. You can take up to that." });
-  assert.deepEqual(readDraft("5", gifts, 0), { kind: "error", message: "Nothing is ready to assign." });
+  assert.deepEqual(readDraft("5", gifts, 0), { kind: "error", message: "Nothing is unassigned." });
   assert.deepEqual(readDraft("-5", { name: "Gifts", takeable: 0 }, 41_250), { kind: "error", message: "Gifts has nothing available to take." });
 });
 

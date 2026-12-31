@@ -23,7 +23,7 @@ async function send(url: string, path: string, body: unknown, status = 201, meth
 
 /**
  * Checking at 5,000.00. Rent (recurring 1,650.00) above Fuel (recurring 160.00) above Clothing (plain): rain
- * gives Rent 1,650.00 and Fuel 160.00, 1,810.00 in all, leaving 3,190.00 ready to assign.
+ * gives Rent 1,650.00 and Fuel 160.00, 1,810.00 in all, leaving 3,190.00 unassigned.
  */
 async function household(url: string, startingBalance = 500_000) {
   const budgetId = await seedBudget(url, "Household");
@@ -60,7 +60,7 @@ test("Make it rain previews the dry run, applies exactly it, and Undo reverses i
   // Bucket order, each with its amount; Clothing (plain) needs nothing and is absent.
   assert.deepEqual(await rows(sheet.locator(".rain-fills")), ["Rent $1,650.00", "Fuel $160.00"]);
   assert.equal(compact(await sheet.locator(".rain-total").innerText()), "Total $1,810.00");
-  assert.equal(compact(await sheet.locator(".rain-ready").innerText()), "Ready to assign $5,000.00 → $3,190.00");
+  assert.equal(compact(await sheet.locator(".rain-ready").innerText()), "Unassigned $5,000.00 → $3,190.00");
   const dry = (await (await fetch(`${url}/api/budgets/${budgetId}/months/${current}/rain`)).json()) as { total: number };
   assert.equal(dry.total, 181_000);
 
@@ -111,7 +111,7 @@ test("when the plan changes behind an open preview, confirming rains nothing and
   await sheet.locator(".snote", { hasText: "changed" }).waitFor();
   assert.equal(compact(await sheet.locator(".snote").innerText()), "The buckets have changed since this preview. Check the new amounts and rain again.");
   assert.deepEqual(await rows(sheet.locator(".rain-fills")), ["Rent $1,650.00", "Fuel $100.00"]);
-  assert.equal(compact(await sheet.locator(".rain-ready").innerText()), "Ready to assign $4,940.00 → $3,190.00");
+  assert.equal(compact(await sheet.locator(".rain-ready").innerText()), "Unassigned $4,940.00 → $3,190.00");
   const dry = (await (await fetch(`${url}/api/budgets/${budgetId}/ready-to-assign`)).json()) as { readyToAssign: number };
   assert.equal(dry.readyToAssign, 494_000);
 
@@ -140,12 +140,12 @@ test("with nothing to fill, the preview says why", { timeout: 60_000 }, async (t
   await preview(page).getByRole("button", { name: "Done" }).click();
   await preview(page).waitFor({ state: "detached" });
 
-  // Nothing ready to assign, in a budget whose buckets all still need money.
+  // Nothing unassigned, in a budget whose buckets all still need money.
   const broke = await household(url, 0);
   await openBuckets(page, url, broke.budgetId);
   await rainButton(page).click();
   await preview(page).waitFor();
-  assert.equal(compact(await preview(page).locator(".rain-empty").innerText()), "Nothing ready to assign.");
+  assert.equal(compact(await preview(page).locator(".rain-empty").innerText()), "Nothing is unassigned.");
   assert.deepEqual(app.pageErrors, []);
 });
 

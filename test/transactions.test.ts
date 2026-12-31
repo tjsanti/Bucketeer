@@ -15,7 +15,7 @@ function household(start = "2026-11-20T12:00:00.000Z") {
   return { core, budget, checking, visa, setNow: (iso: string) => { now = new Date(iso); } };
 }
 
-test("income fills Ready to assign and the account's balance; a card's debt still reduces Ready to assign", () => {
+test("income fills Unassigned and the account's balance; a card's debt still reduces Unassigned", () => {
   const { core, budget, checking, visa } = household();
   try {
     assert.equal(core.readyToAssign(budget.id), 58_791);
@@ -108,7 +108,7 @@ test("a closed account takes no new transactions, and closing still needs a zero
   }
 });
 
-test("editing income below what's been assigned is allowed, and Ready to assign can go negative", () => {
+test("editing income below what's been assigned is allowed, and Unassigned can go negative", () => {
   const { core, budget, checking } = household();
   try {
     const paycheck = core.addTransaction(checking.id, { amount: 200_000, category: income });
@@ -248,7 +248,7 @@ test("a transaction filed to an archived bucket can't change its money or be del
   }
 });
 
-test("archiving refuses an overspent bucket and returns a reimbursement to Ready to assign", () => {
+test("archiving refuses an overspent bucket and returns a reimbursement to Unassigned", () => {
   const { core, budget, checking, visa, eatingOut, groceries } = withBuckets();
   try {
     const dinner = core.addTransaction(visa.id, { amount: -12_000, category: { kind: "bucket", bucketId: eatingOut.id } });

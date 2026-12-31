@@ -17,7 +17,7 @@ async function send(url: string, path: string, body: unknown, status = 201): Pro
 
 /**
  * Checking at 500.00. Fixed: Rent (recurring 1,650). Everyday: Gifts (plain, 100.00 assigned this month), then
- * Fuel (recurring 160). Ready to assign is 400.00.
+ * Fuel (recurring 160). Unassigned is 400.00.
  */
 async function household(url: string) {
   const budgetId = await seedBudget(url, "Household");
@@ -66,11 +66,11 @@ test("the pill adds and takes for the month, previews the result, and Undo or Cm
   assert.doesNotMatch(await panel.innerText(), /Carried in/i);
   assert.doesNotMatch(compact(await rowOf(page, "Gifts").innerText()), /Assigned this month/, "Only the focused row has a panel.");
 
-  // Typing previews before → after, in the panel, the row's Available and the strip's Ready to assign.
+  // Typing previews before → after, in the panel, the row's Available and the strip's Unassigned.
   await fuel.pressSequentially("20");
   assert.match(compact(await panel.innerText()), /Add \$20\.00 to Fuel/);
   assert.match(compact(await panel.innerText()), /Available 0\.00 → 20\.00/);
-  assert.match(compact(await panel.innerText()), /Ready to assign \$400\.00 → \$380\.00/);
+  assert.match(compact(await panel.innerText()), /Unassigned \$400\.00 → \$380\.00/);
   assert.match(compact(await panel.innerText()), /Assigned this month 0\.00 → 20\.00 of 160\.00/);
   assert.equal(await avail(page, "Fuel"), "20.00");
   assert.equal(await rowOf(page, "Fuel").locator(".avail .fig").getAttribute("class"), "fig is-preview");
@@ -135,7 +135,7 @@ test("the pill's error notes float beside it, and Tab skips group rows and never
   const note = rowOf(page, "Gifts").getByRole("alert");
 
   await gifts.pressSequentially("500");
-  assert.equal(compact(await note.innerText()), "Only $400.00 is ready to assign. You can add up to that.");
+  assert.equal(compact(await note.innerText()), "Only $400.00 is unassigned. You can add up to that.");
   assert.equal(await gifts.getAttribute("aria-invalid"), "true");
   assert.equal((await fuelRow.boundingBox())!.y, before, "The note never pushes rows down.");
   const noteBox = (await note.boundingBox())!;
@@ -246,13 +246,13 @@ test("a take is limited by what a later month still needs, as the server says", 
   assert.deepEqual(app.pageErrors, []);
 });
 
-test("a negative Ready to assign is overspent red wherever it shows, and the strip follows a preview across zero", { timeout: 60_000 }, async (t) => {
+test("a negative Unassigned is overspent red wherever it shows, and the strip follows a preview across zero", { timeout: 60_000 }, async (t) => {
   const over = "rgb(179, 36, 59)"; // --over, light
   const colourOf = (locator: ReturnType<Page["locator"]>) => locator.evaluate((node) => getComputedStyle(node).color);
   const app = await openApp(t);
   const { page } = app;
   const { budgetId } = await household(app.url);
-  // A card owing 500.00 puts Ready to assign at −100.00.
+  // A card owing 500.00 puts Unassigned at −100.00.
   await send(app.url, `/api/budgets/${budgetId}/accounts`, { name: "Visa", type: "credit-card", startingBalance: -50_000, startingDate: `${current}-01` });
   await openBuckets(page, app.url, budgetId);
   const strip = page.getByRole("region", { name: "Month summary" }).locator(".ready");
@@ -272,7 +272,7 @@ test("a negative Ready to assign is overspent red wherever it shows, and the str
   assert.equal(await readyText(page), `${MINUS}$100.00`);
   assert.equal(await strip.evaluate((node) => node.classList.contains("neg")), true);
 
-  // On a phone, the sheet's Ready to assign is red too.
+  // On a phone, the sheet's Unassigned is red too.
   await page.setViewportSize({ width: 390, height: 844 });
   await rowOf(page, "Fuel").click();
   const sheet = page.getByRole("dialog", { name: "Fuel" });
@@ -296,7 +296,7 @@ test("a refused amount is only refused until the draft changes", { timeout: 60_0
   await fuel.pressSequentially("50");
   await fuel.press("Enter");
   const note = rowOf(page, "Fuel").getByRole("alert");
-  await note.locator("span", { hasText: "Nothing is ready to assign." }).waitFor();
+  await note.locator("span", { hasText: "Nothing is unassigned." }).waitFor();
   assert.equal(await fuel.inputValue(), "50");
 
   // The money comes back; editing the draft drops the old refusal, so the same amount applies.
@@ -345,7 +345,7 @@ for (const scheme of ["light", "dark"] as const) {
     await fill.click();
     assert.equal(await amount.inputValue(), "160.00");
     assert.match(compact(await sheet.locator(".preview").innerText()), /Available after 160\.00/);
-    assert.match(compact(await sheet.locator(".preview").innerText()), /Ready to assign after \$240\.00/);
+    assert.match(compact(await sheet.locator(".preview").innerText()), /Unassigned after \$240\.00/);
     const apply = sheet.getByRole("button", { name: "Add $160.00 to Fuel" });
     for (const target of [fill, apply, sheet.getByRole("radio", { name: "Add" }), sheet.getByRole("radio", { name: "Take" }), sheet.getByRole("button", { name: "Close" })]) {
       const size = (await target.boundingBox())!;
@@ -472,7 +472,7 @@ test("a server refusal keeps the phone sheet open with the amount and reason", {
   // Another session uses the money while the draft is open.
   await send(url, `/api/buckets/${gifts.id}/assign`, { month: current, amount: 40_000 }, 200);
   await apply.click();
-  await sheet.getByRole("alert").getByText("Nothing is ready to assign.").waitFor();
+  await sheet.getByRole("alert").getByText("Nothing is unassigned.").waitFor();
   assert.equal(await amount.inputValue(), "30");
 });
 

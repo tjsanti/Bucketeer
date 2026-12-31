@@ -1,4 +1,4 @@
-// Make it rain (ADR-0005): fill each bucket's need for a month from Ready to assign, strictly in bucket order,
+// Make it rain (ADR-0005): fill each bucket's need for a month from Unassigned, strictly in bucket order,
 // with no special case for overspent buckets. Need and planning are pure, so the preview is exactly what's applied.
 import type { MonthFigures } from "./assignments.js";
 import { BudgetError } from "./types.js";

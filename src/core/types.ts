@@ -128,9 +128,9 @@ export interface GroupTotals {
 export type GroupMonth = BucketGroup & GroupTotals;
 
 /**
- * The summary strip for one month (ADR-0003). Ready to assign is the pool, the same figure in every month.
- * Money paid directly into buckets counts in both Income and Assigned, so the month's change in Ready to
- * assign is always income − assigned.
+ * The summary strip for one month (ADR-0003). Unassigned is the pool, the same figure in every month.
+ * Money paid directly into buckets counts in both Income and Assigned, so the month's change in Unassigned
+ * is always income − assigned.
  */
 export interface MonthSummary {
   month: string;
@@ -199,7 +199,7 @@ export interface BucketMoveInput {
 
 export interface ArchiveResult {
   bucket: Bucket;
-  /** Cents sent back to Ready to assign. */
+  /** Cents sent back to Unassigned. */
   returned: number;
 }
 
@@ -207,7 +207,7 @@ export interface ArchiveResult {
  * What a transaction is filed under. Income is always positive; a bucket takes either sign, where money in counts
  * as assigned to it, never as negative spending (ADR-0003). A split spreads one transaction over two or more
  * buckets. A transfer names the other account of the pair, and both sides share its transferId; it touches no
- * bucket and never Ready to assign.
+ * bucket and never Unassigned.
  */
 export type Category =
   | { kind: "income" }

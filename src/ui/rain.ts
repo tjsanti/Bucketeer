@@ -1,4 +1,4 @@
-// Make it rain (ADR-0005): the button beside Ready to assign, the preview of the server's dry run, and the brief
+// Make it rain (ADR-0005): the button beside Unassigned, the preview of the server's dry run, and the brief
 // rain flourish after a confirmed rain. The preview shows the plan exactly as the server computed it; confirming
 // asks the server to apply that plan (refused if it has changed since), and the snackbar's Undo reverses the whole rain (or shows why it can't).
 import type { BucketUpdates, Refreshed } from "../client.js";
@@ -33,11 +33,11 @@ export function rainButton(open: () => void): HTMLButtonElement {
   return button;
 }
 
-/** The preview's body for a plan: each fill in bucket order, the total, and Ready to assign before → after. */
+/** The preview's body for a plan: each fill in bucket order, the total, and Unassigned before → after. */
 function previewBody(plan: RainPlan, month: string, readyToAssign: number, buckets: readonly BucketMonth[]): HTMLElement[] {
   const byId = new Map(buckets.map((bucket) => [bucket.id, bucket]));
   if (plan.fills.length === 0) {
-    return [el("p", { class: "rain-empty" }, readyToAssign <= 0 ? "Nothing ready to assign." : `Every bucket has what it needs for ${monthName(month)}.`)];
+    return [el("p", { class: "rain-empty" }, readyToAssign <= 0 ? "Nothing is unassigned." : `Every bucket has what it needs for ${monthName(month)}.`)];
   }
   return [
     el("ul", { class: "rain-fills" }, ...plan.fills.map((fill) => {
@@ -48,7 +48,7 @@ function previewBody(plan: RainPlan, month: string, readyToAssign: number, bucke
         el("span", { class: "money num" }, money(fill.amount)));
     })),
     el("div", { class: "rain-total" }, el("span", {}, "Total"), " ", el("span", { class: "num" }, money(plan.total))),
-    el("div", { class: "rain-ready" }, el("span", {}, "Ready to assign"), " ",
+    el("div", { class: "rain-ready" }, el("span", {}, "Unassigned"), " ",
       el("span", { class: "num" }, money(readyToAssign), " → ", el("strong", {}, money(readyToAssign - plan.total)))),
   ];
 }
@@ -106,7 +106,7 @@ export async function openRainPreview(ctx: RainContext): Promise<void> {
 const DROPS = 14;
 const LENGTH = 900; // ms: the longest drop (760ms) after the latest start (140ms)
 
-/** Drops falling through Ready to assign, under a second, cleared by any click or key; none under reduced motion. */
+/** Drops falling through Unassigned, under a second, cleared by any click or key; none under reduced motion. */
 function flourish(layer: HTMLElement | null): void {
   if (!layer || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const stop = new AbortController();

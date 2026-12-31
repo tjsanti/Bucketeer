@@ -1,6 +1,6 @@
-// The Buckets page's add/take pill (desktop): an 80×24 input on every active bucket row. Typing adds from Ready to
-// assign and a leading minus takes back. Focus opens the row panel (assigned this month and spent); a valid draft
-// previews before → after there, in the row's Available and in the strip's Ready to assign. Errors float beside
+// The Buckets page's add/take pill (desktop): an 80×24 input on every active bucket row. Typing adds from Unassigned
+// and a leading minus takes back. Focus opens the row panel (assigned this month and spent); a valid draft
+// previews before → after there, in the row's Available and in the strip's Unassigned. Errors float beside
 // the pill. Enter applies and keeps focus, Tab applies a valid draft and moves to the next bucket's pill (an
 // invalid one is kept), Escape clears. The page re-renders after every change; drafts and focus survive that.
 import type { BucketMonth } from "../core/index.js";
@@ -16,7 +16,7 @@ interface PillContext {
   apply(bucket: BucketMonth, delta: number): Promise<string | null>;
   /** Shows a failure after the change was sent, such as one redrawing the page. */
   failed(message: string): void;
-  /** Shows Ready to assign as it would be after a change (cents), or as it is (null). */
+  /** Shows Unassigned as it would be after a change (cents), or as it is (null). */
   previewReady(cents: number | null): void;
 }
 
@@ -63,7 +63,7 @@ export function createPills(ctx: PillContext) {
         el("div", { class: "rp-title" }, describeChange(bucket.name, draft.delta, "instruction")),
         el("dl", { class: "rp-rows num" },
           line("Available", figure(bucket.available, formatMoney(bucket.available)), figure(bucket.available + draft.delta, formatMoney(bucket.available + draft.delta))),
-          line("Ready to assign", figure(ready, money(ready)), figure(ready - draft.delta, money(ready - draft.delta))),
+          line("Unassigned", figure(ready, money(ready)), figure(ready - draft.delta, money(ready - draft.delta))),
           assignedLine(bucket, draft.delta)));
     } else {
       panel.replaceChildren(

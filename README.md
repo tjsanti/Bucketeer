@@ -8,15 +8,15 @@ Early and in active development. Today you can:
 
 - keep several **budgets**, each saved on the server and reopenable by URL;
 - track **accounts** (checking, savings, credit card, cash) with a starting balance, closing and reopening them;
-- record **income** in each account's register, which fills **Ready to assign** (shown in the Buckets page's summary strip) and the account's balance;
-- **transfer** money between accounts, including paying a credit card, with a preview of the other account's balance; a transfer touches no bucket and never Ready to assign;
+- record **income** in each account's register, which fills **Unassigned** (shown in the Buckets page's summary strip) and the account's balance;
+- **transfer** money between accounts, including paying a credit card, with a preview of the other account's balance; a transfer touches no bucket and never Unassigned;
 - see **Recent activity** on the Accounts and Buckets pages, with each transfer shown once;
 - **spend** from buckets and get money back into them, on desktop (an inline entry row, editing rows in place) and on a phone (a bottom sheet), with Undo for every add, edit and delete;
 - **split** a transaction across several buckets;
 - organise **buckets** into **groups**: recurring (a monthly amount), goal (an amount by a month), or plain; reorder them by drag, keyboard, or the phone Reorder mode; archive and restore them;
-- move between **months**, with each month's summary of Ready to assign, Income, Assigned and Spent, and each bucket's Assigned, Spent and Available, which carries forward (overspending included);
-- **assign** money from Ready to assign to a bucket, or **take** it back, with the add/take pill on desktop or the bucket sheet on a phone, with Undo;
-- **make it rain**: fill the month's recurring and goal buckets from Ready to assign in bucket order, after a preview, with one Undo for the whole rain.
+- move between **months**, with each month's summary of Unassigned, Income, Assigned and Spent, and each bucket's Assigned, Spent and Available, which carries forward (overspending included);
+- **assign** money from Unassigned to a bucket, or **take** it back, with the add/take pill on desktop or the bucket sheet on a phone, with Undo;
+- **make it rain**: fill the month's recurring and goal buckets from Unassigned in bucket order, after a preview, with one Undo for the whole rain.
 
 Expect the data model to change between releases.
 
@@ -110,7 +110,7 @@ Types are `checking`, `savings`, `credit-card`, and `cash`; a type is fixed once
 
 `account list` includes the cleared balance, uncleared count and last reconciled date. In the app, open **Accounts**, choose an account and select **Reconcile**. Enter the bank’s posted balance and its date. Tick the matching transactions and use Undo for a mistaken tick. Done records the date only when the difference is zero. You can leave with a gap and keep your ticks.
 
-### Transactions and Ready to assign
+### Transactions and Unassigned
 
 ```sh
 bucketeer tx add --account <account-id> --amount 2000 --income --payee "Acme Payroll" --memo "November" --json
@@ -126,15 +126,15 @@ bucketeer tx delete <transaction-id> --json
 bucketeer ready --budget <id> --json
 ```
 
-Every transaction needs exactly one category option: `--income`, `--bucket <id>`, a split given as repeated `--line <bucket-id>:<amount>`, or `--transfer <account-id>`. Giving none, or two kinds, is a usage error. Income always has a positive amount and adds to Ready to assign, which is every account's starting balance plus all Income (a card's starting debt reduces it). Ready to assign can be negative.
+Every transaction needs exactly one category option: `--income`, `--bucket <id>`, a split given as repeated `--line <bucket-id>:<amount>`, or `--transfer <account-id>`. Giving none, or two kinds, is a usage error. Income always has a positive amount and adds to Unassigned, which is every account's starting balance plus all Income (a card's starting debt reduces it). Unassigned can be negative.
 
-A bucket takes either sign. Money out counts as the bucket's Spent; money back in (a reimbursement) counts as assigned to that bucket in the month it is dated and never reduces Spent. Neither changes Ready to assign.
+A bucket takes either sign. Money out counts as the bucket's Spent; money back in (a reimbursement) counts as assigned to that bucket in the month it is dated and never reduces Spent. Neither changes Unassigned.
 
 A split files one transaction to two or more buckets. Its lines share the transaction's sign and add up to its amount exactly (`invalid_input` otherwise); each line counts toward its own bucket's Spent (or as assigned, if positive) and Available. Income is never a split line. `tx edit --line …` replaces all of a split's lines, so changing a split's amount means giving its lines again. In `--json` a split's category is `{ "kind": "split", "lines": [{ "bucketId", "amount", "memo" }] }`.
 
 An archived bucket takes no new transactions and can't be chosen in an edit (`bucket_archived`). A transaction already filed to it keeps it, and its payee, memo and a date in the same month can still be edited, but its amount, month and bucket can't change and it can't be deleted until the bucket is restored (`bucket_archived`).
 
-A transfer moves money to another account in the same budget (a negative amount) or from it (a positive one), as a linked pair: the other account gets the opposite amount on the same date, with the memo copied. It touches no bucket and doesn't change Ready to assign. Both accounts must be open and different (`invalid_input`, `account_closed`). Editing the amount or date of either side changes both; the payee and memo are each side's own. Deleting either side deletes both. Refiling a transaction to or from a transfer creates or removes the other side.
+A transfer moves money to another account in the same budget (a negative amount) or from it (a positive one), as a linked pair: the other account gets the opposite amount on the same date, with the memo copied. It touches no bucket and doesn't change Unassigned. Both accounts must be open and different (`invalid_input`, `account_closed`). Editing the amount or date of either side changes both; the payee and memo are each side's own. Deleting either side deletes both. Refiling a transaction to or from a transfer creates or removes the other side.
 
 `--date` defaults to today in the server's time zone. A transaction can't be dated after today or before the first day of the month twelve months before the budget began; a date before the account's starting date is fine and counts toward its balance. An account's balance is its starting balance plus all of its transactions. A closed account takes no new transactions, and its transactions' amounts can't be edited nor can they be deleted (`account_closed`); reopen it first. Payees hold up to 120 characters and memos up to 500, both trimmed.
 
@@ -151,9 +151,9 @@ bucketeer month --budget <id> --json
 bucketeer month --budget <id> --month 2026-10
 ```
 
-Money is assigned to a bucket in a month. Every assign (a positive `--amount`) and take (a negative one) is a signed entry in the assignment ledger, and Ready to assign is every starting balance plus all Income minus every ledger entry, in any month, so it is one figure shown alike in every month. Assigning more than Ready to assign is refused (`not_enough_ready`, "Only $412.50 is ready to assign. You can add up to that."), as is assigning to an archived bucket (`bucket_archived`). A take is limited by the lowest Available the bucket has from that month on, since Available carries forward and a take must not leave a later month overspent; taking more is refused (`not_enough_available`, "Gifts has $30.00 available. You can take up to that."). That limit is each bucket's `takeable` in `month --json`. `--month` defaults to the server's current month; any month in the budget's range is allowed.
+Money is assigned to a bucket in a month. Every assign (a positive `--amount`) and take (a negative one) is a signed entry in the assignment ledger, and Unassigned is every starting balance plus all Income minus every ledger entry, in any month, so it is one figure shown alike in every month. Assigning more than Unassigned is refused (`not_enough_ready`, "Only $412.50 is unassigned. You can add up to that."), as is assigning to an archived bucket (`bucket_archived`). A take is limited by the lowest Available the bucket has from that month on, since Available carries forward and a take must not leave a later month overspent; taking more is refused (`not_enough_available`, "Gifts has $30.00 available. You can take up to that."). That limit is each bucket's `takeable` in `month --json`. `--month` defaults to the server's current month; any month in the budget's range is allowed.
 
-A bucket's month has `assigned` (ledger entries plus reimbursements dated that month), `spent` (gross money out that month), `carriedIn` (the previous month's Available, negative included, so overspending carries forward) and `available` (`carriedIn + assigned − spent`). A goal's month also has `monthlyShare`: what was still to save at the start of the month ÷ months left including this one, an overdue goal counting as one, rounded up to the cent, and 0 once nothing is left to save; it is `null` for other buckets and archived ones. A bucket's own `available` is its Available in the current month. `month` shows every active bucket plus any archived bucket with a ledger entry or a transaction that month; its groups carry their own `assigned`, `spent` and `available` totals. Its `summary` is the month's strip: `readyToAssign` (the one pool), `income` (Income transactions dated that month plus money paid directly into buckets), `assigned` (ledger entries for the month plus that same direct money) and `spent` (gross money out of buckets), so the month's change in Ready to assign is always `income − assigned`. Its text output is a summary line (`month`, then `Ready to assign`, `Income`, `Assigned` and `Spent`, each followed by its amount), then `group`, `name`, `target`, `assigned`, `spent`, `available` per bucket, tab-separated, where a goal's target ends with its monthly share (`3,000.00 by 2027-08, 300.00/month`) unless it has none (0, or an archived goal); `assign` prints its bucket's line.
+A bucket's month has `assigned` (ledger entries plus reimbursements dated that month), `spent` (gross money out that month), `carriedIn` (the previous month's Available, negative included, so overspending carries forward) and `available` (`carriedIn + assigned − spent`). A goal's month also has `monthlyShare`: what was still to save at the start of the month ÷ months left including this one, an overdue goal counting as one, rounded up to the cent, and 0 once nothing is left to save; it is `null` for other buckets and archived ones. A bucket's own `available` is its Available in the current month. `month` shows every active bucket plus any archived bucket with a ledger entry or a transaction that month; its groups carry their own `assigned`, `spent` and `available` totals. Its `summary` is the month's strip: `readyToAssign` (the one pool), `income` (Income transactions dated that month plus money paid directly into buckets), `assigned` (ledger entries for the month plus that same direct money) and `spent` (gross money out of buckets), so the month's change in Unassigned is always `income − assigned`. Its text output is a summary line (`month`, then `Unassigned`, `Income`, `Assigned` and `Spent`, each followed by its amount), then `group`, `name`, `target`, `assigned`, `spent`, `available` per bucket, tab-separated, where a goal's target ends with its monthly share (`3,000.00 by 2027-08, 300.00/month`) unless it has none (0, or an archived goal); `assign` prints its bucket's line.
 
 ### Make it rain
 
@@ -163,7 +163,7 @@ bucketeer rain --budget <id> --month 2026-12 --json
 bucketeer rain undo <rain-id>
 ```
 
-Rain fills each active bucket's `need` for the month from Ready to assign, strictly in bucket order (group order, then bucket order): each bucket gets its whole need before the next gets anything, the bucket where the money runs out gets a partial fill, and the rest stay in Ready to assign. Overspent buckets get no special treatment. A recurring bucket needs its monthly amount less what's assigned that month; a goal needs its `monthlyShare` less what's assigned that month; a plain bucket needs nothing. Each bucket's `need` is in `month --json`. Rain goes only into the current month or a later one in the range (`invalid_input` otherwise). `--dry-run` writes nothing and shows exactly what rain would do. The text output is `bucket`, `amount` per fill, then `Total`, then `Rain <rain-id>` when money moved; `--json` gives `{ "rainId", "fills": [{ "bucketId", "amount" }], "total" }`, with no `rainId` when there was nothing to fill. Confirming a rain from a preview (the Buckets page does) is refused with `rain_changed` if the plan is no longer the one previewed. `rain undo` reverses the whole rain, or refuses with `money_moved` if it would take more from a filled bucket than the lowest Available it has from the rain's month on, the same limit as a take.
+Rain fills each active bucket's `need` for the month from Unassigned, strictly in bucket order (group order, then bucket order): each bucket gets its whole need before the next gets anything, the bucket where the money runs out gets a partial fill, and the rest stay in Unassigned. Overspent buckets get no special treatment. A recurring bucket needs its monthly amount less what's assigned that month; a goal needs its `monthlyShare` less what's assigned that month; a plain bucket needs nothing. Each bucket's `need` is in `month --json`. Rain goes only into the current month or a later one in the range (`invalid_input` otherwise). `--dry-run` writes nothing and shows exactly what rain would do. The text output is `bucket`, `amount` per fill, then `Total`, then `Rain <rain-id>` when money moved; `--json` gives `{ "rainId", "fills": [{ "bucketId", "amount" }], "total" }`, with no `rainId` when there was nothing to fill. Confirming a rain from a preview (the Buckets page does) is refused with `rain_changed` if the plan is no longer the one previewed. `rain undo` reverses the whole rain, or refuses with `money_moved` if it would take more from a filled bucket than the lowest Available it has from the rain's month on, the same limit as a take.
 
 ### Buckets and groups
 
@@ -183,7 +183,7 @@ bucketeer group move <group-id> --position 1 --json
 bucketeer group delete <group-id> --json
 ```
 
-`--type` defaults to plain (no amount). A goal month must be this month or later when it is set or changed. Without `--colour`, a bucket gets the least used colour among active buckets. Bucket names stay unique within a budget, archived buckets included. A bucket can't be archived while overspent in the current month (`bucket_overspent`) or while a later month has money assigned to it (`bucket_has_future`). Archiving a bucket with money left returns it to Ready to assign as a take in the current month, and `returned` in the JSON is that amount; restoring the bucket doesn't put it back. A group can be deleted only when it has no active buckets.
+`--type` defaults to plain (no amount). A goal month must be this month or later when it is set or changed. Without `--colour`, a bucket gets the least used colour among active buckets. Bucket names stay unique within a budget, archived buckets included. A bucket can't be archived while overspent in the current month (`bucket_overspent`) or while a later month has money assigned to it (`bucket_has_future`). Archiving a bucket with money left returns it to Unassigned as a take in the current month, and `returned` in the JSON is that amount; restoring the bucket doesn't put it back. A group can be deleted only when it has no active buckets.
 
 ### Remote servers
 
@@ -201,7 +201,7 @@ Everything the UI and CLI do goes through JSON routes under `/api`, plus `GET /h
 | Reconcile | `GET /api/accounts/:id/reconcile?date=YYYY-MM-DD` lists uncleared transactions through that date, oldest first. `POST /api/accounts/:id/reconcile` accepts `date` and `bankBalance` in signed cents and returns `difference` and `account`. |
 | Month-end balances | `GET /api/budgets/:id/account-balances?month=YYYY-MM` maps account IDs to balances in cents. Current clearing figures come from the accounts list. |
 | Recent activity | `GET /api/budgets/:id/transactions?limit=n` (1 to 100, default 10): the budget's newest transactions, each transfer once by its money-out side |
-| Ready to assign | `GET /api/budgets/:id/ready-to-assign` → `{ "readyToAssign" }` |
+| Unassigned | `GET /api/budgets/:id/ready-to-assign` → `{ "readyToAssign" }` |
 | Months | `GET /api/budgets/:id/months/:month` → `{ "summary", "groups", "buckets" }` (one month of buckets, with group totals); `POST /api/buckets/:id/assign` `{ "month", "amount" }` → the bucket's month |
 | Payees | `GET /api/budgets/:id/payees` → `[{ "payee", "category" }]`, each payee's latest category |
 | Groups | `POST /api/budgets/:id/groups`; `PATCH`, `DELETE /api/groups/:id`; `POST /api/groups/:id/move` |
@@ -227,7 +227,7 @@ npm test
 npm run acceptance
 ```
 
-Browser tests cover the budget picker, accounts, the account register (income, spending and transfer entry, the category picker and its transfer preview, the sign control, editing in place, the phone entry sheet, and Undo for add, edit and delete), Ready to assign, Recent activity, and buckets (add, edit, archive, restore, undo, drag and keyboard reordering), failed saves and failed refreshes, mobile layouts, the light/dark theme and its saved override, and bundled fonts loading with no external requests. `npm run test:ui` runs every one of them in each supported engine: Chromium, WebKit and Firefox. An engine that isn't installed fails its run rather than being skipped. Install all three once, then run them:
+Browser tests cover the budget picker, accounts, the account register (income, spending and transfer entry, the category picker and its transfer preview, the sign control, editing in place, the phone entry sheet, and Undo for add, edit and delete), Unassigned, Recent activity, and buckets (add, edit, archive, restore, undo, drag and keyboard reordering), failed saves and failed refreshes, mobile layouts, the light/dark theme and its saved override, and bundled fonts loading with no external requests. `npm run test:ui` runs every one of them in each supported engine: Chromium, WebKit and Firefox. An engine that isn't installed fails its run rather than being skipped. Install all three once, then run them:
 
 ```sh
 npx playwright-core install chromium webkit firefox

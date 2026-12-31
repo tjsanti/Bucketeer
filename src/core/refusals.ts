@@ -2,9 +2,9 @@
 // while a draft is typed, so this module imports nothing the browser can't load.
 import { formatMoney } from "./money.js";
 
-/** The refusal for an add beyond Ready to assign (shared with clients, which check a draft before sending it). */
+/** The refusal for an add beyond Unassigned (shared with clients, which check a draft before sending it). */
 export function addRefusal(readyToAssign: number): string {
-  return readyToAssign > 0 ? `Only ${formatMoney(readyToAssign, { symbol: true })} is ready to assign. You can add up to that.` : "Nothing is ready to assign.";
+  return readyToAssign > 0 ? `Only ${formatMoney(readyToAssign, { symbol: true })} is unassigned. You can add up to that.` : "Nothing is unassigned.";
 }
 
 /** The refusal for a take beyond what the bucket can give (`takeable`: lowestAvailableFrom, at least 0). */

@@ -205,7 +205,7 @@ export function openBucketDialog(ctx: BucketDialogContext, options: { bucket?: B
       section.append(el("div", { class: "arch-prev num" },
         el("div", {}, dot(bucket.colour), el("span", { class: "ap-n", title: bucket.name }, bucket.name),
           el("span", { class: "ap-v" }, `${formatMoney(available)} → `, el("strong", {}, formatMoney(0)))),
-        el("div", {}, withVars(el("span", { class: "dot ring", "aria-hidden": "true" }), { "--c": "var(--unassigned)" }), el("span", { class: "ap-n" }, "Ready to assign"),
+        el("div", {}, withVars(el("span", { class: "dot ring", "aria-hidden": "true" }), { "--c": "var(--unassigned)" }), el("span", { class: "ap-n" }, "Unassigned"),
           el("span", { class: "ap-v" }, el("strong", {}, `+${formatMoney(available)}`)))));
     }
     const label = available > 0 ? `Archive and return ${formatMoney(available, { symbol: true })}` : `Archive ${bucket.name}`;

@@ -27,7 +27,7 @@ async function send(url: string, path: string, body: unknown, status = 201, meth
 
 /**
  * Checking at 5,000.00 from last month. This month: 1,000.00 income, Rent gets 1,650.00, Groceries spends 40.00
- * and is paid back 30.00. Ready to assign is 4,350.00; the strip reads Income 1,030.00, Assigned 1,680.00, Spent 40.00.
+ * and is paid back 30.00. Unassigned is 4,350.00; the strip reads Income 1,030.00, Assigned 1,680.00, Spent 40.00.
  */
 async function household(url: string) {
   const budgetId = await seedBudget(url, "Household");
@@ -47,13 +47,14 @@ const strip = (page: Page) => page.getByRole("region", { name: "Month summary" }
 const stat = async (page: Page, label: string) => compact(await strip(page).locator(".stat", { hasText: label }).locator(".figure").innerText());
 const readyFigure = (page: Page) => strip(page).locator(".ready-figure");
 
-test("the Buckets page's summary strip shows Ready to assign, and Income, Assigned and Spent for the month", { timeout: 60_000 }, async (t) => {
+test("the Buckets page's summary strip shows Unassigned, and Income, Assigned and Spent for the month", { timeout: 60_000 }, async (t) => {
   const app = await openApp(t);
   const { page } = app;
   const { budgetId, overdraw } = await household(app.url);
   await page.goto(`${app.url}/budgets/${budgetId}/buckets`);
   await ready(page);
 
+  assert.equal(await strip(page).getByText("Unassigned", { exact: true }).count(), 1);
   assert.equal(compact(await readyFigure(page).innerText()), "$4,350.00");
   assert.equal(compact(await readyFigure(page).locator(".cents").innerText()), ".00");
   assert.equal(await colorOf(readyFigure(page)), violet.light);
@@ -62,7 +63,7 @@ test("the Buckets page's summary strip shows Ready to assign, and Income, Assign
   // The sidebar's stopgap is gone.
   assert.equal(await page.locator("#side-ready").count(), 0);
 
-  // Last month: nothing moved, and Ready to assign is the same pool.
+  // Last month: nothing moved, and Unassigned is the same pool.
   await page.locator(".month-head").getByRole("button", { name: "Previous month" }).click();
   await ready(page);
   assert.equal(compact(await readyFigure(page).innerText()), "$4,350.00");

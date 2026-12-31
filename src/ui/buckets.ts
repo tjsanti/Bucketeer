@@ -120,10 +120,10 @@ function target(bucket: BucketMonth): Node[] {
 }
 
 /**
- * The month's summary strip (ADR-0003): Ready to assign, largest, with small cents, violet or the overspent red
+ * The month's summary strip (ADR-0003): Unassigned, largest, with small cents, violet or the overspent red
  * when negative; Make it rain beside it (absent for past months); then the month's Income, Assigned and Spent.
  */
-/** Ready to assign's figure, with small cents. */
+/** Unassigned's figure, with small cents. */
 function readyParts(cents: number): (string | HTMLElement)[] {
   const ready = formatMoney(cents, { symbol: true });
   const dot = ready.lastIndexOf(".");
@@ -136,7 +136,7 @@ function renderSummary(summary: MonthSummary, rain: HTMLElement | null): HTMLEle
   return el("section", { class: "card summary", "aria-label": "Month summary" },
     el("div", { class: `ready${summary.readyToAssign < 0 ? " neg" : ""}` },
       el("div", {},
-        el("div", { class: "ready-label", id: "ready-label" }, icon("drop", "sm"), "Ready to assign"),
+        el("div", { class: "ready-label", id: "ready-label" }, icon("drop", "sm"), "Unassigned"),
         el("div", { class: "ready-figure num", "aria-labelledby": "ready-label" }, ...readyParts(summary.readyToAssign))),
       rain,
       el("div", { class: "rain-layer", "aria-hidden": "true" })),
@@ -262,7 +262,7 @@ export function createBucketsPage(ctx: BucketsContext) {
     ctx.snack(`${text}.`, change.undo);
     const after = redrawn ? month.buckets.find((candidate) => candidate.id === bucket.id) : undefined;
     if (!after) ctx.announce(`${text}.`);
-    else ctx.announce(`${text}. ${bucket.name} now has ${formatMoney(after.available, { symbol: true })} available. Ready to assign ${formatMoney(month.summary.readyToAssign, { symbol: true })}.`);
+    else ctx.announce(`${text}. ${bucket.name} now has ${formatMoney(after.available, { symbol: true })} available. Unassigned ${formatMoney(month.summary.readyToAssign, { symbol: true })}.`);
   }
 
   const pills = createPills({

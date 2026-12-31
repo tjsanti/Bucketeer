@@ -7,7 +7,7 @@ const code = (expected: string) => (error: unknown) => error instanceof BudgetEr
 /**
  * A budget created on 2026-11-20. Rent (recurring 1,650, already assigned this month) above Fuel (recurring 160)
  * above Vacation (goal 3,000 by 2027-08, so 10 months left including November) above Clothing (plain), with
- * `ready` left in Ready to assign.
+ * `ready` left in Unassigned.
  */
 function household(ready: number) {
   const core = openBucketeer(":memory:", { now: () => new Date("2026-11-20T12:00:00.000Z"), timeZone: "UTC" });
@@ -55,7 +55,7 @@ test("a second rain in the same month gives nothing, and with nothing ready noth
     core.rain(budget.id, "2026-11");
     assert.deepEqual([core.rain(budget.id, "2026-11").fills, core.rain(budget.id, "2026-11").total], [[], 0]);
     assert.equal(core.readyToAssign(budget.id), 124_000);
-    // With Ready to assign at 0 (or below), even buckets with a need get nothing.
+    // With Unassigned at 0 (or below), even buckets with a need get nothing.
     core.assign(fuel.id, { month: "2026-12", amount: 124_000 });
     assert.equal(row("2026-12", fuel.id).need, 0);
     const empty = core.rain(budget.id, "2026-12");
